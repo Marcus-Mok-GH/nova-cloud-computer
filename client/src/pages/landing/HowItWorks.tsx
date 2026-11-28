@@ -22,7 +22,7 @@ export default function HowItWorks() {
   return (
     <section
       id="how-it-works"
-      className="scroll-mt-24 border-y border-border bg-surface"
+      className="landing-view scroll-mt-24 border-y border-border"
     >
       <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">
         <div data-reveal className="max-w-2xl">

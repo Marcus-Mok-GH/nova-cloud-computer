@@ -1,3 +1,50 @@
+2026-11-28 - feat(landing): give every section its own view of the canyon
+
+The public page carried one fixed photograph behind the whole scroll, so
+every section looked like the same place. It now gives each section its own
+view: a different crop of the panorama, a different grade, and its own wash.
+
+Each section's photo is a `::before` layer inside the section, so the crop
+belongs to the section rather than to the viewport - scrolling reads as a
+sequence of distinct places instead of one repeated texture. The views
+dissolve at their edges (a vertical mask), which is what carries one section
+into the next without a hard band between them.
+
+The crops were chosen against the source asset rather than by eye. The
+panorama's top ~240 rows are near-white sky (luminance 234); a crop that
+reaches into them renders as flat cream and the landscape disappears, so
+every view is zoomed past that band and covers its section's box. Scoring
+the crops by the saturation of the source region that lands in the SECTION
+GUTTERS - the part a reader actually sees - rather than of the whole
+visible frame, was what separated a crop that reads as a vivid place from
+one that is technically different but looks the same.
+
+The wash that keeps the copy readable now covers the copy's band only, and
+leaves the gutters and the section's own vertical padding as pure photo.
+The two `max-w-7xl` sections carry denser, smaller type and keep a heavier
+wash and a narrower gutter, because their content column starts closer to
+the viewport edge. The night theme's wash is heavier than the day's: it is
+a dark scrim over lit rock, so it has more to hold the light copy off.
+
+Two bugs went with it. The hero copy's wash was hardcoded to the daylight
+cream, which left the midnight headline as near-white text on a near-white
+panel; it now follows the theme. And the phone's gutter override never
+applied, because an id selector outranks the class-level rule it was
+written as - the phone kept the desktop gutter, leaving bare rock behind the
+copy.
+
+The wash is set per section by what actually sits on it. The FAQ's answers
+sit inside an opaque card, so only its heading is over the photo and it can
+carry a much lighter wash; the channels section carries a 12px trust list
+and keeps a heavy one. The hue-rotations are deliberately small: rotating
+the rock far pushes it toward the page's own cream, which is how a section
+ends up reading bleached rather than different.
+
+Measured on the rendered page: the saturation of the exposed photo rises
+from 35 to 58, and glyph by glyph against the composited backdrop, the copy
+that fails WCAG AA against what the same text scores on plain paper stays
+at zero - in both themes, on desktop and on a 412px phone.
+
 2026-11-28 - fix(landing): give the canyon backdrop real estate
 
 The previous fix lightened the wash, but the photo still barely read on the

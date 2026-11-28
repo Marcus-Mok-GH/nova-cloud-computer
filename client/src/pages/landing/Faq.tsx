@@ -22,7 +22,7 @@ export default function Faq() {
   ];
 
   return (
-    <section id="faq" className="scroll-mt-24">
+    <section id="faq" className="landing-view scroll-mt-24">
       <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 sm:px-8 sm:py-20 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
         <div data-reveal className="lg:sticky lg:top-24 lg:self-start">
           <Eyebrow>{t("landing.faq.eyebrow")}</Eyebrow>

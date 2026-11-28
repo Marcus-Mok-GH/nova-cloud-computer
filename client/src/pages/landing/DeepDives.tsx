@@ -47,7 +47,7 @@ export default function DeepDives() {
   const { t } = useTranslation();
 
   return (
-    <section id="product" className="scroll-mt-24 border-t border-border">
+    <section id="product" className="landing-view scroll-mt-24 border-t border-border">
       <div className="mx-auto max-w-6xl px-5 pb-4 pt-14 sm:px-8 sm:pb-6 sm:pt-20">
         <div data-reveal className="max-w-3xl">
           <Eyebrow>{t("landing.product.eyebrow")}</Eyebrow>

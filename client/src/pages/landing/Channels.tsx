@@ -29,7 +29,7 @@ export default function Channels() {
   ];
 
   return (
-    <section id="channels" className="scroll-mt-24">
+    <section id="channels" className="landing-view scroll-mt-24">
       <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8 sm:py-20">
         <div data-reveal className="max-w-2xl">
           <Eyebrow>{t("landing.channels.eyebrow")}</Eyebrow>

@@ -226,73 +226,70 @@ button, a, [role="button"] { touch-action: manipulation; }
   isolation: isolate;
   background: var(--background);
   color: var(--foreground);
-}
-
-/* Grand Canyon sunrise behind the whole public page. One public-domain NPS
-   photo (Wikimedia Commons) in two treatments: daylight warms it to paper
-   and midnight grades it down under an ember glow. The layer is fixed to the
-   viewport so every section shares the same crop.
-
-   Two rules keep copy readable WITHOUT flattening the photo. First, the
-   scrim is COPY-FOCUSED: a radial behind the hero headline and another under
-   the product capture's caption, with only a light uniform wash across the
-   rest. Second, the sections whose paragraphs sit directly on the photo get
-   their own feathered wash (`--canyon-wash`), which fades out at both ends
-   so the canyon still reads in the gaps between them. An earlier version
-   leaned on one heavy full-bleed wash instead, which pushed the photo's
-   saturation from 90 down to 45 and left it barely legible. */
-.landing-shell {
   --canyon-wash: oklch(0.981 0.0079 73.7);
 }
 [data-theme="midnight"] .landing-shell {
   --canyon-wash: oklch(0.190 0.0102 67.1);
 }
-.landing-canyon-bg {
-  position: fixed;
+
+/* Every section of the public page is its own VIEW of the canyon: a
+   different crop, a different grade, and its own dissolve into the next.
+   The photo fills the section's PADDING box, so the section's hairline
+   border sits outside it and stays visible.
+
+   The wash that keeps the copy readable covers the CONTENT BAND only. The
+   section's own top and bottom padding, and the gutters either side of the
+   content column, are pure photo - that is what makes each section read as
+   its own place instead of one recurring texture.
+
+   An earlier version put a single fixed photo behind the whole page and
+   washed every section equally. The photo was washed flat and every section
+   looked the same; the fix is one view per section, each with its own crop
+   and grade, dissolving into its neighbour. */
+.landing-view {
+  position: relative;
+  isolation: isolate;
+}
+.landing-view::before {
+  content: "";
+  position: absolute;
   inset: 0;
   z-index: -1;
-  height: 100vh;
-  overflow: hidden;
-  pointer-events: none;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='0.05' filter='url(%23n)'/%3E%3C/svg%3E"),
+    image-set(
+      url("/landing/grand-canyon.avif") type("image/avif"),
+      url("/landing/grand-canyon.webp") type("image/webp")
+    );
+  background-size: 180px 180px, var(--v-size, 165% auto);
+  background-position: 0 0, var(--v-pos, 58% 44%);
+  background-blend-mode: multiply, normal;
+  filter: var(--v-grade, saturate(1.7) contrast(1.12) brightness(1.05));
+  /* The view dissolves at the section's edges: that IS the transition from
+     one view into the next. */
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 86%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 86%, transparent 100%);
 }
-.landing-canyon-bg > * { position: absolute; inset: 0; }
-.landing-canyon-photo {
-  background-image: image-set(
-    url("/landing/grand-canyon.avif") type("image/avif"),
-    url("/landing/grand-canyon.webp") type("image/webp")
-  );
-  /* The photo is zoomed past the pale sky band that `cover` puts across the
-     top of the frame. That band is nearly white (luminance 234), so any wash
-     over it produces flat cream and the landscape disappears; the strata and
-     shadowed rock below it are what actually read as a photograph. */
-  background-size: 165% auto;
-  background-position: 58% 44%;
-  /* The scrim no longer flattens the image, so the photo keeps its own
-     colour: push saturation and contrast back up instead of washing it. */
-  filter: saturate(1.5) contrast(1.12) brightness(1.02);
+.landing-view::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(180deg,
+    transparent 0,
+    color-mix(in srgb, var(--canyon-wash) var(--v-wash, 92%), transparent) var(--v-band, 88px),
+    color-mix(in srgb, var(--canyon-wash) var(--v-wash, 92%), transparent) calc(100% - var(--v-band, 88px)),
+    transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 var(--v-gutter, 116px), #000 calc(100% - var(--v-gutter, 116px)), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 var(--v-gutter, 116px), #000 calc(100% - var(--v-gutter, 116px)), transparent 100%);
 }
-.landing-canyon-scrim {
-  /* Deliberately light. The heavy wash lives with the COPY, not with the
-     viewport: see `.landing-hero-copy` below. A scrim strong enough to
-     protect text measured over the whole frame would flatten the photo
-     everywhere it is not strictly needed. */
-  background:
-    linear-gradient(180deg,
-      oklch(0.981 0.0079 73.7 / .14) 0%,
-      oklch(0.981 0.0079 73.7 / .04) 18%,
-      transparent 46%, transparent 74%,
-      oklch(0.981 0.0079 73.7 / .16) 100%),
-    linear-gradient(180deg,
-      oklch(0.981 0.0079 73.7 / .04),
-      oklch(0.981 0.0079 73.7 / .06) 55%,
-      oklch(0.981 0.0079 73.7 / .1));
-}
+
 /* The hero copy carries its OWN wash rather than borrowing one from the
-   scrim. The scrim is a FIXED viewport layer, so a gradient placed to suit
-   the headline at the top of the page misses that copy once the page
-   scrolls; a wash attached to the column travels with the text and covers
-   exactly the copy it protects - which is also what lets the rest of the
-   frame keep its rock. */
+   section's. The section layer is a fixed viewport layer, so a gradient
+   placed to suit the headline at the top of the page misses that copy once
+   the page scrolls; a wash attached to the column travels with the text and
+   covers exactly the copy it protects - which is also what lets the rest of
+   the frame keep its rock. */
 .landing-hero-copy {
   position: relative;
   isolation: isolate;
@@ -302,17 +299,20 @@ button, a, [role="button"] { touch-action: manipulation; }
   position: absolute;
   inset: -3rem -4.5rem -3rem -3rem;
   z-index: -1;
+  /* `--canyon-wash` carries the theme: cream by day, near-black by night.
+     Hardcoding the cream here once left the midnight headline as light text
+     on a near-white panel. */
   background: radial-gradient(112% 104% at 38% 48%,
-    oklch(0.981 0.0079 73.7 / .985) 0%,
-    oklch(0.981 0.0079 73.7 / .96) 46%,
-    oklch(0.981 0.0079 73.7 / .86) 64%,
-    oklch(0.981 0.0079 73.7 / .5) 80%,
+    color-mix(in srgb, var(--canyon-wash) 98.5%, transparent) 0%,
+    color-mix(in srgb, var(--canyon-wash) 96%, transparent) 46%,
+    color-mix(in srgb, var(--canyon-wash) 86%, transparent) 64%,
+    color-mix(in srgb, var(--canyon-wash) 50%, transparent) 80%,
     transparent 100%);
 }
 /* The caption under the product capture rides on its own wash rather than
-   the scrim's. The scrim is a FIXED viewport layer, so a gradient placed to
-   suit the caption at the top of the page misses it once the page scrolls;
-   a wash attached to the caption travels with the text. */
+   the section's. The section layer is a FIXED viewport layer, so a gradient
+   placed to suit the caption at the top of the page misses it once the page
+   scrolls; a wash attached to the caption travels with the text. */
 .landing-hero-caption {
   position: relative;
   isolation: isolate;
@@ -325,132 +325,217 @@ button, a, [role="button"] { touch-action: manipulation; }
   border-radius: 0.5rem;
   background: color-mix(in srgb, var(--canyon-wash) 88%, transparent);
 }
-/* Sections whose body copy sits directly on the photo get their own wash.
-   It fades to nothing at both ends, so the canyon still reads between
-   sections instead of being cut off by a hard band.
 
-   The fade is a FIXED 24px, which is narrower than the smallest section's
-   vertical padding (28px). Keying it to a share of the section instead put
-   a tall section's opening paragraph hundreds of pixels inside the ramp,
-   and let a short section's last line of copy fall into the fade-out. */
-.landing-shell #connections,
-.landing-shell #product,
-.landing-shell #uses,
-.landing-shell #channels,
-.landing-shell #faq {
-  background: linear-gradient(180deg,
-    transparent 0,
-    color-mix(in srgb, var(--canyon-wash) 76%, transparent) 24px,
-    color-mix(in srgb, var(--canyon-wash) 76%, transparent) calc(100% - 24px),
-    transparent 100%);
+/* ---- one view per section: crop, grade, and how much of the frame the
+   copy's wash takes ----
+   Each section crops a different region of the panorama and grades it
+   differently, so scrolling reads as a sequence of distinct places rather
+   than one repeated texture. The wash level is set per section by how much
+   small copy sits on it: the two `max-w-7xl` sections carry denser, smaller
+   type and keep a heavier wash, and the gutter is narrower there because
+   their content column starts closer to the viewport edge. */
+.landing-hero {
+  --v-size: 285% auto;
+  --v-pos: 64% 28%;
+  --v-grade: saturate(1.7) contrast(1.12) brightness(1.05) sepia(.18) saturate(1.5) hue-rotate(-8deg);
+  --v-wash: 40%;
+  --v-band: 120px;
+  --v-gutter: 160px;
 }
-/* This section carries a `bg-surface` background, so the photo reaches the
-   copy through it. It needs its own wash like the others, or its step
-   paragraphs sit on bare rock. */
-.landing-shell #how-it-works {
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--canyon-wash) 90%, transparent) 0%,
-    color-mix(in srgb, var(--canyon-wash) 90%, transparent) 100%);
+#connections {
+  --v-size: 190% auto;
+  --v-pos: 14% 62%;
+  --v-grade: saturate(1.85) contrast(1.2) brightness(1) hue-rotate(-12deg);
+  --v-wash: 88%;
+  --v-band: 0px;
+  --v-gutter: 96px;
+}
+#product {
+  --v-size: 283% auto;
+  --v-pos: 92% 100%;
+  --v-grade: saturate(2) contrast(1.28) brightness(1.08) hue-rotate(18deg);
+  --v-wash: 86%;
+  --v-band: 104px;
+  --v-gutter: 160px;
+}
+#how-it-works {
+  --v-size: 117% auto;
+  --v-pos: 0% 60%;
+  --v-grade: saturate(1.9) contrast(1.14) brightness(1.06) sepia(.3) hue-rotate(0deg);
+  --v-wash: 88%;
+  --v-band: 92px;
+  --v-gutter: 96px;
+}
+#uses {
+  --v-size: 300% auto;
+  --v-pos: 80% 72%;
+  --v-grade: saturate(1.65) contrast(1.22) brightness(.95) hue-rotate(18deg);
+  --v-wash: 84%;
+  --v-band: 92px;
+  --v-gutter: 160px;
+}
+#channels {
+  --v-size: 234% auto;
+  --v-pos: 90% 87%;
+  --v-grade: saturate(1.55) contrast(1.16) brightness(1.16);
+  --v-wash: 90%;
+  --v-band: 92px;
+  --v-gutter: 160px;
+}
+#pricing {
+  --v-size: 354% auto;
+  --v-pos: 84% 36%;
+  --v-grade: saturate(1.8) contrast(1.12) brightness(1.02) sepia(.24) hue-rotate(-8deg);
+  --v-wash: 76%;
+  --v-band: 92px;
+  --v-gutter: 160px;
+}
+#faq {
+  --v-size: 300% auto;
+  --v-pos: 60% 56%;
+  --v-grade: saturate(1.7) contrast(1.2) brightness(.98) hue-rotate(6deg);
+  --v-wash: 64%;
+  --v-band: 92px;
+  --v-gutter: 160px;
 }
 
-.landing-canyon-grain {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 180px 180px;
-  opacity: .05;
-  mix-blend-mode: multiply;
+/* ---- the same views, graded for the midnight theme ---- */
+[data-theme="midnight"] .landing-hero {
+  --v-grade: brightness(.8) saturate(1.4) contrast(1.12) hue-rotate(-8deg);
+  --v-wash: 58%;
 }
-[data-theme="midnight"] .landing-canyon-photo {
-  background-position: 58% 42%;
-  filter: brightness(.72) saturate(1.12) contrast(1.08);
+[data-theme="midnight"] #connections {
+  --v-grade: brightness(.7) saturate(1.55) contrast(1.2) hue-rotate(-26deg);
+  --v-wash: 92%;
 }
-[data-theme="midnight"] .landing-canyon-scrim {
-  /* Same light treatment as daylight, tinted to the night palette. */
-  background:
-    radial-gradient(58% 68% at 80% 2%, oklch(0.625 0.1563 43.8 / .4), transparent 66%),
-    linear-gradient(180deg,
-      oklch(0.190 0.0102 67.1 / .32) 0%,
-      oklch(0.190 0.0102 67.1 / .08) 18%,
-      transparent 48%, transparent 74%,
-      oklch(0.190 0.0102 67.1 / .34) 100%),
-    linear-gradient(180deg,
-      oklch(0.190 0.0102 67.1 / .1),
-      oklch(0.190 0.0102 67.1 / .14) 55%,
-      oklch(0.190 0.0102 67.1 / .2));
+[data-theme="midnight"] #product {
+  --v-grade: brightness(.66) saturate(1.5) contrast(1.26) hue-rotate(42deg);
+  --v-wash: 90%;
 }
-[data-theme="midnight"] .landing-hero-copy::before {
-  background: radial-gradient(112% 104% at 38% 48%,
-    oklch(0.190 0.0102 67.1 / .95) 0%,
-    oklch(0.190 0.0102 67.1 / .92) 46%,
-    oklch(0.190 0.0102 67.1 / .82) 64%,
-    oklch(0.190 0.0102 67.1 / .46) 80%,
-    transparent 100%);
+[data-theme="midnight"] #how-it-works {
+  --v-grade: brightness(.76) saturate(1.5) contrast(1.14) hue-rotate(4deg);
+  --v-wash: 92%;
 }
-[data-theme="midnight"] .landing-canyon-grain {
-  opacity: .08;
-  mix-blend-mode: overlay;
+[data-theme="midnight"] #uses {
+  --v-grade: brightness(.64) saturate(1.45) contrast(1.24) hue-rotate(52deg);
+  --v-wash: 88%;
 }
+[data-theme="midnight"] #channels {
+  --v-grade: brightness(.86) saturate(1.3) contrast(1.16);
+  --v-wash: 90%;
+}
+[data-theme="midnight"] #pricing {
+  --v-grade: brightness(.72) saturate(1.55) contrast(1.12) hue-rotate(-14deg);
+  --v-wash: 88%;
+}
+[data-theme="midnight"] #faq {
+  --v-grade: brightness(.68) saturate(1.4) contrast(1.22) hue-rotate(14deg);
+  --v-wash: 88%;
+}
+
 /* Phones need their own crop: `cover` on the wide panorama shrinks a 412px
    viewport to a 16% centre slice, which reads as a blurry smear. A portrait
    crop of the same public-domain photo keeps the strata and sky in frame. */
 @media (max-width: 1023px) {
-  .landing-canyon-bg {
-    height: 100vh;
+  .landing-view::before {
+    background-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='0.05' filter='url(%23n)'/%3E%3C/svg%3E"),
+      image-set(
+        url("/landing/grand-canyon-mobile.avif") type("image/avif"),
+        url("/landing/grand-canyon-mobile.webp") type("image/webp")
+      );
   }
-  .landing-canyon-photo {
-    background-image: image-set(
-      url("/landing/grand-canyon-mobile.avif") type("image/avif"),
-      url("/landing/grand-canyon-mobile.webp") type("image/webp")
-    );
-    background-position: 50% 26%;
+  /* A phone's content column spans nearly the whole viewport, so the
+     desktop gutters would leave bare rock behind the copy - and a narrow
+     crop of a wide panorama is a blur. Re-frame every view for the portrait
+     asset and pull the wash back in to meet the copy.
+
+     The gutter has to be restated per id: an id selector outranks the
+     `.landing-view` class rule above, so a single class-level override
+     would never take effect. */
+  .landing-hero,
+  #connections,
+  #product,
+  #how-it-works,
+  #uses,
+  #channels,
+  #pricing,
+  #faq {
+    --v-gutter: 0px;
   }
-  .landing-canyon-scrim {
-    /* On a phone the hero copy spans the full width, so the scrim stays
-       light and the copy column's own wash does the work (see the
-       `.landing-hero-copy` rule below). */
-    background:
-      linear-gradient(180deg,
-        oklch(0.981 0.0079 73.7 / .2) 0%,
-        oklch(0.981 0.0079 73.7 / .06) 16%,
-        transparent 46%, transparent 70%,
-        oklch(0.981 0.0079 73.7 / .2) 100%),
-      linear-gradient(180deg,
-        oklch(0.981 0.0079 73.7 / .05),
-        oklch(0.981 0.0079 73.7 / .08) 55%,
-        oklch(0.981 0.0079 73.7 / .12));
+  .landing-hero {
+    --v-size: 190% auto;
+    --v-pos: 52% 34%;
+    --v-band: 40px;
+    --v-wash: 58%;
   }
-  /* The copy column is full-bleed on a phone, so its wash has to be a
-     wide, shallow band rather than the desktop's tall radial. */
-  .landing-hero-copy::before {
-    inset: -2.5rem -1.5rem -2.5rem -1.5rem;
-    background: radial-gradient(118% 120% at 50% 46%,
-      oklch(0.981 0.0079 73.7 / .985) 0%,
-      oklch(0.981 0.0079 73.7 / .96) 48%,
-      oklch(0.981 0.0079 73.7 / .84) 66%,
-      oklch(0.981 0.0079 73.7 / .46) 82%,
-      transparent 100%);
+  #connections {
+    --v-size: 260% auto;
+    --v-pos: 22% 58%;
+    --v-band: 0px;
+    --v-wash: 86%;
   }
-  [data-theme="midnight"] .landing-canyon-photo {
-    background-position: 50% 26%;
+  #product {
+    --v-size: 300% auto;
+    --v-pos: 74% 66%;
+    --v-band: 40px;
+    --v-wash: 84%;
   }
-  [data-theme="midnight"] .landing-canyon-scrim {
-    background:
-      linear-gradient(180deg,
-        oklch(0.190 0.0102 67.1 / .36) 0%,
-        oklch(0.190 0.0102 67.1 / .1) 16%,
-        transparent 48%, transparent 72%,
-        oklch(0.190 0.0102 67.1 / .4) 100%),
-      linear-gradient(180deg,
-        oklch(0.190 0.0102 67.1 / .12),
-        oklch(0.190 0.0102 67.1 / .16) 55%,
-        oklch(0.190 0.0102 67.1 / .24));
+  #how-it-works {
+    --v-size: 250% auto;
+    --v-pos: 40% 72%;
+    --v-band: 40px;
+    --v-wash: 86%;
   }
-  [data-theme="midnight"] .landing-hero-copy::before {
-    background: radial-gradient(118% 120% at 50% 46%,
-      oklch(0.190 0.0102 67.1 / .95) 0%,
-      oklch(0.190 0.0102 67.1 / .92) 48%,
-      oklch(0.190 0.0102 67.1 / .8) 66%,
-      oklch(0.190 0.0102 67.1 / .42) 82%,
-      transparent 100%);
+  #uses {
+    --v-size: 285% auto;
+    --v-pos: 88% 46%;
+    --v-band: 40px;
+    --v-wash: 80%;
+  }
+  #channels {
+    --v-size: 310% auto;
+    --v-pos: 14% 26%;
+    --v-band: 40px;
+    --v-wash: 80%;
+  }
+  #pricing {
+    --v-size: 245% auto;
+    --v-pos: 62% 52%;
+    --v-band: 40px;
+    --v-wash: 80%;
+  }
+  #faq {
+    --v-size: 295% auto;
+    --v-pos: 30% 16%;
+    --v-band: 40px;
+    --v-wash: 84%;
+  }
+  /* The night wash is a dark scrim over lit rock, so it needs to be heavier
+     than the day wash to hold the light copy off the highlights. */
+  [data-theme="midnight"] .landing-hero {
+    --v-wash: 72%;
+  }
+  [data-theme="midnight"] #connections {
+    --v-wash: 94%;
+  }
+  [data-theme="midnight"] #product {
+    --v-wash: 92%;
+  }
+  [data-theme="midnight"] #how-it-works {
+    --v-wash: 94%;
+  }
+  [data-theme="midnight"] #uses {
+    --v-wash: 90%;
+  }
+  [data-theme="midnight"] #channels {
+    --v-wash: 92%;
+  }
+  [data-theme="midnight"] #pricing {
+    --v-wash: 90%;
+  }
+  [data-theme="midnight"] #faq {
+    --v-wash: 90%;
   }
 }
 
@@ -465,12 +550,12 @@ button, a, [role="button"] { touch-action: manipulation; }
   background-size: 22px 22px;
 }
 
-/* Plain paper background and editorial display type keep the product in focus. */
-.landing-hero { position: relative; }
+/* Editorial display type keeps the product in focus. */
 .landing-display { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.02em; }
 
-/* Section surface bands stay translucent so the fixed canyon reads through
-   them; the token still drives the colour in both themes. */
+/* Section surface bands stay translucent so the section's own view of the
+   canyon reads through them; the token still drives the colour in both
+   themes. */
 .landing-shell .bg-surface {
   background-color: color-mix(in srgb, var(--surface) 78%, transparent);
 }

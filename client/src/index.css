@@ -253,7 +253,10 @@ button, a, [role="button"] { touch-action: manipulation; }
 .landing-view::before {
   content: "";
   position: absolute;
-  inset: 0;
+  /* The layer extends past the section's own box (see the mask below) so a
+     section's fade reveals the NEIGHBOURING section's photograph instead of
+     the cream page behind it - otherwise every boundary showed a pale band. */
+  inset: -8% 0;
   z-index: -1;
   background-image:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='0.05' filter='url(%23n)'/%3E%3C/svg%3E"),
@@ -267,6 +270,8 @@ button, a, [role="button"] { touch-action: manipulation; }
   filter: var(--v-grade, saturate(1.7) contrast(1.12) brightness(1.05));
   /* The view dissolves at the section's edges: that IS the transition from
      one view into the next. */
+  /* The dissolve between sections. 14% of the (taller) layer, so the
+     visible dissolve at the seam is short. */
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 86%, transparent 100%);
   mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 86%, transparent 100%);
 }
@@ -287,7 +292,7 @@ button, a, [role="button"] { touch-action: manipulation; }
   z-index: -1;
   border-radius: inherit;
   background: var(--canyon-wash);
-  opacity: var(--v-panel, .97);
+  opacity: var(--v-panel, 1);
   box-shadow: 0 18px 48px -24px rgb(42 33 28 / .55);
 }
 [data-theme="midnight"] .landing-panel::before {
@@ -314,7 +319,7 @@ button, a, [role="button"] { touch-action: manipulation; }
   z-index: -1;
   border-radius: inherit;
   background: var(--canyon-wash);
-  opacity: var(--v-panel, .97);
+  opacity: var(--v-panel, 1);
   box-shadow: 0 18px 48px -24px rgb(42 33 28 / .55);
 }
 [data-theme="midnight"] .landing-hero-copy::before {
@@ -349,83 +354,83 @@ button, a, [role="button"] { touch-action: manipulation; }
   --v-size: 150% auto;
   --v-pos: 64% 28%;
   --v-grade: saturate(1.95) contrast(1.14) brightness(1.14) sepia(.16) saturate(1.5) hue-rotate(-8deg);
-  --v-panel: .97;
+  --v-panel: 1;
 }
 #connections {
   --v-size: 190% auto;
   --v-pos: 14% 62%;
   --v-grade: saturate(2.1) contrast(1.22) brightness(1.12) hue-rotate(-12deg);
-  --v-panel: .97;
+  --v-panel: 1;
 }
 #product {
   --v-size: 283% auto;
   --v-pos: 92% 100%;
   --v-grade: saturate(2.25) contrast(1.3) brightness(1.18) hue-rotate(18deg);
-  --v-panel: .97;
+  --v-panel: 1;
 }
 #how-it-works {
   --v-size: 117% auto;
   --v-pos: 0% 60%;
   --v-grade: saturate(2.15) contrast(1.16) brightness(1.2) sepia(.28) hue-rotate(0deg);
-  --v-panel: .97;
+  --v-panel: 1;
 }
 #uses {
   --v-size: 300% auto;
   --v-pos: 80% 72%;
   --v-grade: saturate(1.95) contrast(1.24) brightness(1.1) hue-rotate(18deg);
-  --v-panel: .97;
+  --v-panel: 1;
 }
 #channels {
   --v-size: 234% auto;
   --v-pos: 90% 87%;
   --v-grade: saturate(1.85) contrast(1.18) brightness(1.26);
-  --v-panel: .97;
+  --v-panel: 1;
 }
 #pricing {
   --v-size: 354% auto;
   --v-pos: 84% 36%;
   --v-grade: saturate(2.05) contrast(1.14) brightness(1.14) sepia(.22) hue-rotate(-8deg);
-  --v-panel: .97;
+  --v-panel: 1;
 }
 #faq {
   --v-size: 300% auto;
   --v-pos: 60% 56%;
   --v-grade: saturate(1.95) contrast(1.22) brightness(1.1) hue-rotate(6deg);
-  --v-panel: .97;
+  --v-panel: 1;
 }
 
 /* ---- the same views, graded for the midnight theme ---- */
 [data-theme="midnight"] .landing-hero {
   --v-grade: brightness(.86) saturate(1.55) contrast(1.12) hue-rotate(-8deg);
-  --v-panel: .95;
+  --v-panel: 1;
 }
 [data-theme="midnight"] #connections {
   --v-grade: brightness(.8) saturate(1.7) contrast(1.2) hue-rotate(-14deg);
-  --v-panel: .95;
+  --v-panel: 1;
 }
 [data-theme="midnight"] #product {
   --v-grade: brightness(.74) saturate(1.65) contrast(1.26) hue-rotate(20deg);
-  --v-panel: .95;
+  --v-panel: 1;
 }
 [data-theme="midnight"] #how-it-works {
   --v-grade: brightness(.84) saturate(1.65) contrast(1.14) hue-rotate(2deg);
-  --v-panel: .95;
+  --v-panel: 1;
 }
 [data-theme="midnight"] #uses {
   --v-grade: brightness(.74) saturate(1.6) contrast(1.24) hue-rotate(20deg);
-  --v-panel: .95;
+  --v-panel: 1;
 }
 [data-theme="midnight"] #channels {
   --v-grade: brightness(.92) saturate(1.45) contrast(1.16);
-  --v-panel: .95;
+  --v-panel: 1;
 }
 [data-theme="midnight"] #pricing {
   --v-grade: brightness(.8) saturate(1.7) contrast(1.12) hue-rotate(-10deg);
-  --v-panel: .95;
+  --v-panel: 1;
 }
 [data-theme="midnight"] #faq {
   --v-grade: brightness(.76) saturate(1.55) contrast(1.22) hue-rotate(8deg);
-  --v-panel: .95;
+  --v-panel: 1;
 }
 
 /* Phones need their own crop: `cover` on the wide panorama shrinks a 412px

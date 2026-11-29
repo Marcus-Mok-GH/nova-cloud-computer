@@ -1,3 +1,35 @@
+2026-11-29 - fix(landing): give the CTA band and the footer their own views
+
+The last two regions of the page were still paper. The developer CTA band
+and the footer now carry their own crops and grades like every other
+section, so the canyon runs to the bottom of the page instead of stopping
+above the final CTA. The footer runs its layer to the page edge, so the
+photograph runs off the bottom rather than fading into cream.
+
+While measuring this, a real defect surfaced in the transition that shipped
+in #447. The sections are siblings, and each one's photo layer is a
+`z-index: -1` child that reaches past the seam so the fade can uncover the
+neighbouring photograph. But a section that creates its own stacking context
+paints with the section as one unit in DOM order - so the NEXT section's
+photograph landed on THIS section's copy as a translucent wash. The
+connections strip was the worst hit: its small grey text rendered at
+rgb(98,80,92) instead of its declared rgb(94,80,71), and the lead
+paragraph at rgb(137,132,125) instead of rgb(94,80,71). The contrast still
+passed, so only a check on the RENDERED colour against the DECLARED colour
+could see it.
+
+With no stacking context on the section, every photo layer is a `z-index:
+-1` child of the shell's stacking context: they still overlap each other in
+DOM order, so the dissolve works, and all of them paint below all of the
+content.
+
+Measured on the rendered page: the share of the viewport that reads as
+photograph is 47% on desktop and 89% in the midnight theme, the copy that
+fails WCAG AA against what the same text scores on plain paper is zero in
+both themes on desktop and on a 412px phone, and the copy renders in its
+declared colour (3 of 133 text elements off by more than 10/255, which is
+antialiasing, against 14 of 64 with the defect present).
+
 2026-11-28 - fix(landing): fill the page with the canyon, not just its edges
 
 The backdrop was still barely there. Measured on the live page, only 14% of

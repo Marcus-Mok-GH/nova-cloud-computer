@@ -35,9 +35,9 @@ export default function SiteFooter() {
   ];
 
   return (
-    <footer className="border-t border-border bg-surface">
+    <footer id="footer" className="landing-view border-t border-border">
       <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8 sm:py-16">
-        <div className="max-w-2xl">
+        <div className="landing-panel max-w-2xl px-5 py-4 sm:px-6 sm:py-5">
           <h2 className="landing-display text-2xl leading-snug text-foreground sm:text-4xl">
             {t("landing.footer.cta.title")}
           </h2>
@@ -50,7 +50,7 @@ export default function SiteFooter() {
             />
           </div>
         </div>
-        <div className="mt-12 grid gap-8 border-t border-border pt-10 sm:grid-cols-3">
+        <div className="landing-panel mt-10 grid gap-8 px-5 py-4 sm:grid-cols-3 sm:px-6 sm:py-5">
           {columns.map(column => (
             <div key={column.titleKey}>
               <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
@@ -71,7 +71,7 @@ export default function SiteFooter() {
             </div>
           ))}
         </div>
-        <div className="mt-10 flex flex-col gap-2 border-t border-border pt-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+        <div className="landing-panel mt-8 flex flex-col gap-2 px-5 py-3 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <span>Nova cloud computer</span>
           <span>{t("landing.footer.tagline")}</span>
         </div>

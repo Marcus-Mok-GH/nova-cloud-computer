@@ -279,6 +279,36 @@ describe("the landing page's per-section views", () => {
     expect(rule).toContain("var(--canyon-wash)");
   });
 
+  it("keeps the photo layers BELOW every section's copy", () => {
+    // The sections are siblings, and each one's photo layer is a
+    // `z-index: -1` child that reaches past the seam so the fade can
+    // uncover the neighbouring photograph. If a section creates its own
+    // stacking context, that layer paints with the section as one unit in
+    // DOM order - so the NEXT section's photograph lands on THIS section's
+    // copy as a translucent wash. Measured on the rendered page, that
+    // washed the connections strip's small grey text and muddied every
+    // colour it touched (the copy rendered at rgb(98,80,92) instead of its
+    // declared rgb(94,80,71), and the lead paragraph at rgb(137,132,125)
+    // instead of rgb(94,80,71)).
+    //
+    // With no stacking context on the section, every photo layer is a
+    // `z-index: -1` child of the shell's stacking context: they still
+    // overlap each other in DOM order (so the dissolve works) and all of
+    // them paint below all of the content.
+    const start = css.indexOf(".landing-view {");
+    expect(start).toBeGreaterThan(-1);
+    const rule = css.slice(start, css.indexOf("}", start) + 1);
+    expect(rule).not.toMatch(/isolation:\s*isolate/);
+    expect(rule).not.toMatch(/z-index:\s*[1-9]/);
+    expect(rule).toContain("position: relative");
+
+    // The layer itself must stay at z-index -1 so it sits under the copy.
+    const layerStart = css.indexOf(".landing-view::before {");
+    expect(layerStart).toBeGreaterThan(-1);
+    const layer = css.slice(layerStart, css.indexOf("}", layerStart) + 1);
+    expect(layer).toContain("z-index: -1");
+  });
+
   it("does not leave the old single fixed backdrop behind the sections", () => {
     // The page used to carry one fixed photo layer for the whole scroll.
     // It is gone now that each section owns its view; a leftover layer would

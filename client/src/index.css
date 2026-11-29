@@ -246,9 +246,23 @@ button, a, [role="button"] { touch-action: manipulation; }
    washed every section equally. The photo was washed flat and every section
    looked the same; the fix is one view per section, each with its own crop
    and grade, dissolving into its neighbour. */
+/* The section must NOT create its own stacking context.
+
+   Each section's photo layer is a `z-index: -1` child of the section, and
+   the sections are siblings. If a section creates a stacking context, its
+   whole context - including the photo layer - paints as one unit in DOM
+   order, so the NEXT section's layer (which reaches up past the seam to
+   make the dissolve) paints over THIS section's copy. The seam photo
+   arrives as a translucent wash across the copy above it: measured, it
+   turned the connections strip's small grey text a full shade darker.
+
+   With no stacking context on the section, every photo layer is a
+   `z-index: -1` child of the SHELL's stacking context. All the layers
+   therefore paint below ALL the content, and still overlap each other in
+   DOM order - so the dissolve works and no photograph ever reaches the
+   copy. */
 .landing-view {
   position: relative;
-  isolation: isolate;
 }
 .landing-view::before {
   content: "";
@@ -275,6 +289,29 @@ button, a, [role="button"] { touch-action: manipulation; }
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 86%, transparent 100%);
   mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 86%, transparent 100%);
 }
+/* The footer is the last view on the page: its layer stops at the page edge
+   (so it cannot add scroll height) and its dissolve is at the TOP only, so
+   the canyon runs all the way off the bottom of the page.
+
+   The footer must NOT extend its own layer upward. It is the last element
+   on the page, so its stacking context paints over everything above it -
+   a layer reaching up would tint the CTA band. The dissolve is instead
+   driven from above: the CTA band's layer reaches DOWN into the footer
+   (#dev::before below) and the footer's own layer fades in over the top
+   40px, so the two photographs cross-dissolve instead of butting. */
+#footer::before {
+  inset: 0;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 40px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 40px);
+}
+/* The CTA band's layer reaches down into the footer so the two photographs
+   overlap. 60px is more than the footer's 40px fade, so there is always
+   enough of the band's photograph under the footer's fade to cross-dissolve
+   into. */
+#dev::before {
+  inset: -8% 0 -60px;
+}
+
 /* The copy sits on PAPER PANELS, not on a wash across the section. A
    section-wide wash can only protect the copy by burying the photograph it
    is supposed to reveal: measured on the rendered page, a band wash left
@@ -399,6 +436,26 @@ button, a, [role="button"] { touch-action: manipulation; }
   --v-panel: 1;
 }
 
+/* ---- the last two views on the page: the developer CTA band and the
+   footer ----
+   The CTA band keeps its inverted card - it is the one deliberate dark
+   moment on the page - but it now sits on its own view of the canyon
+   instead of on flat cream. */
+#dev {
+  --v-size: 205% auto;
+  --v-pos: 22% 52%;
+  --v-grade: saturate(1.95) contrast(1.18) brightness(1.12) hue-rotate(-6deg);
+  --v-panel: 1;
+}
+/* The footer runs the canyon to the very bottom of the page, so its layer
+   does not extend past the page and its dissolve is at the TOP only. */
+#footer {
+  --v-size: 235% auto;
+  --v-pos: 74% 64%;
+  --v-grade: saturate(1.9) contrast(1.2) brightness(1.1) hue-rotate(10deg);
+  --v-panel: 1;
+}
+
 /* ---- the same views, graded for the midnight theme ---- */
 [data-theme="midnight"] .landing-hero {
   --v-grade: brightness(.86) saturate(1.55) contrast(1.12) hue-rotate(-8deg);
@@ -430,6 +487,14 @@ button, a, [role="button"] { touch-action: manipulation; }
 }
 [data-theme="midnight"] #faq {
   --v-grade: brightness(.76) saturate(1.55) contrast(1.22) hue-rotate(8deg);
+  --v-panel: 1;
+}
+[data-theme="midnight"] #dev {
+  --v-grade: brightness(.82) saturate(1.6) contrast(1.16) hue-rotate(-8deg);
+  --v-panel: 1;
+}
+[data-theme="midnight"] #footer {
+  --v-grade: brightness(.78) saturate(1.55) contrast(1.2) hue-rotate(12deg);
   --v-panel: 1;
 }
 
@@ -480,6 +545,14 @@ button, a, [role="button"] { touch-action: manipulation; }
   #faq {
     --v-size: 295% auto;
     --v-pos: 30% 16%;
+  }
+  #dev {
+    --v-size: 270% auto;
+    --v-pos: 36% 44%;
+  }
+  #footer {
+    --v-size: 300% auto;
+    --v-pos: 60% 52%;
   }
 }
 

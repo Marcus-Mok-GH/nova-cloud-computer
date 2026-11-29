@@ -11,7 +11,7 @@ export default function DevCallout() {
   const { t } = useTranslation();
 
   return (
-    <section className="px-5 py-14 sm:px-8 sm:py-20">
+    <section id="dev" className="landing-view px-5 py-14 sm:px-8 sm:py-20">
       <div className="landing-invert mx-auto max-w-6xl overflow-hidden rounded-[2rem] border border-border/20">
         <div className="flex flex-col gap-8 px-6 py-12 sm:px-10 sm:py-14 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl">

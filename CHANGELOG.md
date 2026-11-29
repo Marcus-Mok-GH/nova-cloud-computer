@@ -1,3 +1,14 @@
+2026-11-29 - fix(boot): stop the HTML parser truncating the boot screen's style
+
+The boot screen's inline style carried `font-family:"DM Sans",...`. A double
+quote inside a double-quoted attribute ends the attribute, so the HTML
+parser truncated the style at `font-family:` and threw the rest of the
+declaration away: the boot screen's own text - the "Nova could not start"
+headline - rendered in the browser's default font instead of the brand
+face, and every server-side render logged a parse5 error for the malformed
+attribute. The font names inside the attribute now use single quotes, so
+the value survives parsing intact.
+
 2026-11-29 - fix(landing): give the CTA band and the footer their own views
 
 The last two regions of the page were still paper. The developer CTA band

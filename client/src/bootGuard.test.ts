@@ -198,6 +198,25 @@ describe("boot wordmark animation", () => {
     expect(elements["boot-retry"].hidden).toBe(false);
   });
 
+  it("keeps the boot screen's inline style intact when the HTML is parsed", () => {
+    // A double quote inside a double-quoted attribute ends the attribute.
+    // The boot screen's inline style carried `font-family:"DM Sans",...`, so
+    // the HTML parser truncated the style at `font-family:` and threw the
+    // rest of the declaration away - the boot screen's own text (the error
+    // headline) then rendered in the browser's default font, and every
+    // server-side render logged a parse5 error for the malformed attribute.
+    // Font names inside the attribute use SINGLE quotes so the value
+    // survives.
+    const boot = bootMarkup();
+    const style = /id="boot"[^>]*\sstyle="([^"]*)"/.exec(boot)?.[1];
+    expect(style).toBeDefined();
+    expect(style).toContain("font-family:");
+    expect(style).toContain("'DM Sans'");
+    expect(style!.endsWith("sans-serif;")).toBe(true);
+    // No raw double quote may appear inside the attribute value.
+    expect(style).not.toContain('"');
+  });
+
   it("clips the flowing band to the letterforms", () => {
     const styles = bootStyles();
     expect(styles).toMatch(/background-clip:\s*text/);

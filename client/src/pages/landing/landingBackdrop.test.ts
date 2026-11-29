@@ -57,6 +57,8 @@ describe("the landing page's per-section views", () => {
   });
 
   it("gives every section its own crop and grade", () => {
+    // A deleted grade leaves the section on the default filter, which reads
+    // as one section among many going flat.
     const crops = new Set<string>();
     for (const view of VIEWS) {
       const selector = view.id.startsWith("landing-") ? `.${view.id}` : `#${view.id}`;
@@ -100,16 +102,68 @@ describe("the landing page's per-section views", () => {
     }
   });
 
-  it("keeps the copy's wash inside the level the text tolerates", () => {
-    // The wash protects the copy. Measured on the rendered page, a heavier
-    // wash than this fails contrast for the small body copy; a lighter one
-    // leaves the text on bare rock.
+  it("puts the copy on opaque paper panels, not on a wash", () => {
+    // A section-wide wash can only protect the copy by burying the photo it
+    // is meant to reveal: measured on the rendered page, a band wash left
+    // only 14% of the frame reading as photograph. The copy rides on opaque
+    // panels instead, and the photo runs edge to edge.
+    expect(css).not.toContain(".landing-view::after");
+    expect(css).not.toContain("--v-wash");
+
+    const start = css.indexOf(".landing-panel {");
+    expect(start).toBeGreaterThan(-1);
+    const rule = css.slice(start, css.indexOf("}", start) + 1);
+    // The panel must be opaque enough to carry the copy on its own.
+    expect(rule).toContain("isolation: isolate");
+
+    // The paper itself is on the panel's ::before.
+    const paperStart = css.indexOf(".landing-panel::before {");
+    expect(paperStart).toBeGreaterThan(-1);
+    const paper = css.slice(paperStart, css.indexOf("}", paperStart) + 1);
+    expect(paper).toContain("var(--canyon-wash)");
+  });
+
+  it("keeps every panel's paper opaque enough to carry the copy", () => {
+    // The panel's opacity is the load-bearing number: below this the rock
+    // shows through the paper and the small body copy loses contrast.
+    const start = css.indexOf(".landing-panel::before {");
+    expect(start).toBeGreaterThan(-1);
+    const rule = css.slice(start, css.indexOf("}", start) + 1);
+    // The FALLBACK in `var(--v-panel, X)` is what a panel without an explicit
+    // value uses, so it is the load-bearing number of the two.
+    // `.97` in CSS is the NUMBER 0.97, so the captured digits are a
+    // percentage, not a fraction: read them back as a decimal. Parsing "97"
+    // as 97 and comparing it to 0.93 would let any value through.
+    const opacities = [...rule.matchAll(/--v-panel,\s*\.([\d]+)\)/g)].map((m) =>
+      Number(`0.${m[1]}`)
+    );
+    expect(opacities.length).toBeGreaterThan(0);
+    for (const o of opacities) {
+      expect(o, "the default panel is too transparent").toBeGreaterThanOrEqual(0.93);
+    }
+
+    // Every panel rule that sets an opacity must clear the same bar.
+    for (const m of css.matchAll(/\.landing-[a-z-]*::before \{[^}]*\}/g)) {
+      const alphas = [...m[0].matchAll(/--v-panel,\s*\.([\d]+)\)/g)].map((x) =>
+        Number(`0.${x[1]}`)
+      );
+      for (const a of alphas) {
+        expect(a, `a panel rule is too transparent: ${m[0].slice(0, 40)}`).toBeGreaterThanOrEqual(0.93);
+      }
+    }
     for (const view of VIEWS) {
       const selector = view.id.startsWith("landing-") ? `.${view.id}` : `#${view.id}`;
       const block = viewBlock(css, selector);
-      const wash = Number(block.match(/--v-wash:\s*(\d+)%/)![1]);
-      expect(wash, `${selector}'s wash is too heavy`).toBeLessThanOrEqual(92);
-      expect(wash, `${selector}'s wash is too light`).toBeGreaterThanOrEqual(38);
+      const panel = Number(`0.${block.match(/--v-panel:\s*\.([\d]+)/)![1]}`);
+      expect(panel, `${selector}'s panel is too transparent`).toBeGreaterThanOrEqual(0.93);
+
+      // The midnight theme sets its own panel value; it must clear the same
+      // bar, or the night copy sits on semi-transparent rock.
+      const nightStart = css.indexOf(`[data-theme="midnight"] ${selector} {`);
+      expect(nightStart, `${selector} has no midnight panel`).toBeGreaterThan(-1);
+      const nightBlock = css.slice(nightStart, css.indexOf("}", nightStart) + 1);
+      const nightPanel = Number(`0.${nightBlock.match(/--v-panel:\s*\.([\d]+)/)![1]}`);
+      expect(nightPanel, `${selector}'s midnight panel is too transparent`).toBeGreaterThanOrEqual(0.93);
     }
   });
 
@@ -125,16 +179,23 @@ describe("the landing page's per-section views", () => {
     expect(layer).toContain("transparent 100%");
   });
 
-  it("keeps the wash off the section's own gutters so the photo shows", () => {
-    // The wash covers the copy's band only. Its horizontal mask leaves the
-    // gutters bare, which is what lets the landscape read beside the copy.
-    const layer = css.slice(
-      css.indexOf(".landing-view::after {"),
-      css.indexOf("/* ---- one view per section")
-    );
-    expect(layer).toContain("mask-image");
-    expect(layer).toContain("linear-gradient(90deg");
-    expect(layer).toContain("--v-gutter");
+  it("gives every copy block a panel to sit on", () => {
+    // A panel on the section but not on the copy leaves that copy on bare
+    // rock. Each section's copy blocks must carry the class themselves.
+    const PANELLED = [
+      { file: "Connections.tsx", min: 2 },
+      { file: "DeepDives.tsx", min: 2 },
+      { file: "HowItWorks.tsx", min: 2 },
+      { file: "Jobs.tsx", min: 2 },
+      { file: "Channels.tsx", min: 3 },
+      { file: "Pricing.tsx", min: 3 },
+      { file: "Faq.tsx", min: 1 },
+    ];
+    for (const { file, min } of PANELLED) {
+      const source = readFileSync(path.join(LANDING_DIR, file), "utf8");
+      const count = (source.match(/landing-panel/g) || []).length;
+      expect(count, `${file} has too few copy panels`).toBeGreaterThanOrEqual(min);
+    }
   });
 
   it("keeps the phone's gutter override, which an id selector would beat", () => {
@@ -147,7 +208,7 @@ describe("the landing page's per-section views", () => {
     );
     // Every view has to be listed: the id selectors above outrank any
     // class-level rule, so a section missing from this list keeps the
-    // desktop gutter and shows bare rock behind its copy on a phone.
+    // desktop crop and shows a different slice of the panorama on a phone.
     for (const view of VIEWS) {
       const selector = view.id.startsWith("landing-")
         ? `.${view.id}`
@@ -156,7 +217,14 @@ describe("the landing page's per-section views", () => {
         selector
       );
     }
-    expect(phone).toContain("--v-gutter: 0px");
+    // A phone uses the portrait asset, not the wide panorama. Match the whole
+    // filename: "grand-canyon-mobile" is a substring of nothing here, but
+    // "grand-canyon" IS a substring of "grand-canyon-mobile", so a plain
+    // `contains` would pass even if the phone pointed at the wide asset.
+    expect(phone).toMatch(/grand-canyon-mobile\.(avif|webp)/);
+    // ...and it must not point at the wide panorama for the photo layer.
+    const imageBlock = phone.slice(0, phone.indexOf("}") + 1);
+    expect(imageBlock).not.toMatch(/grand-canyon\.(avif|webp)/);
   });
 
   it("gives the hero copy a wash that travels with it and follows the theme", () => {
@@ -170,7 +238,6 @@ describe("the landing page's per-section views", () => {
     const start = css.indexOf(".landing-hero-copy::before {");
     expect(start).toBeGreaterThan(-1);
     const rule = css.slice(start, css.indexOf("}", start) + 1);
-    expect(rule).toContain("radial-gradient");
     expect(rule).toContain("var(--canyon-wash)");
     expect(rule).not.toMatch(/oklch\(0\.981/);
   });

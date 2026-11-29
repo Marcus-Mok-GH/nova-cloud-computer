@@ -70,7 +70,7 @@ export default function Pricing() {
       className="landing-view scroll-mt-24 border-y border-border"
     >
       <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8 sm:py-20">
-        <div data-reveal className="max-w-2xl">
+        <div data-reveal className="landing-panel max-w-2xl px-5 py-4 sm:px-6 sm:py-5">
           <Eyebrow>{t("landing.pricing.eyebrow")}</Eyebrow>
           <h2 className="landing-display mt-4 text-3xl leading-tight text-foreground sm:text-5xl">
             {t("landing.pricing.title")}
@@ -80,7 +80,7 @@ export default function Pricing() {
           </p>
         </div>
 
-        <div data-reveal-group className="mt-10 grid gap-4 sm:mt-12 sm:grid-cols-3">
+        <div data-reveal-group className="landing-panel mt-10 grid gap-4 px-5 py-5 sm:mt-12 sm:px-6 sm:grid-cols-3">
           {plans.map(plan => (
             <section
               key={plan.name}
@@ -119,7 +119,7 @@ export default function Pricing() {
             </section>
           ))}
         </div>
-        <p className="mt-4 max-w-3xl text-xs leading-5 text-muted-foreground">
+        <p className="landing-panel mt-4 max-w-3xl px-4 py-2.5 text-xs leading-5 text-muted-foreground">
           {t("landing.pricing.extra")}
         </p>
 

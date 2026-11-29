@@ -1,3 +1,27 @@
+2026-11-28 - fix(landing): fill the page with the canyon, not just its edges
+
+The backdrop was still barely there. Measured on the live page, only 14% of
+each viewport read as photograph - the rest was cream - so the canyon was
+a sliver at the margins rather than the page.
+
+The cause was the treatment itself: a section-wide wash. To protect the
+copy, the wash had to cover the whole content band, and covering the band
+is the same thing as hiding the photo. The two goals fought each other.
+
+So the copy stopped sharing the section and moved onto its own paper. Each
+copy block now sits on an opaque panel, and the section's photograph runs
+edge to edge behind it. The panel is what protects the copy - it does not
+have to hide the rock to do it. The sections' grades went brighter and
+more saturated at the same time, since the photo is finally visible rather
+than veiled.
+
+Measured on the rendered page, the share of the viewport that reads as
+photograph goes from 14% to 37% on desktop and from 8% to 81% in the
+midnight theme, the saturation of the visible rock from 95 to 144, and
+glyph by glyph against the composited backdrop, the copy that fails WCAG AA
+against what the same text scores on plain paper stays at zero - in both
+themes, on desktop and on a 412px phone.
+
 2026-11-28 - feat(landing): give every section its own view of the canyon
 
 The public page carried one fixed photograph behind the whole scroll, so

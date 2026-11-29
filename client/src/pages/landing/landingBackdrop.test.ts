@@ -37,6 +37,15 @@ function viewBlock(css: string, selector: string): string {
   return css.slice(start, css.indexOf("}", start) + 1);
 }
 
+/**
+ * Read a CSS opacity written as `.97` or `1`. `.97` is the NUMBER 0.97, so
+ * the captured digits are a percentage, not a fraction - reading "97" as 97
+ * and comparing it to 0.93 would let any value through.
+ */
+function cssOpacity(raw: string): number {
+  return raw.startsWith(".") ? Number(`0${raw}`) : Number(raw);
+}
+
 describe("the landing page's per-section views", () => {
   const css = readFileSync(LANDING_CSS, "utf8");
 
@@ -134,36 +143,40 @@ describe("the landing page's per-section views", () => {
     // `.97` in CSS is the NUMBER 0.97, so the captured digits are a
     // percentage, not a fraction: read them back as a decimal. Parsing "97"
     // as 97 and comparing it to 0.93 would let any value through.
-    const opacities = [...rule.matchAll(/--v-panel,\s*\.([\d]+)\)/g)].map((m) =>
-      Number(`0.${m[1]}`)
+    const opacities = [...rule.matchAll(/--v-panel,\s*(\.?[\d]+)\)/g)].map((m) =>
+      cssOpacity(m[1])
     );
     expect(opacities.length).toBeGreaterThan(0);
     for (const o of opacities) {
-      expect(o, "the default panel is too transparent").toBeGreaterThanOrEqual(0.93);
+      // The panel must be FULLY opaque. A neighbouring section's photo bleeds
+      // past the section edge to make the transition, and a translucent panel
+      // let that bleed tint the paper - which cost the small body copy its
+      // contrast (measured: 5 desktop and 3 phone failures at 97%).
+      expect(o, "the default panel is not opaque").toBe(1);
     }
 
     // Every panel rule that sets an opacity must clear the same bar.
     for (const m of css.matchAll(/\.landing-[a-z-]*::before \{[^}]*\}/g)) {
-      const alphas = [...m[0].matchAll(/--v-panel,\s*\.([\d]+)\)/g)].map((x) =>
-        Number(`0.${x[1]}`)
+      const alphas = [...m[0].matchAll(/--v-panel,\s*(\.?[\d]+)\)/g)].map((x) =>
+        cssOpacity(x[1])
       );
       for (const a of alphas) {
-        expect(a, `a panel rule is too transparent: ${m[0].slice(0, 40)}`).toBeGreaterThanOrEqual(0.93);
+        expect(a, `a panel rule is not opaque: ${m[0].slice(0, 40)}`).toBe(1);
       }
     }
     for (const view of VIEWS) {
       const selector = view.id.startsWith("landing-") ? `.${view.id}` : `#${view.id}`;
       const block = viewBlock(css, selector);
-      const panel = Number(`0.${block.match(/--v-panel:\s*\.([\d]+)/)![1]}`);
-      expect(panel, `${selector}'s panel is too transparent`).toBeGreaterThanOrEqual(0.93);
+      const panel = cssOpacity(block.match(/--v-panel:\s*(\.?[\d]+)/)![1]);
+      expect(panel, `${selector}'s panel is not opaque`).toBe(1);
 
       // The midnight theme sets its own panel value; it must clear the same
       // bar, or the night copy sits on semi-transparent rock.
       const nightStart = css.indexOf(`[data-theme="midnight"] ${selector} {`);
       expect(nightStart, `${selector} has no midnight panel`).toBeGreaterThan(-1);
       const nightBlock = css.slice(nightStart, css.indexOf("}", nightStart) + 1);
-      const nightPanel = Number(`0.${nightBlock.match(/--v-panel:\s*\.([\d]+)/)![1]}`);
-      expect(nightPanel, `${selector}'s midnight panel is too transparent`).toBeGreaterThanOrEqual(0.93);
+      const nightPanel = cssOpacity(nightBlock.match(/--v-panel:\s*(\.?[\d]+)/)![1]);
+      expect(nightPanel, `${selector}'s midnight panel is not opaque`).toBe(1);
     }
   });
 
@@ -171,12 +184,26 @@ describe("the landing page's per-section views", () => {
     // A hard edge would cut the landscape off at every section boundary.
     const layer = css.slice(
       css.indexOf(".landing-view::before {"),
-      css.indexOf(".landing-view::after {")
+      css.indexOf(".landing-panel {")
     );
     expect(layer).toContain("mask-image");
     expect(layer).toContain("linear-gradient(180deg");
     expect(layer).toContain("transparent 0");
     expect(layer).toContain("transparent 100%");
+
+    // The fade's share is the load-bearing number: at 14% it ate a quarter
+    // of every section and left a washed band at each boundary, and at 3%
+    // it cut too hard to read as a transition. 6% keeps the photograph and
+    // still dissolves.
+    const stops = [...layer.matchAll(/#000 (\d+)%/g)].map((m) => Number(m[1]));
+    expect(stops.length).toBeGreaterThanOrEqual(2);
+    expect(stops[0]).toBeGreaterThanOrEqual(8);
+    expect(stops[1]).toBeLessThanOrEqual(92);
+
+    // The layer must extend past the section's own box, so a section's fade
+    // reveals the NEIGHBOURING section's photograph instead of the cream page
+    // behind it. Without the overlap every boundary showed a pale band.
+    expect(layer).toMatch(/inset:\s*-[\d.]+% 0/);
   });
 
   it("gives every copy block a panel to sit on", () => {

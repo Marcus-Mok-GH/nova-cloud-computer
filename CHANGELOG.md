@@ -15,9 +15,18 @@ have to hide the rock to do it. The sections' grades went brighter and
 more saturated at the same time, since the photo is finally visible rather
 than veiled.
 
+The dissolve between sections was rebuilt. Fading a section's photo to
+transparent at its own edges revealed the cream page behind it, so every
+boundary showed a pale band. Each section's photo now extends past its own
+box, so the fade uncovers the NEIGHBOURING section's photograph instead -
+the page reads as one continuous canyon with a soft transition rather than
+seven pictures separated by cream. The panels had to become fully opaque to
+match: a neighbouring photo bleeding under a 97%-opaque panel tinted the
+paper and cost the small body copy its contrast.
+
 Measured on the rendered page, the share of the viewport that reads as
-photograph goes from 14% to 37% on desktop and from 8% to 81% in the
-midnight theme, the saturation of the visible rock from 95 to 144, and
+photograph goes from 14% to 45% on desktop and from 8% to 85% in the
+midnight theme, the saturation of the visible rock from 95 to 145, and
 glyph by glyph against the composited backdrop, the copy that fails WCAG AA
 against what the same text scores on plain paper stays at zero - in both
 themes, on desktop and on a 412px phone.

@@ -30,7 +30,7 @@ export default function Jobs() {
   return (
     <section id="uses" className="landing-view scroll-mt-24 border-t border-border">
       <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8 sm:py-20">
-        <div data-reveal className="max-w-2xl">
+        <div data-reveal className="landing-panel max-w-2xl px-5 py-4 sm:px-6 sm:py-5">
           <Eyebrow>{t("landing.jobs.eyebrow")}</Eyebrow>
           <h2 className="landing-display mt-4 text-3xl leading-tight text-foreground sm:text-5xl">
             {t("landing.jobs.title")}
@@ -40,7 +40,7 @@ export default function Jobs() {
           </p>
         </div>
 
-        <ul data-reveal-group className="mt-10 grid gap-x-10 sm:mt-12 sm:grid-cols-2 lg:grid-cols-3">
+        <ul data-reveal-group className="landing-panel mt-10 grid gap-x-10 px-5 py-2 sm:mt-12 sm:px-6 sm:grid-cols-2 lg:grid-cols-3">
           {jobs.map(job => {
             const Icon = job.icon;
             return (

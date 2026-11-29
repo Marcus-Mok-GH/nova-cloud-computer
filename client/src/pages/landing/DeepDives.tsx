@@ -24,7 +24,7 @@ function Row({
 }) {
   return (
     <div className="grid items-center gap-8 py-10 sm:py-14 lg:grid-cols-2 lg:gap-16">
-      <div className={cn("max-w-lg", flip && "lg:order-2")}>
+      <div className={cn("landing-panel max-w-lg px-5 py-4 sm:px-6 sm:py-5", flip && "lg:order-2")}>
         <Eyebrow>{eyebrow}</Eyebrow>
         <h3 className="mt-3 text-2xl font-semibold tracking-[-0.04em] text-foreground sm:text-3xl">
           {title}
@@ -48,8 +48,8 @@ export default function DeepDives() {
 
   return (
     <section id="product" className="landing-view scroll-mt-24 border-t border-border">
-      <div className="mx-auto max-w-6xl px-5 pb-4 pt-14 sm:px-8 sm:pb-6 sm:pt-20">
-        <div data-reveal className="max-w-3xl">
+      <div className="landing-panel mx-auto max-w-6xl px-5 pb-4 pt-14 sm:px-8 sm:pb-6 sm:pt-20">
+        <div data-reveal className="landing-panel max-w-3xl px-5 py-4 sm:px-6 sm:py-5">
           <Eyebrow>{t("landing.product.eyebrow")}</Eyebrow>
           <h2 className="landing-display mt-4 text-3xl leading-tight text-foreground sm:text-5xl">
             {t("landing.product.title")}

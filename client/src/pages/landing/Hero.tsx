@@ -10,9 +10,9 @@ export default function Hero() {
 
   return (
     <section className="landing-hero landing-view">
-      <div className="mx-auto grid max-w-7xl items-center gap-10 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-12 lg:py-20">
-        <div className="landing-hero-copy max-w-xl">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">
+      <div className="mx-auto grid max-w-6xl items-center gap-10 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-12 lg:py-20">
+        <div className="max-w-xl">
+          <p className="landing-eyebrow text-xs font-semibold uppercase tracking-[0.16em] text-primary">
             {t("landing.hero.eyebrow")}
           </p>
           <h1 className="landing-display mt-5 max-w-[16ch] text-balance text-[clamp(2.4rem,3.8vw,3.6rem)] leading-[1.03] tracking-[-0.04em] text-foreground">
@@ -54,7 +54,7 @@ export default function Hero() {
             label={t("landing.capture.workspace.label")}
             loading="eager"
           />
-          <p className="landing-hero-caption mt-3 text-xs leading-5 text-muted-foreground">
+          <p className="mt-3 text-xs leading-5 text-muted-foreground">
             {t("landing.hero.caption")}
           </p>
         </div>

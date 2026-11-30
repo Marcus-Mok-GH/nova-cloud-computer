@@ -31,7 +31,7 @@ export default function Channels() {
   return (
     <section id="channels" className="landing-view scroll-mt-24">
       <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8 sm:py-20">
-        <div data-reveal className="landing-panel max-w-2xl px-5 py-4 sm:px-6 sm:py-5">
+        <div data-reveal className="max-w-2xl">
           <Eyebrow>{t("landing.channels.eyebrow")}</Eyebrow>
           <h2 className="landing-display mt-4 text-3xl leading-tight text-foreground sm:text-5xl">
             {t("landing.channels.title")}
@@ -40,7 +40,7 @@ export default function Channels() {
             {t("landing.channels.body")}
           </p>
         </div>
-        <ul data-reveal-group className="landing-panel mt-10 grid px-5 py-2 sm:mt-12 sm:px-6 lg:grid-cols-3">
+        <ul data-reveal-group className="mt-10 grid sm:mt-12 lg:grid-cols-3">
           {channels.map(channel => {
             const Icon = channel.icon;
             return (
@@ -61,7 +61,7 @@ export default function Channels() {
             );
           })}
         </ul>
-        <ul className="landing-panel mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4 text-xs text-muted-foreground">
+        <ul className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
           {trust.map((item, index) => (
             <li key={item} className="flex items-center gap-4">
               {index > 0 ? (

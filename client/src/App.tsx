@@ -10,6 +10,7 @@ import SupportBot from "./components/SupportBot";
 import { isSupportBotRoute } from "./lib/supportBot";
 import { LanguageProvider } from "./contexts/LanguageContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import { useWaitlistReopen } from "./hooks/useWaitlistReopen";
 import Home from "./pages/Home";
 import SignInRoute from "./pages/SignInRoute";
 import Chats from "./pages/Chats";
@@ -35,10 +36,14 @@ function currentSearch(): string {
 
 function Router() {
   const [location] = useLocation();
+  // Drop the waitlist the moment this device's own calendar reaches the
+  // reopen date, without waiting for a reload.
+  const showWaitlist = shouldShowWaitlist(location, currentSearch());
+  useWaitlistReopen(showWaitlist);
   // While Nova's storage limits are being reset, every route that needs the
   // database shows the waitlist instead of failing. The landing page and the
   // API docs are static and stay up - the landing page is the way in.
-  if (shouldShowWaitlist(location, currentSearch())) return <Waitlist />;
+  if (showWaitlist) return <Waitlist />;
   return (
     <Switch>
       <Route path={"/"} component={Home} />

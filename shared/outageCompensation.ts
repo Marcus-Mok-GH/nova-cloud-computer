@@ -51,11 +51,10 @@ export function outageCompensationPaymentId(ownerId: number): string {
  *
  * The grant has to be a FIXED set, or the same outage would credit a
  * different set of accounts depending on when the migration happened to run -
- * and re-running it would reach accounts created after the outage, which never
- * experienced it. The instant is the moment Nova comes back
- * (`NOVA_WAITLIST_END_ISO`), so every account that lived through the
- * disruption is covered, and an account that signs up after Nova is back is
- * not.
+ * and re-running it would reach accounts created after the outage.
+ * The outage-compensation cutoff remains the fixed UTC instant
+ * (`NOVA_WAITLIST_END_ISO`). It is used to select the affected account set for
+ * a one-time migration and does not move with each visitor's timezone.
  */
 export const OUTAGE_COMPENSATION_CUTOFF_ISO = NOVA_WAITLIST_END_ISO;
 export const OUTAGE_COMPENSATION_CUTOFF_MS = NOVA_WAITLIST_END_MS;

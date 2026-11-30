@@ -1,3 +1,10 @@
+2026-11-30 - feat(landing): show the full canyon and orange tavern
+
+The golden-hour Grand Canyon image now appears just below the hero as an
+uncropped, unobstructed panorama. It lazy-loads an optimized AVIF with a WebP
+fallback. The existing textured backdrop and opaque product screenshots are
+unchanged.
+
 2026-11-30 - fix(landing): let the canyon show through copy blocks
 
 The landing page's paper layers are 86% opaque in both themes, so the canyon

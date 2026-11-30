@@ -66,6 +66,26 @@ describe("landing and sign-in render", () => {
     expect(markup).not.toContain("Give your AI a computer of its own.");
   });
 
+  it("shows the full canyon and tavern as a separate image below the hero content", () => {
+    const markup = renderToStaticMarkup(<Home />);
+    const pictureStart = markup.indexOf('<picture>');
+    const pictureEnd = markup.indexOf('</picture>', pictureStart);
+    const panorama = markup.slice(pictureStart, pictureEnd + '</picture>'.length);
+    expect(panorama).toContain(
+      'srcSet="/landing/canyon-tavern.avif" type="image/avif"'
+    );
+    expect(panorama).toContain('src="/landing/canyon-tavern.webp"');
+    expect(panorama).toContain('alt=""');
+    expect(panorama).toContain('width="1280" height="720"');
+    expect(panorama).toContain('loading="lazy"');
+    expect(markup.indexOf(panorama)).toBeGreaterThan(
+      markup.indexOf("workspace-home.png")
+    );
+    expect(markup.indexOf(panorama)).toBeLessThan(
+      markup.indexOf('id="connections"')
+    );
+  });
+
   it("renders captures from real Nova product screens", () => {
     const markup = renderToStaticMarkup(<Home />);
     expect(markup).toContain('src="/landing/workspace-home.png"');

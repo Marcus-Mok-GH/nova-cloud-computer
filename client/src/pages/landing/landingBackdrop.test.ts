@@ -46,12 +46,13 @@ function viewBlock(css: string, selector: string): string {
 }
 
 /**
- * Read a CSS opacity written as `.97` or `1`. `.97` is the NUMBER 0.97, so
- * the captured digits are a percentage, not a fraction - reading "97" as 97
- * and comparing it to 0.93 would let any value through.
+ * Read a unitless CSS opacity such as `.86`, `0.86` or `1`. A unit (`86%`,
+ * `.86%`) or anything else is rejected rather than coerced, so a typo cannot
+ * slip through the band check as a plausible fraction.
  */
 function cssOpacity(raw: string): number {
-  return raw.startsWith(".") ? Number(`0${raw}`) : Number(raw);
+  expect(raw, `opacity "${raw}" is not a unitless number`).toMatch(/^(?:\d+(?:\.\d+)?|\.\d+)$/);
+  return Number(raw.startsWith(".") ? `0${raw}` : raw);
 }
 
 /** Dimensions of a WebP/AVIF file, so a re-encode cannot quietly ship a stub. */
@@ -180,7 +181,7 @@ describe("the landing page's per-section views", () => {
     expect(rule).toContain("border-top-color: transparent");
   });
 
-  it("puts the copy on opaque paper panels, not on a wash", () => {
+  it("puts the copy on paper panels, not on a section wash", () => {
     // A section-wide wash can only protect the copy by burying the photo it
     // is meant to reveal: measured on the rendered page, a band wash left
     // only 14% of the frame reading as photograph.
@@ -197,34 +198,58 @@ describe("the landing page's per-section views", () => {
     expect(paper).toContain("var(--canyon-wash)");
   });
 
-  it("keeps every panel's paper opaque enough to carry the copy", () => {
-    // The panel's opacity is the load-bearing number: below this the rock
-    // shows through the paper and the small body copy loses contrast.
-    const start = css.indexOf(".landing-panel::before {");
-    const rule = css.slice(start, css.indexOf("}", start) + 1);
-    const opacities = [...rule.matchAll(/--v-panel,\s*(\.?[\d]+)\)/g)].map((m) =>
+  it("veils the paper so the rock reads through every copy block", () => {
+    // Opaque paper turned the photograph into narrow strips between large
+    // solid blocks: the canyon stopped reading as one image. A light veil
+    // lets the rock through the copy surfaces. The floor is the legibility
+    // limit for the smallest body copy; the ceiling is where the page reads
+    // as solid blocks again. A value outside the band either hides the
+    // photograph or costs the text its contrast.
+    const FLOOR = 0.84;
+    const CEILING = 0.88;
+
+    const shell = viewBlock(css, ".landing-shell");
+    expect(shell, "the shell does not set the panel veil").toMatch(/--v-panel:/);
+
+    // Every declaration counts, including a section that opts out in one
+    // theme or inside the phone block.
+    const declared = [...css.matchAll(/--v-panel:\s*([^;\s]+)/g)].map((m) =>
       cssOpacity(m[1])
     );
-    expect(opacities.length).toBeGreaterThan(0);
-    for (const o of opacities) {
-      expect(o, "the default panel is not opaque").toBe(1);
+    expect(declared.length).toBeGreaterThan(0);
+    for (const a of declared) {
+      expect(a, "the paper is too thin for the copy").toBeGreaterThanOrEqual(FLOOR);
+      expect(a, "the paper is too heavy: the blocks read as solid again").toBeLessThanOrEqual(CEILING);
     }
 
-    for (const m of css.matchAll(/\.landing-[a-z-]*::before \{[^}]*\}/g)) {
-      const alphas = [...m[0].matchAll(/--v-panel,\s*(\.?[\d]+)\)/g)].map((x) =>
-        cssOpacity(x[1])
-      );
-      for (const a of alphas) {
-        expect(a, `a panel rule is not opaque: ${m[0].slice(0, 40)}`).toBe(1);
-      }
+    const DECLARED = cssOpacity(shell.match(/--v-panel:\s*([^;\s]+)/)![1]);
+    for (const selector of [".landing-panel::before {", ".landing-hero-copy::before {"]) {
+      const start = css.indexOf(selector);
+      expect(start, `${selector} is missing`).toBeGreaterThan(-1);
+      const rule = css.slice(start, css.indexOf("}", start) + 1);
+      expect(rule).toContain("background: var(--canyon-wash)");
+      // The fallback has to match the declared veil exactly, or a browser
+      // that misses the variable renders a different page than the one
+      // measured.
+      const opacities = [...rule.matchAll(/opacity:\s*([^;]+);/g)].map((m) => m[1].trim());
+      expect(opacities, `${selector} must set exactly one opacity`).toHaveLength(1);
+      const fallback = opacities[0].match(/^var\(--v-panel,\s*([^)\s]+)\)$/);
+      expect(fallback, `${selector} does not use the veil`).toBeTruthy();
+      expect(cssOpacity(fallback![1]), `${selector}'s fallback drifted`).toBe(DECLARED);
     }
-    for (const view of VIEWS) {
-      const selector = selectorFor(view.id);
-      const block = viewBlock(css, selector);
-      expect(cssOpacity(block.match(/--v-panel:\s*(\.?[\d]+)/)![1]), `${selector}'s panel is not opaque`).toBe(1);
-      const nightStart = css.indexOf(`[data-theme="midnight"] ${selector} {`);
-      const nightBlock = css.slice(nightStart, css.indexOf("}", nightStart) + 1);
-      expect(cssOpacity(nightBlock.match(/--v-panel:\s*(\.?[\d]+)/)![1]), `${selector}'s midnight panel is not opaque`).toBe(1);
+    // A later rule cannot quietly turn the paper solid again.
+    expect(css).not.toMatch(/\.landing-(?:panel|hero-copy)[^{]*::before[^{]*\{[^}]*opacity:\s*1\s*;/);
+
+    // The inverted developer callout is also a large surface over the photo;
+    // keep its separate palette but give it the same slight transparency.
+    for (const [selector, token] of [
+      [".landing-invert {", "foreground"],
+      [".dark .landing-invert {", "card"],
+    ] as const) {
+      const start = css.indexOf(selector);
+      expect(start, `${selector} is missing`).toBeGreaterThan(-1);
+      const rule = css.slice(start, css.indexOf("}", start) + 1);
+      expect(rule).toContain(`background: color-mix(in srgb, var(--${token}) 90%, transparent)`);
     }
   });
 

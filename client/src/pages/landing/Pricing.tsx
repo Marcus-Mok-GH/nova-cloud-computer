@@ -86,8 +86,12 @@ export default function Pricing() {
               key={plan.name}
               className={cn(
                 "flex flex-col rounded-2xl border p-5",
+                // The tray behind these cards is a veil now, so a translucent
+                // tint would make the highlighted plan the one card the rock
+                // shows through - read on the page as a grey card beside two
+                // white ones. Keep the highlight in the border and ring.
                 plan.highlighted
-                  ? "border-primary/40 bg-primary/[0.03]"
+                  ? "border-primary/40 bg-card ring-1 ring-primary/25"
                   : "border-border bg-card"
               )}
             >

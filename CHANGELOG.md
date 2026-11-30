@@ -1,3 +1,12 @@
+2026-11-30 - fix(landing): let the canyon show through copy blocks
+
+The landing page's paper layers are 86% opaque in both themes, so the canyon
+texture reads through every copy block instead of stopping at each panel edge.
+The developer callout keeps its own palette at 90%. The highlighted pricing
+plan stays an opaque card (its tint moved to the border and ring) so it does
+not turn grey beside the two solid plans. Text and product captures remain
+fully opaque.
+
 2026-11-30 - fix(landing): run one warm canyon texture across every section join
 
 The section joins never settled because every section painted the raw

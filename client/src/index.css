@@ -227,6 +227,10 @@ button, a, [role="button"] { touch-action: manipulation; }
   background: var(--background);
   color: var(--foreground);
   --canyon-wash: oklch(0.981 0.0079 73.7);
+  /* The paper blocks are a VEIL, not a wall: 14% of the canyon photograph
+     reads through them, so the image runs the full height of the page. One
+     value serves both themes. */
+  --v-panel: 0.86;
 }
 [data-theme="midnight"] .landing-shell {
   --canyon-wash: oklch(0.190 0.0102 67.1);
@@ -294,11 +298,12 @@ button, a, [role="button"] { touch-action: manipulation; }
   --v-mask: linear-gradient(180deg, transparent 0, #000 40px);
 }
 
-/* The copy sits on PAPER PANELS, not on a wash across the section. A
-   section-wide wash can only protect the copy by burying the photograph it
-   is supposed to reveal: measured on the rendered page, a band wash left
-   only 14% of the frame reading as photograph. Panels let the photo run
-   edge to edge and still put every glyph on an opaque surface. */
+/* The copy sits on lightly veiled paper panels, not on a wash across the
+   section. A section-wide wash can only protect the copy by burying the
+   photograph it is meant to reveal: measured on the rendered page, a band
+   wash left only 14% of the frame reading as photograph. These panels are
+   86% paper, so the rock keeps reading through them while the copy stays on
+   a surface it can hold. */
 .landing-panel {
   position: relative;
   isolation: isolate;
@@ -311,21 +316,17 @@ button, a, [role="button"] { touch-action: manipulation; }
   z-index: -1;
   border-radius: inherit;
   background: var(--canyon-wash);
-  opacity: var(--v-panel, 1);
+  opacity: var(--v-panel, 0.86);
   box-shadow: 0 18px 48px -24px rgb(42 33 28 / .55);
 }
 [data-theme="midnight"] .landing-panel::before {
   box-shadow: 0 18px 48px -24px rgb(0 0 0 / .8);
 }
 
-/* The hero copy rides on its own PANEL, for the same reason the sections do:
-   a wash can only protect the headline by flattening the rock behind it.
-   The panel is opaque paper, so the photo keeps every pixel it would
-   otherwise lose, and the headline keeps its contrast.
-
-   `--canyon-wash` carries the theme: cream by day, near-black by night.
-   Hardcoding the cream here once left the midnight headline as light text
-   on a near-white panel. */
+/* The hero copy has a lightly veiled paper panel for the same reason the
+   section copy does: it protects the headline while allowing the canyon
+   texture to show through. `--canyon-wash` carries the theme, and
+   `--v-panel` gives the shared transparency level. */
 .landing-hero-copy {
   position: relative;
   isolation: isolate;
@@ -338,7 +339,7 @@ button, a, [role="button"] { touch-action: manipulation; }
   z-index: -1;
   border-radius: inherit;
   background: var(--canyon-wash);
-  opacity: var(--v-panel, 1);
+  opacity: var(--v-panel, 0.86);
   box-shadow: 0 18px 48px -24px rgb(42 33 28 / .55);
 }
 [data-theme="midnight"] .landing-hero-copy::before {
@@ -366,100 +367,80 @@ button, a, [role="button"] { touch-action: manipulation; }
    grades it a little differently, so scrolling reads as a sequence of
    distinct places rather than one repeated texture. Every view samples the
    same vertical band of rock (see `.landing-view::before`), which is what
-   makes the joins continuous. `--v-panel` is 1: copy always sits on opaque
-   paper, never on a wash across the photograph. */
+   makes the joins continuous. `--v-panel` is the shared paper veil: copy
+   sits on 86% paper, never on a wash across the photograph. */
 .landing-hero {
   --v-pos-x: 64%;
   --v-grade: saturate(1.3) sepia(.16) contrast(1.1) brightness(1.08) hue-rotate(-6deg);
-  --v-panel: 1;
 }
 #connections {
   --v-pos-x: 14%;
   --v-grade: saturate(1.28) sepia(.18) contrast(1.14) brightness(1.06) hue-rotate(-9deg);
-  --v-panel: 1;
 }
 #product {
   --v-pos-x: 92%;
   --v-grade: saturate(1.24) sepia(.2) contrast(1.16) brightness(1.05) hue-rotate(-3deg);
-  --v-panel: 1;
 }
 #how-it-works {
   --v-pos-x: 0%;
   --v-grade: saturate(1.32) sepia(.14) contrast(1.1) brightness(1.1);
-  --v-panel: 1;
 }
 #uses {
   --v-pos-x: 80%;
   --v-grade: saturate(1.26) sepia(.2) contrast(1.16) brightness(1.04) hue-rotate(5deg);
-  --v-panel: 1;
 }
 #channels {
   --v-pos-x: 90%;
   --v-grade: saturate(1.2) sepia(.16) contrast(1.1) brightness(1.12);
-  --v-panel: 1;
 }
 #pricing {
   --v-pos-x: 84%;
   --v-grade: saturate(1.3) sepia(.18) contrast(1.1) brightness(1.08) hue-rotate(-6deg);
-  --v-panel: 1;
 }
 #faq {
   --v-pos-x: 60%;
   --v-grade: saturate(1.26) sepia(.2) contrast(1.14) brightness(1.05);
-  --v-panel: 1;
 }
 /* ---- the last two views: the developer CTA band and the footer ---- */
 #dev {
   --v-pos-x: 22%;
   --v-grade: saturate(1.3) sepia(.18) contrast(1.12) brightness(1.07) hue-rotate(-5deg);
-  --v-panel: 1;
 }
 #footer {
   --v-pos-x: 74%;
   --v-grade: saturate(1.26) sepia(.2) contrast(1.12) brightness(1.06);
-  --v-panel: 1;
 }
 
 /* ---- the same views, graded for the midnight theme ---- */
 [data-theme="midnight"] .landing-hero {
   --v-grade: brightness(.82) saturate(1.2) sepia(.14) contrast(1.1);
-  --v-panel: 1;
 }
 [data-theme="midnight"] #connections {
   --v-grade: brightness(.8) saturate(1.22) sepia(.16) contrast(1.12) hue-rotate(-7deg);
-  --v-panel: 1;
 }
 [data-theme="midnight"] #product {
   --v-grade: brightness(.78) saturate(1.18) sepia(.18) contrast(1.14);
-  --v-panel: 1;
 }
 [data-theme="midnight"] #how-it-works {
   --v-grade: brightness(.8) saturate(1.2) sepia(.16) contrast(1.12);
-  --v-panel: 1;
 }
 [data-theme="midnight"] #uses {
   --v-grade: brightness(.78) saturate(1.18) sepia(.18) contrast(1.12);
-  --v-panel: 1;
 }
 [data-theme="midnight"] #channels {
   --v-grade: brightness(.86) saturate(1.14) sepia(.16) contrast(1.1);
-  --v-panel: 1;
 }
 [data-theme="midnight"] #pricing {
   --v-grade: brightness(.8) saturate(1.2) sepia(.16) contrast(1.1) hue-rotate(-6deg);
-  --v-panel: 1;
 }
 [data-theme="midnight"] #faq {
   --v-grade: brightness(.79) saturate(1.18) sepia(.18) contrast(1.12);
-  --v-panel: 1;
 }
 [data-theme="midnight"] #dev {
   --v-grade: brightness(.82) saturate(1.18) sepia(.16) contrast(1.12);
-  --v-panel: 1;
 }
 [data-theme="midnight"] #footer {
   --v-grade: brightness(.79) saturate(1.18) sepia(.18) contrast(1.12);
-  --v-panel: 1;
 }
 
 /* Phones need their own crop: `cover` on the wide panorama shrinks a 412px
@@ -534,10 +515,17 @@ html.reveals-ready .is-revealed {
   }
 }
 
-/* The single inverted band on the page (developer callout). Light themes use
-   the ink foreground; dark themes lift the card surface instead of glaring. */
-.landing-invert { background: var(--foreground); color: var(--background); }
-.dark .landing-invert { background: var(--card); color: var(--foreground); border-block: 1px solid var(--border); }
+/* Keep the developer callout's contrast, but let a little of its canyon view
+   show through too. */
+.landing-invert {
+  background: color-mix(in srgb, var(--foreground) 90%, transparent);
+  color: var(--background);
+}
+.dark .landing-invert {
+  background: color-mix(in srgb, var(--card) 90%, transparent);
+  color: var(--foreground);
+  border-block: 1px solid var(--border);
+}
 
 /* The sign-in form's CTA lives in the components layer so Tailwind's
    display utilities (`hidden`, `sm:inline-flex`, ...) can override its

@@ -220,255 +220,64 @@ button, a, [role="button"] { touch-action: manipulation; }
 .dashboard-shell { background: var(--background); }
 .dashboard-shell main { -webkit-overflow-scrolling: touch; }
 
-/* ---------------- Landing page ---------------- */
+/* ---------------- Landing page ----------------
+   One calm surface for the whole page. The shell carries a soft gradient
+   built from the theme tokens: warm paper at the top, a faint glow behind the
+   hero, and a slow drift between paper and mist down the scroll. Sections are
+   transparent, so there is no band, seam or colour step anywhere, and copy
+   sits directly on the page. The canyon appears once, as a framed photograph
+   (`.landing-panorama`), never as wallpaper behind text. */
 .landing-shell {
   position: relative;
   isolation: isolate;
-  background: var(--background);
   color: var(--foreground);
-  --canyon-wash: oklch(0.981 0.0079 73.7);
-  /* The paper blocks are a VEIL, not a wall: 14% of the canyon photograph
-     reads through them, so the image runs the full height of the page. One
-     value serves both themes. */
-  --v-panel: 0.86;
+  --landing-mist: color-mix(in oklab, var(--nova-mist), var(--background) 45%);
+  --landing-glow: color-mix(in oklab, var(--nova-glow) 45%, transparent);
+  background:
+    radial-gradient(ellipse 58rem 36rem at 78% 2rem, var(--landing-glow), transparent 100%),
+    linear-gradient(180deg, var(--background) 0%, var(--landing-mist) 30%, var(--background) 62%, var(--landing-mist) 100%);
 }
 [data-theme="midnight"] .landing-shell {
-  --canyon-wash: oklch(0.190 0.0102 67.1);
+  --landing-mist: color-mix(in oklab, var(--nova-night-card), var(--background) 35%);
+  --landing-glow: color-mix(in oklab, var(--nova-sunrise) 10%, transparent);
+  --landing-ink: var(--nova-sunrise);
 }
 
-/* Keep section backgrounds in the shell's stacking context: all photos
-   and joins must paint behind every section's copy, even where they overlap. */
+/* The 12px uppercase eyebrows are text, not decoration: ember on paper is
+   3.6:1, under AA. The deeper ember clears it (4.8:1) without losing the
+   accent. */
+.landing-eyebrow {
+  color: var(--landing-ink, var(--nova-ember-strong));
+}
+
+/* Sections ride on the shell's surface. Their own `border-border` hairlines
+   and the full-bleed `divide-y` stacks drew edge-to-edge seams; spacing
+   separates sections now. Dividers INSIDE a card are untouched. */
 .landing-view {
   position: relative;
   border-color: transparent;
 }
-/* Every section paints the SAME warm canyon texture. It used to paint the raw
-   photograph, whose crop fell on white cloud, blue sky or shadowed river floor
-   depending on the section's height - which is what made each join read as a
-   pale band or a colour step. The texture is now graded once, from that same
-   photograph, so any crop is the same orange rock. */
-.landing-view::before {
-  content: "";
-  position: absolute;
-  inset: -10% 0;
-  z-index: -2;
-  pointer-events: none;
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='0.05' filter='url(%23n)'/%3E%3C/svg%3E"),
-    image-set(
-      url("/landing/canyon-warm.avif") type("image/avif"),
-      url("/landing/canyon-warm.webp") type("image/webp")
-    );
-  background-blend-mode: multiply, normal;
-  background-repeat: repeat, no-repeat;
-  /* The rock is anchored to the VIEWPORT, not to each section's boxes. Two
-     reasons: the texture is a 3200x800 strip, so sizing it to a section's
-     height stretched it 2.3x in the tallest section and turned the stone to
-     mush, and a viewport-anchored layer shows the SAME texels above and below
-     a join - the transition cannot step in colour or brightness because the
-     two sides are literally the same pixels. Only the horizontal crop varies
-     from one section to the next, which is what still makes each section read
-     as a different place. */
-  background-size: 180px 180px, auto 100%;
-  background-position: 0 0, var(--v-pos-x, 50%) 50%;
-  filter: var(--v-grade, saturate(1.05) contrast(1.05));
-  /* The top edge feathers into the previous section's photo, which still
-     covers this area from its own 10% overhang, so rock blends into rock and
-     no shell shows between two views. */
-  --v-mask: linear-gradient(180deg, transparent 0, #000 40px, #000 100%);
-  -webkit-mask-image: var(--v-mask);
-  mask-image: var(--v-mask);
-}
-/* Landing sections stack their blocks in a full-bleed `divide-y` container
-   whose hairline was drawn to separate blocks on a plain sheet. Over the photo
-   it runs edge to edge across exposed rock and reads as a seam, so it goes
-   when a view is behind it. Panels already separate visually (surface, radius,
-   shadow), and dividers INSIDE a panel are untouched. */
 .landing-view > .divide-y,
 .landing-view > .divide-y > * + * {
   border-top-color: transparent;
 }
-/* The developer photo extends into the footer's top-only fade. The footer
-   photo itself ends at the page edge. */
-#dev::before {
-  inset: -10% 0 -60px;
-}
-#footer::before {
-  inset: 0;
-  --v-mask: linear-gradient(180deg, transparent 0, #000 40px);
-}
 
-/* The copy sits on lightly veiled paper panels, not on a wash across the
-   section. A section-wide wash can only protect the copy by burying the
-   photograph it is meant to reveal: measured on the rendered page, a band
-   wash left only 14% of the frame reading as photograph. These panels are
-   86% paper, so the rock keeps reading through them while the copy stays on
-   a surface it can hold. */
-.landing-panel {
-  position: relative;
-  isolation: isolate;
-  border-radius: 1.25rem;
+/* The one photograph on the page: a framed inset at the content width, at its
+   own aspect ratio (uncropped), with the same soft lift as the product
+   captures. */
+.landing-panorama {
+  max-inline-size: 72rem;
+  margin-inline: auto;
+  padding-inline: 1.25rem;
 }
-.landing-panel::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--canyon-wash);
-  opacity: var(--v-panel, 0.86);
-  box-shadow: 0 18px 48px -24px rgb(42 33 28 / .55);
+.landing-panorama picture {
+  display: block;
+  overflow: hidden;
+  border-radius: clamp(.875rem, 2vw, 1.5rem);
+  box-shadow: var(--nova-shadow-lift);
 }
-[data-theme="midnight"] .landing-panel::before {
-  box-shadow: 0 18px 48px -24px rgb(0 0 0 / .8);
-}
-
-/* The hero copy has a lightly veiled paper panel for the same reason the
-   section copy does: it protects the headline while allowing the canyon
-   texture to show through. `--canyon-wash` carries the theme, and
-   `--v-panel` gives the shared transparency level. */
-.landing-hero-copy {
-  position: relative;
-  isolation: isolate;
-  border-radius: 1.5rem;
-}
-.landing-hero-copy::before {
-  content: "";
-  position: absolute;
-  inset: -2rem -2.5rem;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--canyon-wash);
-  opacity: var(--v-panel, 0.86);
-  box-shadow: 0 18px 48px -24px rgb(42 33 28 / .55);
-}
-[data-theme="midnight"] .landing-hero-copy::before {
-  box-shadow: 0 18px 48px -24px rgb(0 0 0 / .8);
-}
-/* The caption under the product capture rides on its own wash rather than
-   the section's. The section layer is a FIXED viewport layer, so a gradient
-   placed to suit the caption at the top of the page misses it once the page
-   scrolls; a wash attached to the caption travels with the text. */
-.landing-hero-caption {
-  position: relative;
-  isolation: isolate;
-}
-.landing-hero-caption::before {
-  content: "";
-  position: absolute;
-  inset: -0.35rem -0.75rem;
-  z-index: -1;
-  border-radius: 0.5rem;
-  background: color-mix(in srgb, var(--canyon-wash) 88%, transparent);
-}
-
-/* ---- one view per section: crop and grade ----
-   Each section crops a different horizontal region of the canyon wall and
-   grades it a little differently, so scrolling reads as a sequence of
-   distinct places rather than one repeated texture. Every view samples the
-   same vertical band of rock (see `.landing-view::before`), which is what
-   makes the joins continuous. `--v-panel` is the shared paper veil: copy
-   sits on 86% paper, never on a wash across the photograph. */
-.landing-hero {
-  --v-pos-x: 64%;
-  --v-grade: saturate(1.3) sepia(.16) contrast(1.1) brightness(1.08) hue-rotate(-6deg);
-}
-#connections {
-  --v-pos-x: 14%;
-  --v-grade: saturate(1.28) sepia(.18) contrast(1.14) brightness(1.06) hue-rotate(-9deg);
-}
-#product {
-  --v-pos-x: 92%;
-  --v-grade: saturate(1.24) sepia(.2) contrast(1.16) brightness(1.05) hue-rotate(-3deg);
-}
-#how-it-works {
-  --v-pos-x: 0%;
-  --v-grade: saturate(1.32) sepia(.14) contrast(1.1) brightness(1.1);
-}
-#uses {
-  --v-pos-x: 80%;
-  --v-grade: saturate(1.26) sepia(.2) contrast(1.16) brightness(1.04) hue-rotate(5deg);
-}
-#channels {
-  --v-pos-x: 90%;
-  --v-grade: saturate(1.2) sepia(.16) contrast(1.1) brightness(1.12);
-}
-#pricing {
-  --v-pos-x: 84%;
-  --v-grade: saturate(1.3) sepia(.18) contrast(1.1) brightness(1.08) hue-rotate(-6deg);
-}
-#faq {
-  --v-pos-x: 60%;
-  --v-grade: saturate(1.26) sepia(.2) contrast(1.14) brightness(1.05);
-}
-/* ---- the last two views: the developer CTA band and the footer ---- */
-#dev {
-  --v-pos-x: 22%;
-  --v-grade: saturate(1.3) sepia(.18) contrast(1.12) brightness(1.07) hue-rotate(-5deg);
-}
-#footer {
-  --v-pos-x: 74%;
-  --v-grade: saturate(1.26) sepia(.2) contrast(1.12) brightness(1.06);
-}
-
-/* ---- the same views, graded for the midnight theme ---- */
-[data-theme="midnight"] .landing-hero {
-  --v-grade: brightness(.82) saturate(1.2) sepia(.14) contrast(1.1);
-}
-[data-theme="midnight"] #connections {
-  --v-grade: brightness(.8) saturate(1.22) sepia(.16) contrast(1.12) hue-rotate(-7deg);
-}
-[data-theme="midnight"] #product {
-  --v-grade: brightness(.78) saturate(1.18) sepia(.18) contrast(1.14);
-}
-[data-theme="midnight"] #how-it-works {
-  --v-grade: brightness(.8) saturate(1.2) sepia(.16) contrast(1.12);
-}
-[data-theme="midnight"] #uses {
-  --v-grade: brightness(.78) saturate(1.18) sepia(.18) contrast(1.12);
-}
-[data-theme="midnight"] #channels {
-  --v-grade: brightness(.86) saturate(1.14) sepia(.16) contrast(1.1);
-}
-[data-theme="midnight"] #pricing {
-  --v-grade: brightness(.8) saturate(1.2) sepia(.16) contrast(1.1) hue-rotate(-6deg);
-}
-[data-theme="midnight"] #faq {
-  --v-grade: brightness(.79) saturate(1.18) sepia(.18) contrast(1.12);
-}
-[data-theme="midnight"] #dev {
-  --v-grade: brightness(.82) saturate(1.18) sepia(.16) contrast(1.12);
-}
-[data-theme="midnight"] #footer {
-  --v-grade: brightness(.79) saturate(1.18) sepia(.18) contrast(1.12);
-}
-
-/* Phones need their own crop: `cover` on the wide panorama shrinks a 412px
-   viewport to a 16% centre slice, which reads as a blurry smear. A portrait
-   crop of the same public-domain photo keeps the strata and sky in frame. */
-@media (max-width: 1023px) {
-  /* A phone's content column spans nearly the whole viewport, and `cover` on
-     the wide panorama collapses it to a 16% centre slice that reads as a blur.
-     The portrait crop of the same public-domain photo keeps the strata in
-     frame, and the same bottom-anchored window keeps the sky out of it. */
-  .landing-view::before {
-    background-image:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='0.05' filter='url(%23n)'/%3E%3C/svg%3E"),
-      image-set(
-        url("/landing/canyon-warm-mobile.avif") type("image/avif"),
-        url("/landing/canyon-warm-mobile.webp") type("image/webp")
-      );
-  }
-  .landing-hero { --v-pos-x: 52%; }
-  #connections { --v-pos-x: 22%; padding-block: 1rem; }
-  #product { --v-pos-x: 74%; }
-  #how-it-works { --v-pos-x: 40%; }
-  #uses { --v-pos-x: 88%; }
-  #channels { --v-pos-x: 14%; }
-  #pricing { --v-pos-x: 62%; }
-  #faq { --v-pos-x: 30%; }
-  #dev { --v-pos-x: 36%; }
-  #footer { --v-pos-x: 60%; }
+@media (min-width: 640px) {
+  .landing-panorama { padding-inline: 2rem; }
 }
 
 /* The /app overview's task prompt: a faint dot grid (graph-paper texture)
@@ -515,14 +324,13 @@ html.reveals-ready .is-revealed {
   }
 }
 
-/* Keep the developer callout's contrast, but let a little of its canyon view
-   show through too. */
+/* The developer callout is the page's one inverted block. */
 .landing-invert {
-  background: color-mix(in srgb, var(--foreground) 90%, transparent);
+  background: var(--foreground);
   color: var(--background);
 }
 .dark .landing-invert {
-  background: color-mix(in srgb, var(--card) 90%, transparent);
+  background: var(--card);
   color: var(--foreground);
   border-block: 1px solid var(--border);
 }

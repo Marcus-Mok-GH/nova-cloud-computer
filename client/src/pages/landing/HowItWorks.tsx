@@ -24,8 +24,8 @@ export default function HowItWorks() {
       id="how-it-works"
       className="landing-view scroll-mt-24 border-y border-border"
     >
-      <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">
-        <div data-reveal className="landing-panel max-w-2xl px-5 py-4 sm:px-6 sm:py-5">
+      <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8 sm:py-20">
+        <div data-reveal className="max-w-2xl">
           <Eyebrow>{t("landing.steps.eyebrow")}</Eyebrow>
           <h2 className="landing-display mt-4 text-3xl leading-tight text-foreground sm:text-5xl">
             {t("landing.steps.title")}
@@ -35,7 +35,7 @@ export default function HowItWorks() {
           </p>
         </div>
 
-        <ol data-reveal-group className="landing-panel mt-10 grid px-5 py-2 sm:mt-12 sm:px-6 lg:grid-cols-3">
+        <ol data-reveal-group className="mt-10 grid sm:mt-12 lg:grid-cols-3">
           {steps.map((step, index) => (
             <li
               key={step.title}

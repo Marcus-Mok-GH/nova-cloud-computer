@@ -15,7 +15,7 @@ export default function DevCallout() {
       <div className="landing-invert mx-auto max-w-6xl overflow-hidden rounded-[2rem] border border-border/20">
         <div className="flex flex-col gap-8 px-6 py-12 sm:px-10 sm:py-14 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl">
-            <p className="inline-flex items-center gap-2 rounded-full border border-current/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
+            <p className="inline-flex items-center gap-2 rounded-full border border-current/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--nova-sunrise)]">
               <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
               {t("landing.dev.eyebrow")}
             </p>

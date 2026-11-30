@@ -3,9 +3,11 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Waitlist from "./Waitlist";
 import SignInRoute from "./SignInRoute";
-import { NOVA_WAITLIST_END_MS } from "@shared/waitlist";
+import { waitlistEndMsLocal } from "@shared/waitlist";
 
-vi.mock("@/components/NovaLogo", () => ({ default: () => <span data-testid="nova-logo" /> }));
+vi.mock("@/components/NovaLogo", () => ({
+  default: () => <span data-testid="nova-logo" />,
+}));
 // The real sign-in page pulls in the whole tRPC/auth shell; the gate only has to
 // decide which page is rendered, so a marker stands in for it here.
 vi.mock("./SignIn", () => ({ default: () => <h1>Sign in to Nova.</h1> }));
@@ -43,13 +45,15 @@ describe("Waitlist page", () => {
 describe("SignInRoute gate", () => {
   it("shows the waitlist while the window is open", () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(NOVA_WAITLIST_END_MS - 60_000));
-    expect(renderToStaticMarkup(<SignInRoute />)).toContain("Join the waitlist");
+    vi.setSystemTime(new Date(waitlistEndMsLocal() - 60_000));
+    expect(renderToStaticMarkup(<SignInRoute />)).toContain(
+      "Join the waitlist"
+    );
   });
 
   it("restores the real sign-in once Nova is back", () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(NOVA_WAITLIST_END_MS));
+    vi.setSystemTime(new Date(waitlistEndMsLocal()));
     expect(renderToStaticMarkup(<SignInRoute />)).toContain("Sign in to Nova.");
   });
 });

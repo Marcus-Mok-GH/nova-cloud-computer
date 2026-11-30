@@ -1,3 +1,12 @@
+2026-11-30 - fix(waitlist): unlock on the visitor's own calendar
+
+The waitlist gate closed at midnight UTC, so a visitor whose own calendar had
+already reached 1 December - any timezone ahead of UTC, Singapore included -
+stayed locked for hours after the date the page prints. The gate now closes at
+local midnight on the reopen date, read from the device clock, and a page left
+open across that instant swaps to the real sign-in by itself instead of waiting
+for a reload. The outage-compensation cutoff keeps its fixed UTC instant.
+
 2026-11-30 - feat(landing): show the full canyon and orange tavern
 
 The golden-hour Grand Canyon image now appears just below the hero as an

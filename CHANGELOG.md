@@ -1,3 +1,35 @@
+2026-11-30 - fix(landing): run one warm canyon texture across every section join
+
+The section joins never settled because every section painted the raw
+photograph, sized to its own height. That file is white cloud at the top,
+blue sky below it, and rock that runs from sunlit to deep shadow - so a crop
+chosen from a section's height landed on a different colour in each one.
+Measured on the rendered page, the margins beside the copy were 0% warm and
+up to 90% blue; tall sections showed the cloud band as a pale stripe, short
+ones showed the sky as a blue one. Feathering the boundary could not fix a
+colour that differed INSIDE the sections on either side of it.
+
+The photograph is now cropped once to the middle of the canyon wall - the
+band with the sharpest strata and no cloud, sky or black river floor - and
+given a light contrast, unsharp and warm shift at 1:1 resolution
+(`canyon-warm.avif`/`.webp`, with a portrait pair for phones). Every section
+paints that same texture at a height-based size and differs only by
+horizontal crop and grade, so the rock either side of any join is the same
+rock. An earlier attempt removed the frame's broad lighting gradient with a
+high-pass and mapped it onto a sandstone ramp; it evened out the joins but
+flattened the photographic detail into something that read as a filter, so
+the source texture is kept photographic and the per-section grades carry the
+warmth instead. A test reads the shipped asset's dimensions, because an
+under-sized texture upscales into mush in the tallest section.
+
+Two paper hairlines were also cutting across the exposed rock and reading as
+seams: the `border-border` on each section itself, and the full-bleed
+`divide-y` container inside the product section. Both are transparent now
+where a view is behind them; dividers inside a panel are untouched. Verified
+on the rendered page at all nine boundaries in both themes at 1440x900 and
+412x915: the strip either side of every join is saturated orange with 0%
+pale pixels, where it previously carried a 1px cream line.
+
 2026-11-29 - fix(boot): stop the HTML parser truncating the boot screen's style
 
 The boot screen's inline style carried `font-family:"DM Sans",...`. A double

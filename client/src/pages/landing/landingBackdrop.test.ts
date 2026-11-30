@@ -1,24 +1,26 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
  * The landing page's per-section view contract.
  *
- * Every section of the public page is its own VIEW of the canyon: a
- * different crop, a different grade, its own wash. The photo is CSS, so it
- * cannot be asserted from a render — but the HOOKS it depends on can: the
- * `landing-view` class on each section, and the crop/grade/wash values the
- * CSS assigns to each one.
+ * Every section of the public page paints the SAME warm canyon texture and
+ * differs only by horizontal crop and grade. That is deliberate: the raw
+ * photograph is bright cloud, then blue sky, then rock running from sunlit to
+ * deep shadow, so a crop chosen from the section's height landed on a
+ * different colour in every section - which is what made each join read as a
+ * pale band or a colour step. One pre-graded texture means any crop is the
+ * same orange rock.
  *
- * These hooks are load-bearing. If a section loses its `landing-view` class,
- * or a crop is edited so it no longer covers its section box, the photo
- * either vanishes or tiles into a visible repeat, and no test fails.
+ * The photo is CSS, so it cannot be asserted from a render - but the hooks it
+ * depends on can: the `landing-view` class on each section, the crop and
+ * grade each section sets, and the geometry of the layer itself.
  */
 const LANDING_CSS = path.resolve(process.cwd(), "client/src/index.css");
 const LANDING_DIR = path.resolve(process.cwd(), "client/src/pages/landing");
+const PUBLIC_DIR = path.resolve(process.cwd(), "client/public/landing");
 
-/** Every section that carries its own view of the canyon. */
 const VIEWS = [
   { id: "landing-hero", file: "Hero.tsx", hook: "landing-hero" },
   { id: "connections", file: "Connections.tsx", hook: 'id="connections"' },
@@ -28,7 +30,13 @@ const VIEWS = [
   { id: "channels", file: "Channels.tsx", hook: 'id="channels"' },
   { id: "pricing", file: "Pricing.tsx", hook: 'id="pricing"' },
   { id: "faq", file: "Faq.tsx", hook: 'id="faq"' },
+  { id: "dev", file: "DevCallout.tsx", hook: 'id="dev"' },
+  { id: "footer", file: "SiteFooter.tsx", hook: 'id="footer"' },
 ];
+
+function selectorFor(id: string): string {
+  return id.startsWith("landing-") ? `.${id}` : `#${id}`;
+}
 
 /** The rule block that assigns a section its own view values. */
 function viewBlock(css: string, selector: string): string {
@@ -46,62 +54,91 @@ function cssOpacity(raw: string): number {
   return raw.startsWith(".") ? Number(`0${raw}`) : Number(raw);
 }
 
+/** Dimensions of a WebP/AVIF file, so a re-encode cannot quietly ship a stub. */
+function imageSize(file: string): { w: number; h: number } {
+  const buf = readFileSync(file);
+  const kind = buf.subarray(12, 16).toString("latin1");
+  if (kind === "VP8 ") {
+    return { w: buf.readUInt16LE(26) & 0x3fff, h: buf.readUInt16LE(28) & 0x3fff };
+  }
+  if (kind === "VP8L") {
+    const bits = buf.readUInt32LE(21);
+    return { w: (bits & 0x3fff) + 1, h: ((bits >> 14) & 0x3fff) + 1 };
+  }
+  // VP8X (extended) and AVIF both carry a 24-bit canvas width/height.
+  if (kind === "VP8X") {
+    const w = buf.readUIntLE(24, 3) + 1;
+    const h = buf.readUIntLE(27, 3) + 1;
+    return { w, h };
+  }
+  const ispe = buf.indexOf("ispe");
+  expect(ispe, `cannot read dimensions of ${file}`).toBeGreaterThan(-1);
+  return { w: buf.readUInt32BE(ispe + 8), h: buf.readUInt32BE(ispe + 12) };
+}
+
 describe("the landing page's per-section views", () => {
   const css = readFileSync(LANDING_CSS, "utf8");
 
   it("gives every section the view class its photo layer depends on", () => {
     for (const view of VIEWS) {
       const file = readFileSync(path.join(LANDING_DIR, view.file), "utf8");
-      expect(file, `${view.file} is missing its view hook`).toContain(
-        "landing-view"
-      );
-    }
-  });
-
-  it("keeps each section's own id or class that the CSS targets", () => {
-    for (const view of VIEWS) {
-      const file = readFileSync(path.join(LANDING_DIR, view.file), "utf8");
+      expect(file, `${view.file} is missing its view hook`).toContain("landing-view");
       expect(file, `${view.file} is missing ${view.hook}`).toContain(view.hook);
     }
   });
 
-  it("gives every section its own crop and grade", () => {
-    // A deleted grade leaves the section on the default filter, which reads
-    // as one section among many going flat.
-    const crops = new Set<string>();
-    for (const view of VIEWS) {
-      const selector = view.id.startsWith("landing-") ? `.${view.id}` : `#${view.id}`;
-      const block = viewBlock(css, selector);
-      expect(block, `${selector} has no crop`).toMatch(/--v-size:\s*\d+% auto/);
-      expect(block, `${selector} has no position`).toMatch(/--v-pos:\s*\d+% \d+%/);
-      expect(block, `${selector} has no grade`).toMatch(/--v-grade:\s*saturate\(/);
-      // A crop is the size AND the position: two sections can zoom to the
-      // same scale and still frame completely different rock.
-      crops.add(
-        block.match(/--v-size:\s*(\d+% auto)/)![1] +
-          block.match(/--v-pos:\s*(\d+% \d+%)/)![1]
-      );
-    }
-    // Eight sections, eight crops: a shared crop would read as one repeated
-    // texture rather than a sequence of places.
-    expect(crops.size).toBe(VIEWS.length);
+  it("paints one pre-graded warm texture, not the raw photograph", () => {
+    // The photograph's own top half is cloud and blue sky; sampling it per
+    // section is what produced the pale bands at every join.
+    const layer = viewBlock(css, ".landing-view::before");
+    expect(layer).toContain("canyon-warm.avif");
+    expect(layer).toContain("canyon-warm.webp");
+    expect(layer).not.toContain("grand-canyon");
+    // Height-based sizing keeps the rock at one lighting whatever the
+    // section's height; only the horizontal crop varies.
+    expect(layer).toMatch(/background-size:\s*180px 180px,\s*auto 100%/);
+    expect(layer).toContain("background-position: 0 0, var(--v-pos-x");
+    expect(layer).toContain("var(--v-grade");
   });
 
-  it("zooms every section far enough to clear the pale sky band", () => {
-    // The panorama's top ~240 rows are near-white sky (luminance 234). A
-    // crop that reaches into them renders as flat cream and the landscape
-    // disappears. Every view must zoom past that band.
-    for (const view of VIEWS) {
-      const selector = view.id.startsWith("landing-") ? `.${view.id}` : `#${view.id}`;
-      const block = viewBlock(css, selector);
-      const pct = Number(block.match(/--v-size:\s*(\d+)% auto/)![1]);
-      expect(pct, `${selector} is not zoomed past the sky`).toBeGreaterThanOrEqual(100);
+  it("ships a texture at a resolution that survives a tall section", () => {
+    // `auto 100%` stretches the texture over the section's height, so a tall
+    // section upscales it. The desktop texture is a 1:1 crop of the
+    // photograph (3200x802) - anything smaller turns the stone to mush in the
+    // tallest section, anything re-encoded at low quality loses the strata.
+    for (const [file, minW, minH] of [
+      ["canyon-warm.avif", 3000, 800],
+      ["canyon-warm-mobile.avif", 1400, 1100],
+    ] as const) {
+      const full = path.join(PUBLIC_DIR, file);
+      expect(statSync(full).size, `${file} is a stub`).toBeGreaterThan(20_000);
+      const { w, h } = imageSize(full);
+      expect(w, `${file} is too narrow`).toBeGreaterThanOrEqual(minW);
+      expect(h, `${file} is too short`).toBeGreaterThanOrEqual(minH);
     }
+  });
+
+  it("crops every section differently without moving the vertical window", () => {
+    const crops = new Set<string>();
+    for (const view of VIEWS) {
+      const selector = selectorFor(view.id);
+      const block = viewBlock(css, selector);
+      expect(block, `${selector} has no crop`).toMatch(/--v-pos-x:\s*\d+%/);
+      expect(block, `${selector} has no grade`).toMatch(/--v-grade:\s*saturate\(/);
+      // The vertical offset is shared on purpose - it is the horizontal crop
+      // that makes one section read as a different place.
+      expect(block, `${selector} overrides the shared vertical window`).not.toContain(
+        "--v-pos-y"
+      );
+      crops.add(block.match(/--v-pos-x:\s*(\d+%)/)![1]);
+    }
+    // Ten sections, ten crops: a shared crop reads as one repeated texture.
+    expect(crops.size).toBe(VIEWS.length);
   });
 
   it("gives the midnight theme its own grade for every view", () => {
     for (const view of VIEWS) {
-      const selector = view.id.startsWith("landing-") ? `.${view.id}` : `#${view.id}`;
+      const selector = selectorFor(view.id);
       const start = css.indexOf(`[data-theme="midnight"] ${selector} {`);
       expect(start, `${selector} has no midnight grade`).toBeGreaterThan(-1);
       const block = css.slice(start, css.indexOf("}", start) + 1);
@@ -111,21 +148,49 @@ describe("the landing page's per-section views", () => {
     }
   });
 
+  it("feathers only the top edge, inside the section's own overhang", () => {
+    // Sections overlap by 10%, so the top feather has to finish well inside
+    // that or a transparent gap reveals the paper shell at the join.
+    const layer = viewBlock(css, ".landing-view::before");
+    const overhang = Number(layer.match(/inset:\s*-(\d+)% 0/)?.[1]);
+    expect(overhang).toBe(10);
+    const feather = Number(layer.match(/transparent 0, #000 (\d+)px/)?.[1]);
+    expect(feather).toBeGreaterThan(0);
+    // 40px is a fraction of a percent of any real section, far inside 10%.
+    expect(feather).toBeLessThan(200);
+
+    // The developer band reaches into the footer's dissolve; the footer's own
+    // layer runs to the page edge with a top feather only.
+    expect(viewBlock(css, "#dev::before")).toContain("inset: -10% 0 -60px");
+    const footer = viewBlock(css, "#footer::before");
+    expect(footer).toContain("inset: 0");
+    expect(footer).toMatch(/linear-gradient\(180deg, transparent 0, #000 \d+px\)/);
+  });
+
+  it("drops the paper hairlines that would cross exposed rock", () => {
+    // Sections carry `border-border`; over the photo that hairline is a pale
+    // line straight across the canyon. So is the full-bleed `divide-y`
+    // container that stacks a section's blocks.
+    expect(viewBlock(css, ".landing-view")).toContain("border-color: transparent");
+    const rule = css.slice(
+      css.indexOf(".landing-view > .divide-y"),
+      css.indexOf("}", css.indexOf(".landing-view > .divide-y > * + *")) + 1
+    );
+    expect(rule).toContain(".landing-view > .divide-y > * + *");
+    expect(rule).toContain("border-top-color: transparent");
+  });
+
   it("puts the copy on opaque paper panels, not on a wash", () => {
     // A section-wide wash can only protect the copy by burying the photo it
     // is meant to reveal: measured on the rendered page, a band wash left
-    // only 14% of the frame reading as photograph. The copy rides on opaque
-    // panels instead, and the photo runs edge to edge.
-    expect(css).not.toContain(".landing-view::after");
+    // only 14% of the frame reading as photograph.
     expect(css).not.toContain("--v-wash");
 
     const start = css.indexOf(".landing-panel {");
     expect(start).toBeGreaterThan(-1);
     const rule = css.slice(start, css.indexOf("}", start) + 1);
-    // The panel must be opaque enough to carry the copy on its own.
     expect(rule).toContain("isolation: isolate");
 
-    // The paper itself is on the panel's ::before.
     const paperStart = css.indexOf(".landing-panel::before {");
     expect(paperStart).toBeGreaterThan(-1);
     const paper = css.slice(paperStart, css.indexOf("}", paperStart) + 1);
@@ -136,26 +201,15 @@ describe("the landing page's per-section views", () => {
     // The panel's opacity is the load-bearing number: below this the rock
     // shows through the paper and the small body copy loses contrast.
     const start = css.indexOf(".landing-panel::before {");
-    expect(start).toBeGreaterThan(-1);
     const rule = css.slice(start, css.indexOf("}", start) + 1);
-    // The FALLBACK in `var(--v-panel, X)` is what a panel without an explicit
-    // value uses, so it is the load-bearing number of the two.
-    // `.97` in CSS is the NUMBER 0.97, so the captured digits are a
-    // percentage, not a fraction: read them back as a decimal. Parsing "97"
-    // as 97 and comparing it to 0.93 would let any value through.
     const opacities = [...rule.matchAll(/--v-panel,\s*(\.?[\d]+)\)/g)].map((m) =>
       cssOpacity(m[1])
     );
     expect(opacities.length).toBeGreaterThan(0);
     for (const o of opacities) {
-      // The panel must be FULLY opaque. A neighbouring section's photo bleeds
-      // past the section edge to make the transition, and a translucent panel
-      // let that bleed tint the paper - which cost the small body copy its
-      // contrast (measured: 5 desktop and 3 phone failures at 97%).
       expect(o, "the default panel is not opaque").toBe(1);
     }
 
-    // Every panel rule that sets an opacity must clear the same bar.
     for (const m of css.matchAll(/\.landing-[a-z-]*::before \{[^}]*\}/g)) {
       const alphas = [...m[0].matchAll(/--v-panel,\s*(\.?[\d]+)\)/g)].map((x) =>
         cssOpacity(x[1])
@@ -165,50 +219,16 @@ describe("the landing page's per-section views", () => {
       }
     }
     for (const view of VIEWS) {
-      const selector = view.id.startsWith("landing-") ? `.${view.id}` : `#${view.id}`;
+      const selector = selectorFor(view.id);
       const block = viewBlock(css, selector);
-      const panel = cssOpacity(block.match(/--v-panel:\s*(\.?[\d]+)/)![1]);
-      expect(panel, `${selector}'s panel is not opaque`).toBe(1);
-
-      // The midnight theme sets its own panel value; it must clear the same
-      // bar, or the night copy sits on semi-transparent rock.
+      expect(cssOpacity(block.match(/--v-panel:\s*(\.?[\d]+)/)![1]), `${selector}'s panel is not opaque`).toBe(1);
       const nightStart = css.indexOf(`[data-theme="midnight"] ${selector} {`);
-      expect(nightStart, `${selector} has no midnight panel`).toBeGreaterThan(-1);
       const nightBlock = css.slice(nightStart, css.indexOf("}", nightStart) + 1);
-      const nightPanel = cssOpacity(nightBlock.match(/--v-panel:\s*(\.?[\d]+)/)![1]);
-      expect(nightPanel, `${selector}'s midnight panel is not opaque`).toBe(1);
+      expect(cssOpacity(nightBlock.match(/--v-panel:\s*(\.?[\d]+)/)![1]), `${selector}'s midnight panel is not opaque`).toBe(1);
     }
   });
 
-  it("dissolves each view into the next instead of banding at the edges", () => {
-    // A hard edge would cut the landscape off at every section boundary.
-    const layer = css.slice(
-      css.indexOf(".landing-view::before {"),
-      css.indexOf(".landing-panel {")
-    );
-    expect(layer).toContain("mask-image");
-    expect(layer).toContain("linear-gradient(180deg");
-    expect(layer).toContain("transparent 0");
-    expect(layer).toContain("transparent 100%");
-
-    // The fade's share is the load-bearing number: at 14% it ate a quarter
-    // of every section and left a washed band at each boundary, and at 3%
-    // it cut too hard to read as a transition. 6% keeps the photograph and
-    // still dissolves.
-    const stops = [...layer.matchAll(/#000 (\d+)%/g)].map((m) => Number(m[1]));
-    expect(stops.length).toBeGreaterThanOrEqual(2);
-    expect(stops[0]).toBeGreaterThanOrEqual(8);
-    expect(stops[1]).toBeLessThanOrEqual(92);
-
-    // The layer must extend past the section's own box, so a section's fade
-    // reveals the NEIGHBOURING section's photograph instead of the cream page
-    // behind it. Without the overlap every boundary showed a pale band.
-    expect(layer).toMatch(/inset:\s*-[\d.]+% 0/);
-  });
-
   it("gives every copy block a panel to sit on", () => {
-    // A panel on the section but not on the copy leaves that copy on bare
-    // rock. Each section's copy blocks must carry the class themselves.
     const PANELLED = [
       { file: "Connections.tsx", min: 2 },
       { file: "DeepDives.tsx", min: 2 },
@@ -225,94 +245,52 @@ describe("the landing page's per-section views", () => {
     }
   });
 
-  it("keeps the phone's gutter override, which an id selector would beat", () => {
-    // The phone block restates `--v-gutter` per id: a single class-level
-    // override would lose to the id selectors above it and leave bare rock
-    // behind the copy.
-    const phone = css.slice(
-      css.indexOf("@media (max-width: 1023px) {"),
-      css.length
-    );
-    // Every view has to be listed: the id selectors above outrank any
-    // class-level rule, so a section missing from this list keeps the
-    // desktop crop and shows a different slice of the panorama on a phone.
-    for (const view of VIEWS) {
-      const selector = view.id.startsWith("landing-")
-        ? `.${view.id}`
-        : `#${view.id}`;
-      expect(phone, `${selector} is missing from the phone block`).toContain(
-        selector
-      );
-    }
-    // A phone uses the portrait asset, not the wide panorama. Match the whole
-    // filename: "grand-canyon-mobile" is a substring of nothing here, but
-    // "grand-canyon" IS a substring of "grand-canyon-mobile", so a plain
-    // `contains` would pass even if the phone pointed at the wide asset.
-    expect(phone).toMatch(/grand-canyon-mobile\.(avif|webp)/);
-    // ...and it must not point at the wide panorama for the photo layer.
-    const imageBlock = phone.slice(0, phone.indexOf("}") + 1);
-    expect(imageBlock).not.toMatch(/grand-canyon\.(avif|webp)/);
-  });
-
-  it("gives the hero copy a wash that travels with it and follows the theme", () => {
-    // The wash belongs to the copy column, not the viewport, so it still
-    // covers the headline once the page scrolls. It must also follow the
-    // theme: hardcoding the cream left the midnight headline as light text
-    // on a near-white panel.
-    const hero = readFileSync(path.join(LANDING_DIR, "Hero.tsx"), "utf8");
-    expect(hero).toContain("landing-hero-copy");
-
-    const start = css.indexOf(".landing-hero-copy::before {");
-    expect(start).toBeGreaterThan(-1);
-    const rule = css.slice(start, css.indexOf("}", start) + 1);
-    expect(rule).toContain("var(--canyon-wash)");
-    expect(rule).not.toMatch(/oklch\(0\.981/);
-  });
-
-  it("washes the hero caption with a wash that travels with it", () => {
-    const hero = readFileSync(path.join(LANDING_DIR, "Hero.tsx"), "utf8");
-    expect(hero).toContain("landing-hero-caption");
-
-    const start = css.indexOf(".landing-hero-caption::before {");
-    expect(start).toBeGreaterThan(-1);
-    const rule = css.slice(start, css.indexOf("}", start) + 1);
-    expect(rule).toContain("var(--canyon-wash)");
-  });
-
   it("keeps the photo layers BELOW every section's copy", () => {
-    // The sections are siblings, and each one's photo layer is a
-    // `z-index: -1` child that reaches past the seam so the fade can
-    // uncover the neighbouring photograph. If a section creates its own
-    // stacking context, that layer paints with the section as one unit in
-    // DOM order - so the NEXT section's photograph lands on THIS section's
-    // copy as a translucent wash. Measured on the rendered page, that
-    // washed the connections strip's small grey text and muddied every
-    // colour it touched (the copy rendered at rgb(98,80,92) instead of its
-    // declared rgb(94,80,71), and the lead paragraph at rgb(137,132,125)
-    // instead of rgb(94,80,71)).
-    //
-    // With no stacking context on the section, every photo layer is a
-    // `z-index: -1` child of the shell's stacking context: they still
-    // overlap each other in DOM order (so the dissolve works) and all of
-    // them paint below all of the content.
-    const start = css.indexOf(".landing-view {");
-    expect(start).toBeGreaterThan(-1);
-    const rule = css.slice(start, css.indexOf("}", start) + 1);
+    // The sections are siblings, and each one's photo layer reaches past the
+    // seam so the feather can blend into the neighbouring view. If a section
+    // creates its own stacking context, that layer paints with the section as
+    // one unit in DOM order - so the NEXT section's photo lands on THIS
+    // section's copy (measured: the connections text rendered at
+    // rgb(98,80,92) instead of its declared rgb(94,80,71)).
+    const rule = viewBlock(css, ".landing-view");
     expect(rule).not.toMatch(/isolation:\s*isolate/);
     expect(rule).not.toMatch(/z-index:\s*[1-9]/);
     expect(rule).toContain("position: relative");
 
-    // The layer itself must stay at z-index -1 so it sits under the copy.
-    const layerStart = css.indexOf(".landing-view::before {");
-    expect(layerStart).toBeGreaterThan(-1);
-    const layer = css.slice(layerStart, css.indexOf("}", layerStart) + 1);
-    expect(layer).toContain("z-index: -1");
+    expect(viewBlock(css, ".landing-view::before")).toContain("z-index: -2");
+  });
+
+  it("uses the portrait texture on phones", () => {
+    const phone = css.slice(css.indexOf("@media (max-width: 1023px) {"));
+    expect(phone).toMatch(/canyon-warm-mobile\.avif/);
+    expect(phone).not.toMatch(/(?<!-mobile)\.avif/);
+    // Every view has to be listed: the id selectors above outrank any
+    // class-level rule, so a section missing here keeps its desktop crop.
+    for (const view of VIEWS) {
+      const selector = selectorFor(view.id);
+      expect(phone, `${selector} is missing from the phone block`).toContain(selector);
+    }
+    const phoneCrops = [...phone.matchAll(/--v-pos-x:\s*(\d+%)/g)].map((m) => m[1]);
+    expect(new Set(phoneCrops).size).toBe(VIEWS.length);
+  });
+
+  it("gives the hero copy a wash that travels with it and follows the theme", () => {
+    // The wash belongs to the copy column, not the viewport, so it still
+    // covers the headline once the page scrolls, and it must follow the theme.
+    const hero = readFileSync(path.join(LANDING_DIR, "Hero.tsx"), "utf8");
+    expect(hero).toContain("landing-hero-copy");
+    expect(hero).toContain("landing-hero-caption");
+
+    for (const selector of [".landing-hero-copy::before {", ".landing-hero-caption::before {"]) {
+      const start = css.indexOf(selector);
+      expect(start, `${selector} is missing`).toBeGreaterThan(-1);
+      const rule = css.slice(start, css.indexOf("}", start) + 1);
+      expect(rule).toContain("var(--canyon-wash)");
+      expect(rule).not.toMatch(/oklch\(0\.981/);
+    }
   });
 
   it("does not leave the old single fixed backdrop behind the sections", () => {
-    // The page used to carry one fixed photo layer for the whole scroll.
-    // It is gone now that each section owns its view; a leftover layer would
-    // show through the gutters as a second, unrelated crop.
     const home = readFileSync(
       path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
       "utf8"

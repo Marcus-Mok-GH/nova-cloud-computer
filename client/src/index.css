@@ -232,84 +232,66 @@ button, a, [role="button"] { touch-action: manipulation; }
   --canyon-wash: oklch(0.190 0.0102 67.1);
 }
 
-/* Every section of the public page is its own VIEW of the canyon: a
-   different crop, a different grade, and its own dissolve into the next.
-   The photo fills the section's PADDING box, so the section's hairline
-   border sits outside it and stays visible.
-
-   The wash that keeps the copy readable covers the CONTENT BAND only. The
-   section's own top and bottom padding, and the gutters either side of the
-   content column, are pure photo - that is what makes each section read as
-   its own place instead of one recurring texture.
-
-   An earlier version put a single fixed photo behind the whole page and
-   washed every section equally. The photo was washed flat and every section
-   looked the same; the fix is one view per section, each with its own crop
-   and grade, dissolving into its neighbour. */
-/* The section must NOT create its own stacking context.
-
-   Each section's photo layer is a `z-index: -1` child of the section, and
-   the sections are siblings. If a section creates a stacking context, its
-   whole context - including the photo layer - paints as one unit in DOM
-   order, so the NEXT section's layer (which reaches up past the seam to
-   make the dissolve) paints over THIS section's copy. The seam photo
-   arrives as a translucent wash across the copy above it: measured, it
-   turned the connections strip's small grey text a full shade darker.
-
-   With no stacking context on the section, every photo layer is a
-   `z-index: -1` child of the SHELL's stacking context. All the layers
-   therefore paint below ALL the content, and still overlap each other in
-   DOM order - so the dissolve works and no photograph ever reaches the
-   copy. */
+/* Keep section backgrounds in the shell's stacking context: all photos
+   and joins must paint behind every section's copy, even where they overlap. */
 .landing-view {
   position: relative;
+  border-color: transparent;
 }
+/* Every section paints the SAME warm canyon texture. It used to paint the raw
+   photograph, whose crop fell on white cloud, blue sky or shadowed river floor
+   depending on the section's height - which is what made each join read as a
+   pale band or a colour step. The texture is now graded once, from that same
+   photograph, so any crop is the same orange rock. */
 .landing-view::before {
   content: "";
   position: absolute;
-  /* The layer extends past the section's own box (see the mask below) so a
-     section's fade reveals the NEIGHBOURING section's photograph instead of
-     the cream page behind it - otherwise every boundary showed a pale band. */
-  inset: -8% 0;
-  z-index: -1;
+  inset: -10% 0;
+  z-index: -2;
+  pointer-events: none;
   background-image:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='0.05' filter='url(%23n)'/%3E%3C/svg%3E"),
     image-set(
-      url("/landing/grand-canyon.avif") type("image/avif"),
-      url("/landing/grand-canyon.webp") type("image/webp")
+      url("/landing/canyon-warm.avif") type("image/avif"),
+      url("/landing/canyon-warm.webp") type("image/webp")
     );
-  background-size: 180px 180px, var(--v-size, 165% auto);
-  background-position: 0 0, var(--v-pos, 58% 44%);
   background-blend-mode: multiply, normal;
-  filter: var(--v-grade, saturate(1.7) contrast(1.12) brightness(1.05));
-  /* The view dissolves at the section's edges: that IS the transition from
-     one view into the next. */
-  /* The dissolve between sections. 14% of the (taller) layer, so the
-     visible dissolve at the seam is short. */
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 86%, transparent 100%);
-  mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 86%, transparent 100%);
+  background-repeat: repeat, no-repeat;
+  /* The rock is anchored to the VIEWPORT, not to each section's boxes. Two
+     reasons: the texture is a 3200x800 strip, so sizing it to a section's
+     height stretched it 2.3x in the tallest section and turned the stone to
+     mush, and a viewport-anchored layer shows the SAME texels above and below
+     a join - the transition cannot step in colour or brightness because the
+     two sides are literally the same pixels. Only the horizontal crop varies
+     from one section to the next, which is what still makes each section read
+     as a different place. */
+  background-size: 180px 180px, auto 100%;
+  background-position: 0 0, var(--v-pos-x, 50%) 50%;
+  filter: var(--v-grade, saturate(1.05) contrast(1.05));
+  /* The top edge feathers into the previous section's photo, which still
+     covers this area from its own 10% overhang, so rock blends into rock and
+     no shell shows between two views. */
+  --v-mask: linear-gradient(180deg, transparent 0, #000 40px, #000 100%);
+  -webkit-mask-image: var(--v-mask);
+  mask-image: var(--v-mask);
 }
-/* The footer is the last view on the page: its layer stops at the page edge
-   (so it cannot add scroll height) and its dissolve is at the TOP only, so
-   the canyon runs all the way off the bottom of the page.
-
-   The footer must NOT extend its own layer upward. It is the last element
-   on the page, so its stacking context paints over everything above it -
-   a layer reaching up would tint the CTA band. The dissolve is instead
-   driven from above: the CTA band's layer reaches DOWN into the footer
-   (#dev::before below) and the footer's own layer fades in over the top
-   40px, so the two photographs cross-dissolve instead of butting. */
+/* Landing sections stack their blocks in a full-bleed `divide-y` container
+   whose hairline was drawn to separate blocks on a plain sheet. Over the photo
+   it runs edge to edge across exposed rock and reads as a seam, so it goes
+   when a view is behind it. Panels already separate visually (surface, radius,
+   shadow), and dividers INSIDE a panel are untouched. */
+.landing-view > .divide-y,
+.landing-view > .divide-y > * + * {
+  border-top-color: transparent;
+}
+/* The developer photo extends into the footer's top-only fade. The footer
+   photo itself ends at the page edge. */
+#dev::before {
+  inset: -10% 0 -60px;
+}
 #footer::before {
   inset: 0;
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 40px);
-  mask-image: linear-gradient(180deg, transparent 0, #000 40px);
-}
-/* The CTA band's layer reaches down into the footer so the two photographs
-   overlap. 60px is more than the footer's 40px fade, so there is always
-   enough of the band's photograph under the footer's fade to cross-dissolve
-   into. */
-#dev::before {
-  inset: -8% 0 -60px;
+  --v-mask: linear-gradient(180deg, transparent 0, #000 40px);
 }
 
 /* The copy sits on PAPER PANELS, not on a wash across the section. A
@@ -379,122 +361,104 @@ button, a, [role="button"] { touch-action: manipulation; }
   background: color-mix(in srgb, var(--canyon-wash) 88%, transparent);
 }
 
-/* ---- one view per section: crop, grade, and how much of the frame the
-   copy's wash takes ----
-   Each section crops a different region of the panorama and grades it
-   differently, so scrolling reads as a sequence of distinct places rather
-   than one repeated texture. The wash level is set per section by how much
-   small copy sits on it: the two `max-w-7xl` sections carry denser, smaller
-   type and keep a heavier wash, and the gutter is narrower there because
-   their content column starts closer to the viewport edge. */
+/* ---- one view per section: crop and grade ----
+   Each section crops a different horizontal region of the canyon wall and
+   grades it a little differently, so scrolling reads as a sequence of
+   distinct places rather than one repeated texture. Every view samples the
+   same vertical band of rock (see `.landing-view::before`), which is what
+   makes the joins continuous. `--v-panel` is 1: copy always sits on opaque
+   paper, never on a wash across the photograph. */
 .landing-hero {
-  --v-size: 150% auto;
-  --v-pos: 64% 28%;
-  --v-grade: saturate(1.95) contrast(1.14) brightness(1.14) sepia(.16) saturate(1.5) hue-rotate(-8deg);
+  --v-pos-x: 64%;
+  --v-grade: saturate(1.3) sepia(.16) contrast(1.1) brightness(1.08) hue-rotate(-6deg);
   --v-panel: 1;
 }
 #connections {
-  --v-size: 190% auto;
-  --v-pos: 14% 62%;
-  --v-grade: saturate(2.1) contrast(1.22) brightness(1.12) hue-rotate(-12deg);
+  --v-pos-x: 14%;
+  --v-grade: saturate(1.28) sepia(.18) contrast(1.14) brightness(1.06) hue-rotate(-9deg);
   --v-panel: 1;
 }
 #product {
-  --v-size: 283% auto;
-  --v-pos: 92% 100%;
-  --v-grade: saturate(2.25) contrast(1.3) brightness(1.18) hue-rotate(18deg);
+  --v-pos-x: 92%;
+  --v-grade: saturate(1.24) sepia(.2) contrast(1.16) brightness(1.05) hue-rotate(-3deg);
   --v-panel: 1;
 }
 #how-it-works {
-  --v-size: 117% auto;
-  --v-pos: 0% 60%;
-  --v-grade: saturate(2.15) contrast(1.16) brightness(1.2) sepia(.28) hue-rotate(0deg);
+  --v-pos-x: 0%;
+  --v-grade: saturate(1.32) sepia(.14) contrast(1.1) brightness(1.1);
   --v-panel: 1;
 }
 #uses {
-  --v-size: 300% auto;
-  --v-pos: 80% 72%;
-  --v-grade: saturate(1.95) contrast(1.24) brightness(1.1) hue-rotate(18deg);
+  --v-pos-x: 80%;
+  --v-grade: saturate(1.26) sepia(.2) contrast(1.16) brightness(1.04) hue-rotate(5deg);
   --v-panel: 1;
 }
 #channels {
-  --v-size: 234% auto;
-  --v-pos: 90% 87%;
-  --v-grade: saturate(1.85) contrast(1.18) brightness(1.26);
+  --v-pos-x: 90%;
+  --v-grade: saturate(1.2) sepia(.16) contrast(1.1) brightness(1.12);
   --v-panel: 1;
 }
 #pricing {
-  --v-size: 354% auto;
-  --v-pos: 84% 36%;
-  --v-grade: saturate(2.05) contrast(1.14) brightness(1.14) sepia(.22) hue-rotate(-8deg);
+  --v-pos-x: 84%;
+  --v-grade: saturate(1.3) sepia(.18) contrast(1.1) brightness(1.08) hue-rotate(-6deg);
   --v-panel: 1;
 }
 #faq {
-  --v-size: 300% auto;
-  --v-pos: 60% 56%;
-  --v-grade: saturate(1.95) contrast(1.22) brightness(1.1) hue-rotate(6deg);
+  --v-pos-x: 60%;
+  --v-grade: saturate(1.26) sepia(.2) contrast(1.14) brightness(1.05);
   --v-panel: 1;
 }
-
-/* ---- the last two views on the page: the developer CTA band and the
-   footer ----
-   The CTA band keeps its inverted card - it is the one deliberate dark
-   moment on the page - but it now sits on its own view of the canyon
-   instead of on flat cream. */
+/* ---- the last two views: the developer CTA band and the footer ---- */
 #dev {
-  --v-size: 205% auto;
-  --v-pos: 22% 52%;
-  --v-grade: saturate(1.95) contrast(1.18) brightness(1.12) hue-rotate(-6deg);
+  --v-pos-x: 22%;
+  --v-grade: saturate(1.3) sepia(.18) contrast(1.12) brightness(1.07) hue-rotate(-5deg);
   --v-panel: 1;
 }
-/* The footer runs the canyon to the very bottom of the page, so its layer
-   does not extend past the page and its dissolve is at the TOP only. */
 #footer {
-  --v-size: 235% auto;
-  --v-pos: 74% 64%;
-  --v-grade: saturate(1.9) contrast(1.2) brightness(1.1) hue-rotate(10deg);
+  --v-pos-x: 74%;
+  --v-grade: saturate(1.26) sepia(.2) contrast(1.12) brightness(1.06);
   --v-panel: 1;
 }
 
 /* ---- the same views, graded for the midnight theme ---- */
 [data-theme="midnight"] .landing-hero {
-  --v-grade: brightness(.86) saturate(1.55) contrast(1.12) hue-rotate(-8deg);
+  --v-grade: brightness(.82) saturate(1.2) sepia(.14) contrast(1.1);
   --v-panel: 1;
 }
 [data-theme="midnight"] #connections {
-  --v-grade: brightness(.8) saturate(1.7) contrast(1.2) hue-rotate(-14deg);
+  --v-grade: brightness(.8) saturate(1.22) sepia(.16) contrast(1.12) hue-rotate(-7deg);
   --v-panel: 1;
 }
 [data-theme="midnight"] #product {
-  --v-grade: brightness(.74) saturate(1.65) contrast(1.26) hue-rotate(20deg);
+  --v-grade: brightness(.78) saturate(1.18) sepia(.18) contrast(1.14);
   --v-panel: 1;
 }
 [data-theme="midnight"] #how-it-works {
-  --v-grade: brightness(.84) saturate(1.65) contrast(1.14) hue-rotate(2deg);
+  --v-grade: brightness(.8) saturate(1.2) sepia(.16) contrast(1.12);
   --v-panel: 1;
 }
 [data-theme="midnight"] #uses {
-  --v-grade: brightness(.74) saturate(1.6) contrast(1.24) hue-rotate(20deg);
+  --v-grade: brightness(.78) saturate(1.18) sepia(.18) contrast(1.12);
   --v-panel: 1;
 }
 [data-theme="midnight"] #channels {
-  --v-grade: brightness(.92) saturate(1.45) contrast(1.16);
+  --v-grade: brightness(.86) saturate(1.14) sepia(.16) contrast(1.1);
   --v-panel: 1;
 }
 [data-theme="midnight"] #pricing {
-  --v-grade: brightness(.8) saturate(1.7) contrast(1.12) hue-rotate(-10deg);
+  --v-grade: brightness(.8) saturate(1.2) sepia(.16) contrast(1.1) hue-rotate(-6deg);
   --v-panel: 1;
 }
 [data-theme="midnight"] #faq {
-  --v-grade: brightness(.76) saturate(1.55) contrast(1.22) hue-rotate(8deg);
+  --v-grade: brightness(.79) saturate(1.18) sepia(.18) contrast(1.12);
   --v-panel: 1;
 }
 [data-theme="midnight"] #dev {
-  --v-grade: brightness(.82) saturate(1.6) contrast(1.16) hue-rotate(-8deg);
+  --v-grade: brightness(.82) saturate(1.18) sepia(.16) contrast(1.12);
   --v-panel: 1;
 }
 [data-theme="midnight"] #footer {
-  --v-grade: brightness(.78) saturate(1.55) contrast(1.2) hue-rotate(12deg);
+  --v-grade: brightness(.79) saturate(1.18) sepia(.18) contrast(1.12);
   --v-panel: 1;
 }
 
@@ -502,58 +466,28 @@ button, a, [role="button"] { touch-action: manipulation; }
    viewport to a 16% centre slice, which reads as a blurry smear. A portrait
    crop of the same public-domain photo keeps the strata and sky in frame. */
 @media (max-width: 1023px) {
+  /* A phone's content column spans nearly the whole viewport, and `cover` on
+     the wide panorama collapses it to a 16% centre slice that reads as a blur.
+     The portrait crop of the same public-domain photo keeps the strata in
+     frame, and the same bottom-anchored window keeps the sky out of it. */
   .landing-view::before {
     background-image:
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='0.05' filter='url(%23n)'/%3E%3C/svg%3E"),
       image-set(
-        url("/landing/grand-canyon-mobile.avif") type("image/avif"),
-        url("/landing/grand-canyon-mobile.webp") type("image/webp")
+        url("/landing/canyon-warm-mobile.avif") type("image/avif"),
+        url("/landing/canyon-warm-mobile.webp") type("image/webp")
       );
   }
-  /* A phone's content column spans nearly the whole viewport, and `cover`
-     on the wide panorama collapses it to a 16% centre slice that reads as a
-     blur. Re-frame every view for the portrait asset. The panels keep the
-     copy legible at any width, so a phone needs no gutter of its own. */
-  .landing-hero {
-    --v-size: 190% auto;
-    --v-pos: 52% 34%;
-  }
-  #connections {
-    --v-size: 260% auto;
-    --v-pos: 22% 58%;
-  }
-  #product {
-    --v-size: 300% auto;
-    --v-pos: 74% 66%;
-  }
-  #how-it-works {
-    --v-size: 250% auto;
-    --v-pos: 40% 72%;
-  }
-  #uses {
-    --v-size: 285% auto;
-    --v-pos: 88% 46%;
-  }
-  #channels {
-    --v-size: 310% auto;
-    --v-pos: 14% 26%;
-  }
-  #pricing {
-    --v-size: 245% auto;
-    --v-pos: 62% 52%;
-  }
-  #faq {
-    --v-size: 295% auto;
-    --v-pos: 30% 16%;
-  }
-  #dev {
-    --v-size: 270% auto;
-    --v-pos: 36% 44%;
-  }
-  #footer {
-    --v-size: 300% auto;
-    --v-pos: 60% 52%;
-  }
+  .landing-hero { --v-pos-x: 52%; }
+  #connections { --v-pos-x: 22%; padding-block: 1rem; }
+  #product { --v-pos-x: 74%; }
+  #how-it-works { --v-pos-x: 40%; }
+  #uses { --v-pos-x: 88%; }
+  #channels { --v-pos-x: 14%; }
+  #pricing { --v-pos-x: 62%; }
+  #faq { --v-pos-x: 30%; }
+  #dev { --v-pos-x: 36%; }
+  #footer { --v-pos-x: 60%; }
 }
 
 /* The /app overview's task prompt: a faint dot grid (graph-paper texture)

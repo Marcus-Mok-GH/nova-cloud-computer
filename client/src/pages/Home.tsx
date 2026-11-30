@@ -3,6 +3,7 @@ import { useTranslation } from "@/contexts/LanguageContext";
 import { useLandingReveal } from "@/hooks/useLandingReveal";
 import LandingNav from "./landing/LandingNav";
 import Hero from "./landing/Hero";
+import Panorama from "./landing/Panorama";
 import Connections from "./landing/Connections";
 import DeepDives from "./landing/DeepDives";
 import HowItWorks from "./landing/HowItWorks";
@@ -32,6 +33,7 @@ export default function Home() {
       <LandingNav />
       <main id="main">
         <Hero />
+        <Panorama />
         <Connections />
         <DeepDives />
         <HowItWorks />

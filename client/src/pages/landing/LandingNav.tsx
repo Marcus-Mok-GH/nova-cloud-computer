@@ -80,7 +80,9 @@ export default function LandingNav() {
     };
 
     const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
     observer?.observe(row);
     observer?.observe(brand);
     observer?.observe(desktopNav);
@@ -136,7 +138,7 @@ export default function LandingNav() {
         <a
           ref={brandRef}
           href="#top"
-          className="flex items-center gap-2.5"
+          className="flex min-h-11 items-center gap-2.5"
           aria-label="Nova"
         >
           <img
@@ -179,7 +181,7 @@ export default function LandingNav() {
           <button
             type="button"
             onClick={toggleTheme}
-            className="grid size-9 place-items-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="grid size-11 place-items-center rounded-full border border-border lg:size-9 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={
               theme === "light"
                 ? t("layout.theme.toDark")
@@ -215,7 +217,7 @@ export default function LandingNav() {
             type="button"
             onClick={() => setMenuOpen(open => !open)}
             className={cn(
-              "grid size-9 place-items-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "grid size-11 place-items-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:size-9",
               compactNav ? "lg:grid" : "lg:hidden"
             )}
             aria-expanded={menuOpen}
@@ -262,7 +264,7 @@ export default function LandingNav() {
                 onClick={closeMenu}
                 className={cn(
                   navLinkClasses,
-                  "rounded-lg px-3 py-2.5 text-foreground"
+                  "rounded-lg px-3 py-3 text-foreground"
                 )}
               >
                 {t(anchor.key)}
@@ -273,7 +275,7 @@ export default function LandingNav() {
               onClick={closeMenu}
               className={cn(
                 navLinkClasses,
-                "rounded-lg px-3 py-2.5 text-foreground"
+                "rounded-lg px-3 py-3 text-foreground"
               )}
             >
               {t("landing.nav.apiDocs")}
@@ -289,7 +291,7 @@ export default function LandingNav() {
                 id="landing-language-mobile"
                 value={language}
                 onChange={event => setLanguage(event.target.value)}
-                className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="h-11 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {languages.map(option => (
                   <option

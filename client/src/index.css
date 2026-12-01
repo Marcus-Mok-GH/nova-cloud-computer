@@ -3,15 +3,18 @@
  * Light mode uses warm neutral surfaces with strong readable contrast;
  * dark mode preserves the existing monochrome aesthetic.
  */
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display&display=swap');
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display&display=swap");
 @import "tailwindcss";
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-  --font-display: "DM Serif Display", ui-serif, Georgia, "Times New Roman", serif;
+  --font-sans:
+    "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    Arial, sans-serif;
+  --font-display:
+    "DM Serif Display", ui-serif, Georgia, "Times New Roman", serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -47,42 +50,44 @@
    variants keep working. */
 :root {
   /* Surfaces — airy, paper-like */
-  --nova-cloud:        oklch(0.981 0.0079 73.7);
-  --nova-mist:         oklch(0.947 0.0148 70.9);
-  --nova-feather:      oklch(1 0 0);
-  --nova-apricot:      oklch(0.957 0.0238 63.5);
+  --nova-cloud: oklch(0.981 0.0079 73.7);
+  --nova-mist: oklch(0.947 0.0148 70.9);
+  --nova-feather: oklch(1 0 0);
+  --nova-apricot: oklch(0.957 0.0238 63.5);
 
   /* Accent — soft sunrise warmth */
-  --nova-glow:         oklch(0.909 0.0608 62.9);
-  --nova-sunrise:      oklch(0.730 0.1531 54.5);
-  --nova-ember:        oklch(0.625 0.1563 43.8);
-  --nova-ember-strong: oklch(0.555 0.1495 42.0);
+  --nova-glow: oklch(0.909 0.0608 62.9);
+  --nova-sunrise: oklch(0.73 0.1531 54.5);
+  --nova-ember: oklch(0.625 0.1563 43.8);
+  --nova-ember-strong: oklch(0.555 0.1495 42);
 
   /* Text */
-  --nova-ink:          oklch(0.257 0.0167 50.7);
-  --nova-bark:         oklch(0.443 0.0237 54.7);
+  --nova-ink: oklch(0.257 0.0167 50.7);
+  --nova-bark: oklch(0.443 0.0237 54.7);
 
   /* Hairlines */
-  --nova-line:         oklch(0.906 0.0202 70.0);
-  --nova-line-strong:  oklch(0.856 0.0275 69.2);
+  --nova-line: oklch(0.906 0.0202 70);
+  --nova-line-strong: oklch(0.856 0.0275 69.2);
 
   /* Semantic */
-  --nova-success:      oklch(0.583 0.0838 148.4);
-  --nova-warning:      oklch(0.640 0.1183 75.9);
-  --nova-danger:       oklch(0.576 0.1414 30.5);
-  --nova-info:         oklch(0.571 0.0756 250.5);
+  --nova-success: oklch(0.583 0.0838 148.4);
+  --nova-warning: oklch(0.64 0.1183 75.9);
+  --nova-danger: oklch(0.576 0.1414 30.5);
+  --nova-info: oklch(0.571 0.0756 250.5);
 
   /* Night surfaces — warm charcoal, never pure black */
-  --nova-night:        oklch(0.190 0.0102 67.1);
-  --nova-night-card:   oklch(0.223 0.0134 61.9);
-  --nova-night-line:   oklch(0.314 0.0223 61.2);
+  --nova-night: oklch(0.19 0.0102 67.1);
+  --nova-night-card: oklch(0.223 0.0134 61.9);
+  --nova-night-line: oklch(0.314 0.0223 61.2);
 
   /* Soft elevation — low-contrast, wide, warm */
-  --nova-shadow-soft:  0 1px 2px oklch(0.257 0.0167 50.7 / 0.04),
-                       0 8px 24px oklch(0.257 0.0167 50.7 / 0.06);
-  --nova-shadow-lift:  0 2px 4px oklch(0.257 0.0167 50.7 / 0.05),
-                       0 18px 40px oklch(0.257 0.0167 50.7 / 0.08);
-  --nova-shadow-glow:  0 8px 32px oklch(0.730 0.1531 54.5 / 0.18);
+  --nova-shadow-soft:
+    0 1px 2px oklch(0.257 0.0167 50.7 / 0.04),
+    0 8px 24px oklch(0.257 0.0167 50.7 / 0.06);
+  --nova-shadow-lift:
+    0 2px 4px oklch(0.257 0.0167 50.7 / 0.05),
+    0 18px 40px oklch(0.257 0.0167 50.7 / 0.08);
+  --nova-shadow-glow: 0 8px 32px oklch(0.73 0.1531 54.5 / 0.18);
 
   /* Radii — generous, pill-friendly */
   --nova-radius-sm: 0.5rem;
@@ -152,7 +157,7 @@
   --secondary-foreground: oklch(0.93 0.008 70);
   --muted: oklch(0.24 0.012 62);
   --muted-foreground: oklch(0.72 0.014 68);
-  --accent: oklch(0.28 0.030 55);
+  --accent: oklch(0.28 0.03 55);
   --accent-foreground: var(--nova-glow);
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 9%);
@@ -183,7 +188,9 @@
   box-shadow: var(--nova-shadow-soft);
 }
 
-.nova-hairline { border: 1px solid var(--border); }
+.nova-hairline {
+  border: 1px solid var(--border);
+}
 
 .nova-focus:focus-visible {
   outline: 2px solid var(--ring);
@@ -191,124 +198,607 @@
   border-radius: var(--nova-radius-sm);
 }
 
-* { border-color: var(--border); }
-html { scroll-behavior: smooth; }
+* {
+  border-color: var(--border);
+}
+html {
+  scroll-behavior: smooth;
+}
 body {
   margin: 0;
   min-width: 320px;
   background: var(--background);
   color: var(--foreground);
-  font-family: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  font-family:
+    "DM Sans",
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    Arial,
+    sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
-button, a { font: inherit; }
-button { cursor: pointer; }
-a { color: inherit; text-decoration: none; }
+button,
+a {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
 
 /* ---------------- Mobile ---------------- */
-html { -webkit-text-size-adjust: 100%; }
-body { -webkit-tap-highlight-color: transparent; }
-button, a, [role="button"] { touch-action: manipulation; }
-::selection { background: oklch(0.56 0.13 35 / 0.20); }
+html {
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  -webkit-tap-highlight-color: transparent;
+}
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+::selection {
+  background: oklch(0.56 0.13 35 / 0.2);
+}
 
 /* Docs section bar: a swipeable row of anchors reads as tabs, so its own
    scrollbar is hidden while touch, keyboard, and programmatic scrolling work. */
-.docs-scroller { scrollbar-width: none; -ms-overflow-style: none; }
-.docs-scroller::-webkit-scrollbar { display: none; }
+.docs-scroller {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.docs-scroller::-webkit-scrollbar {
+  display: none;
+}
 
-.dashboard-shell { background: var(--background); }
-.dashboard-shell main { -webkit-overflow-scrolling: touch; }
+.dashboard-shell {
+  background: var(--background);
+}
+.dashboard-shell main {
+  -webkit-overflow-scrolling: touch;
+}
 
 /* ---------------- Landing page ----------------
-   One calm surface for the whole page. The shell carries a soft gradient
-   built from the theme tokens: warm paper at the top, a faint glow behind the
-   hero, and a slow drift between paper and mist down the scroll. Sections are
-   transparent, so there is no band, seam or colour step anywhere, and copy
-   sits directly on the page. The canyon appears once, as a framed photograph
-   (`.landing-panorama`), never as wallpaper behind text. */
+   One editorial system: paper and ink, one ember accent, a dark product
+   stage, and hairline rules instead of card stacks. Everything is theme-keyed
+   from the app tokens. */
 .landing-shell {
-  position: relative;
-  isolation: isolate;
+  --landing-ink: var(--nova-ember-strong);
+  --landing-surface: var(--nova-mist);
+  background: var(--background);
   color: var(--foreground);
-  --landing-mist: color-mix(in oklab, var(--nova-mist), var(--background) 45%);
-  --landing-glow: color-mix(in oklab, var(--nova-glow) 45%, transparent);
-  background:
-    radial-gradient(ellipse 58rem 36rem at 78% 2rem, var(--landing-glow), transparent 100%),
-    linear-gradient(180deg, var(--background) 0%, var(--landing-mist) 30%, var(--background) 62%, var(--landing-mist) 100%);
 }
 [data-theme="midnight"] .landing-shell {
-  --landing-mist: color-mix(in oklab, var(--nova-night-card), var(--background) 35%);
-  --landing-glow: color-mix(in oklab, var(--nova-sunrise) 10%, transparent);
   --landing-ink: var(--nova-sunrise);
+  --landing-surface: var(--nova-night-card);
 }
-
-/* The 12px uppercase eyebrows are text, not decoration: ember on paper is
-   3.6:1, under AA. The deeper ember clears it (4.8:1) without losing the
-   accent. */
-.landing-eyebrow {
-  color: var(--landing-ink, var(--nova-ember-strong));
+.landing-shell h1,
+.landing-shell h2 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.035em;
+  line-height: 0.99;
+  text-wrap: balance;
 }
-
-/* Sections ride on the shell's surface. Their own `border-border` hairlines
-   and the full-bleed `divide-y` stacks drew edge-to-edge seams; spacing
-   separates sections now. Dividers INSIDE a card are untouched. */
-.landing-view {
-  position: relative;
-  border-color: transparent;
-}
-.landing-view > .divide-y,
-.landing-view > .divide-y > * + * {
-  border-top-color: transparent;
-}
-
-/* The one photograph on the page: a framed inset at the content width, at its
-   own aspect ratio (uncropped), with the same soft lift as the product
-   captures. */
-.landing-panorama {
-  max-inline-size: 72rem;
+.landing-shell .wrap {
+  width: min(1240px, calc(100% - 2 * clamp(20px, 5vw, 80px)));
   margin-inline: auto;
-  padding-inline: 1.25rem;
 }
-.landing-panorama picture {
-  display: block;
+/* The sticky nav is 72px + a hairline: an anchor jump must stop below it or
+   the section heading lands hidden behind the bar. */
+.landing-shell section[id],
+.landing-shell aside[id],
+.landing-shell footer[id] {
+  scroll-margin-top: 5.5rem;
+}
+.landing-shell .meta {
+  font: 600 11px/1.4 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--landing-ink);
+}
+.landing-shell .lede {
+  color: var(--muted-foreground);
+  font-size: clamp(16px, 1.4vw, 19px);
+  line-height: 1.52;
+}
+.landing-cta {
+  border-radius: 7px;
+  background: var(--foreground);
+  color: var(--background);
+}
+.landing-cta:hover {
+  background: var(--landing-ink);
+  color: var(--background);
+}
+
+.landing-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.46fr);
+  gap: 30px clamp(28px, 5vw, 76px);
+  align-items: end;
+  padding-block: clamp(42px, 5.4vw, 78px) clamp(28px, 3vw, 40px);
+}
+.landing-kicker {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 19px;
+}
+.landing-kicker::before {
+  content: "";
+  inline-size: 16px;
+  block-size: 1px;
+  background: currentColor;
+}
+.landing-intro h1 {
+  font-size: clamp(43px, 6.1vw, 88px);
+}
+.landing-intro-aside {
+  padding-bottom: 8px;
+}
+.landing-intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  align-items: center;
+  margin-top: 22px;
+}
+.landing-text-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 700;
+  text-underline-offset: 5px;
+}
+.landing-text-link:hover {
+  text-decoration: underline;
+}
+
+/* The product stage is dark in both themes, like a monitor on a desk. */
+.landing-stage {
+  color: oklch(0.955 0.006 70);
+  background: var(--nova-night);
+  border: 1px solid var(--nova-night-line);
+  border-radius: 16px;
   overflow: hidden;
-  border-radius: clamp(.875rem, 2vw, 1.5rem);
-  box-shadow: var(--nova-shadow-lift);
+  --stage-muted: oklch(0.76 0.017 68);
 }
-@media (min-width: 640px) {
-  .landing-panorama { padding-inline: 2rem; }
+.landing-stage :focus-visible {
+  outline: 2px solid var(--nova-sunrise);
+  outline-offset: -4px;
+}
+.landing-stage-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  min-height: 52px;
+  border-bottom: 1px solid var(--nova-night-line);
+  padding-inline: clamp(16px, 2.4vw, 34px);
+}
+.landing-stage .meta {
+  color: var(--stage-muted);
+}
+.landing-stage-header .meta:first-child {
+  color: inherit;
+}
+.landing-stage-mark {
+  color: var(--nova-sunrise);
+  margin-inline-end: 8px;
+}
+.landing-stage-body {
+  display: grid;
+  grid-template-columns: minmax(0, 0.43fr) minmax(0, 1fr);
+  align-items: center;
+}
+.landing-stage-copy {
+  display: grid;
+  gap: 17px;
+  padding: clamp(20px, 3.5vw, 45px);
+}
+.landing-stage-copy .meta {
+  color: var(--nova-sunrise);
+}
+.landing-stage-copy h2 {
+  font-size: clamp(28px, 3vw, 43px);
+  text-wrap: pretty;
+}
+.landing-stage-copy p:not(.meta) {
+  color: var(--stage-muted);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.landing-stage-copy .landing-result {
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--nova-night-line);
+  background: var(--nova-night-card);
+  padding: 6px 12px;
+  border-radius: 6px;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  color: inherit;
+}
+.landing-result span {
+  color: var(--nova-sunrise);
+}
+.landing-stage-image {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: clamp(14px, 2.4vw, 32px);
+  background: var(--nova-night-card);
+  border-inline-start: 1px solid var(--nova-night-line);
+}
+.landing-stage-image img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 1100 / 760;
+  border-radius: 9px;
+  box-shadow: 0 12px 32px oklch(0 0 0 / 0.35);
+}
+.landing-stage-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid var(--nova-night-line);
+}
+.landing-stage-tabs button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  min-height: 54px;
+  padding-inline: clamp(12px, 2.3vw, 32px);
+  color: var(--stage-muted);
+  border-inline-end: 1px solid var(--nova-night-line);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: start;
+}
+.landing-stage-tabs button:last-child {
+  border-inline-end: 0;
+}
+.landing-stage-tabs button:hover,
+.landing-stage-tabs button[aria-pressed="true"] {
+  color: oklch(0.955 0.006 70);
+}
+.landing-stage-tabs button[aria-pressed="true"] {
+  background: var(--nova-night-card);
+  box-shadow: inset 0 2px var(--nova-sunrise);
+}
+.landing-stage-tabs span {
+  color: var(--nova-sunrise);
+  font:
+    11px ui-monospace,
+    monospace;
 }
 
-/* The /app overview's task prompt: a faint dot grid (graph-paper texture)
-   that keeps the prompt the focus of the screen. Dots follow the theme. */
-.nova-prompt-shell {
-  background-image: radial-gradient(
-    circle,
-    color-mix(in srgb, var(--foreground) 14%, transparent) 1px,
-    transparent 1.5px
-  );
-  background-size: 22px 22px;
+.landing-connect {
+  display: grid;
+  grid-template-columns: minmax(0, 0.42fr) minmax(0, 1fr);
+  gap: 16px 40px;
+  align-items: center;
+  padding-block: 28px;
+  border-bottom: 1px solid var(--border);
+}
+.landing-connect > p {
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.landing-connect ul {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+.landing-connect li {
+  display: flex;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+.landing-connect li strong {
+  display: block;
+  color: var(--foreground);
+  font-size: 15px;
+}
+.landing-connect svg {
+  inline-size: 17px;
+  block-size: 17px;
+  margin-top: 2px;
+  flex: none;
+  color: var(--landing-ink);
 }
 
-/* Editorial display type keeps the product in focus. */
-.landing-display { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.02em; }
+.landing-shell .chapter {
+  padding-block: clamp(62px, 9.2vw, 125px);
+}
+.landing-shell .chapter-head {
+  display: grid;
+  grid-template-columns: minmax(0, 0.5fr) minmax(0, 1fr);
+  gap: 16px 22px;
+  align-items: start;
+  margin-bottom: clamp(32px, 5vw, 62px);
+}
+.landing-shell .chapter-head h2 {
+  max-width: 17ch;
+  font-size: clamp(39px, 5vw, 67px);
+}
+.landing-shell .chapter-head .lede {
+  margin-top: 15px;
+  max-width: 46ch;
+}
+.landing-steps {
+  margin-inline-start: auto;
+  max-width: 830px;
+  border-top: 1px solid var(--border);
+}
+.landing-steps li {
+  display: grid;
+  grid-template-columns: 50px minmax(0, 1fr) minmax(0, 1.04fr);
+  gap: 18px;
+  align-items: baseline;
+  border-bottom: 1px solid var(--border);
+  padding-block: 24px;
+}
+.landing-steps h3 {
+  font-size: 22px;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.landing-steps p,
+.landing-channels dd,
+.landing-channels p {
+  color: var(--muted-foreground);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.landing-channels {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
+  gap: 30px clamp(28px, 5vw, 70px);
+  padding: clamp(25px, 4vw, 52px);
+  background: var(--landing-surface);
+  border-radius: 14px;
+  scroll-margin-top: 6rem;
+}
+.landing-channels h2 {
+  font-size: clamp(30px, 3.4vw, 46px);
+  margin-block: 14px 12px;
+}
+.landing-channels dl > div {
+  padding-block: 14px;
+  border-top: 1px solid var(--border);
+}
+.landing-channels dl > div:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.landing-channels dt {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
 
-/* Section surface bands stay translucent so the section's own view of the
-   canyon reads through them; the token still drives the colour in both
-   themes. */
-.landing-shell .bg-surface {
-  background-color: color-mix(in srgb, var(--surface) 78%, transparent);
+.landing-shell .pricing-band {
+  margin-top: clamp(62px, 9vw, 125px);
+  border-block: 1px solid var(--border);
+  background: var(--landing-surface);
+}
+.landing-shell .prices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  overflow: hidden;
+}
+.landing-shell .price {
+  padding: 26px clamp(18px, 3vw, 40px);
+  border-inline-end: 1px solid var(--border);
+}
+.landing-shell .price:last-child {
+  border-inline-end: 0;
+}
+.landing-shell .price strong {
+  display: block;
+  font-size: clamp(30px, 4vw, 55px);
+  letter-spacing: -0.065em;
+  line-height: 1.15;
+  margin: 12px 0 5px;
+}
+.landing-shell .price small,
+.landing-shell .price p,
+.landing-shell .footnote,
+.landing-shell .faq p,
+.landing-shell .dev p {
+  color: var(--muted-foreground);
+}
+.landing-shell .price ul {
+  border-top: 1px solid var(--border);
+  margin-top: 20px;
+  padding-top: 14px;
+  font-size: 14px;
+}
+.landing-shell .footnote {
+  margin-top: 15px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.landing-shell .faq {
+  display: grid;
+  grid-template-columns: minmax(0, 0.5fr) minmax(0, 1fr);
+  gap: 26px 22px;
+}
+.landing-shell .faq h2 {
+  font-size: clamp(36px, 4vw, 58px);
+  margin-top: 18px;
+}
+.landing-shell .faq details {
+  border-top: 1px solid var(--border);
+}
+.landing-shell .faq details:last-child {
+  border-bottom: 1px solid var(--border);
+}
+.landing-shell .faq summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 17px 6px;
+}
+.landing-shell .faq details p {
+  max-width: 62ch;
+  padding: 0 6px 17px;
+  line-height: 1.6;
+}
+.landing-shell .dev {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 25px;
+  padding-block: 28px;
+  border-block: 1px solid var(--border);
+}
+.landing-shell .dev h2,
+.landing-shell .dev h3 {
+  font-family: inherit;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+.landing-shell .dev a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.landing-shell .footer {
+  margin-top: clamp(58px, 8vw, 105px);
+  background: var(--nova-night);
+  color: oklch(0.955 0.006 70);
+  border-top: 1px solid var(--nova-night-line);
+}
+.landing-shell .footer .meta {
+  color: var(--nova-sunrise);
+}
+.landing-shell .footer-main {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 22px;
+  padding-block: clamp(45px, 7vw, 90px);
+}
+.landing-shell .footer h2 {
+  font-size: clamp(38px, 6vw, 77px);
+  max-width: 15ch;
+}
+.landing-shell .footer .landing-cta {
+  background: oklch(0.955 0.006 70);
+  color: var(--nova-night);
+}
+.landing-shell .footer .landing-cta:hover {
+  background: var(--nova-sunrise);
+}
+.landing-shell .footer-bottom {
+  color: oklch(0.76 0.017 68);
+  border-top: 1px solid var(--nova-night-line);
+  padding-block: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 15px 22px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.landing-shell .footer-bottom a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+@media (max-width: 860px) {
+  .landing-intro,
+  .landing-stage-body,
+  .landing-connect,
+  .landing-shell .chapter-head,
+  .landing-shell .faq,
+  .landing-channels {
+    grid-template-columns: 1fr;
+  }
+  .landing-intro {
+    gap: 18px;
+  }
+  .landing-stage-image {
+    border-inline-start: 0;
+    border-top: 1px solid var(--nova-night-line);
+  }
+  .landing-connect ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .landing-steps li {
+    grid-template-columns: 29px 1fr;
+    gap: 6px 12px;
+    padding-block: 18px;
+  }
+  .landing-steps p {
+    grid-column: 2;
+  }
+  .landing-shell .footer-main {
+    flex-direction: column;
+    align-items: start;
+  }
+}
+@media (max-width: 560px) {
+  /* 11px tracked caps are hard to read at arm's length on a phone. */
+  .landing-shell .meta {
+    font-size: 12px;
+  }
+  .landing-stage-tabs button {
+    font-size: 12px;
+    padding-inline: 9px;
+  }
+  .landing-stage-tabs span {
+    display: none;
+  }
+  .landing-shell .prices {
+    grid-template-columns: 1fr;
+  }
+  .landing-shell .price {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .landing-shell .price:last-child {
+    border-bottom: 0;
+  }
+  .landing-shell .dev {
+    flex-direction: column;
+    align-items: start;
+    gap: 12px;
+  }
 }
 
 /* Scroll reveals. The hidden state only exists once the script has installed
-   the observer, so a no-script render shows everything. Only opacity and
-   transform animate; reduced motion disables the whole treatment. */
+   the observer, so a no-script render shows everything. */
 html.reveals-ready [data-reveal],
 html.reveals-ready [data-reveal-group] > * {
   opacity: 0;
   transform: translate3d(0, 14px, 0);
-  transition: opacity .55s ease, transform .55s cubic-bezier(.22,1,.36,1);
+  transition:
+    opacity 0.55s ease,
+    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
   transition-delay: var(--reveal-delay, 0ms);
 }
 html.reveals-ready .is-revealed {
@@ -324,76 +814,171 @@ html.reveals-ready .is-revealed {
   }
 }
 
-/* The developer callout is the page's one inverted block. */
-.landing-invert {
-  background: var(--foreground);
-  color: var(--background);
-}
-.dark .landing-invert {
-  background: var(--card);
-  color: var(--foreground);
-  border-block: 1px solid var(--border);
+/* The /app overview's task prompt: a faint dot grid (graph-paper texture)
+   that keeps the prompt the focus of the screen. Dots follow the theme. */
+.nova-prompt-shell {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--foreground) 14%, transparent) 1px,
+    transparent 1.5px
+  );
+  background-size: 22px 22px;
 }
 
 /* The sign-in form's CTA lives in the components layer so Tailwind's
    display utilities (`hidden`, `sm:inline-flex`, ...) can override its
    layout on small screens. */
 @layer components {
-.pill-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  height: 46px; padding: 0 22px; border-radius: 999px;
-  font-size: 14px; font-weight: 600; letter-spacing: -0.01em;
-  border: 1px solid transparent;
-  transition: transform .16s cubic-bezier(0,0,.2,1), box-shadow .16s ease, background .16s ease, border-color .16s ease, color .16s ease;
-}
-.pill-btn:active { transform: scale(.97); }
-.pill-btn-primary { background: var(--primary); color: #fff; box-shadow: 0 1px 2px oklch(0.10 0 0 / 0.15), 0 8px 20px oklch(0.10 0 0 / 0.20); }
-.pill-btn-primary:hover { background: color-mix(in srgb, var(--primary) 88%, black); box-shadow: 0 2px 4px oklch(0.10 0 0 / 0.18), 0 10px 28px oklch(0.10 0 0 / 0.25); transform: translateY(-1px); }
+  .pill-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 46px;
+    padding: 0 22px;
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    border: 1px solid transparent;
+    transition:
+      transform 0.16s cubic-bezier(0, 0, 0.2, 1),
+      box-shadow 0.16s ease,
+      background 0.16s ease,
+      border-color 0.16s ease,
+      color 0.16s ease;
+  }
+  .pill-btn:active {
+    transform: scale(0.97);
+  }
+  .pill-btn-primary {
+    background: var(--primary);
+    color: #fff;
+    box-shadow:
+      0 1px 2px oklch(0.1 0 0 / 0.15),
+      0 8px 20px oklch(0.1 0 0 / 0.2);
+  }
+  .pill-btn-primary:hover {
+    background: color-mix(in srgb, var(--primary) 88%, black);
+    box-shadow:
+      0 2px 4px oklch(0.1 0 0 / 0.18),
+      0 10px 28px oklch(0.1 0 0 / 0.25);
+    transform: translateY(-1px);
+  }
 }
 
-@keyframes rise-in { from { transform: translateY(16px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@keyframes rise-in {
+  from {
+    transform: translateY(16px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
 
 @keyframes nova-typing-bounce {
-  0%, 80%, 100% { transform: translateY(0); opacity: 0.35; }
-  40% { transform: translateY(-4px); opacity: 1; }
+  0%,
+  80%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  40% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
 }
-.typing-dot { animation: nova-typing-bounce 1.2s infinite ease-in-out; }
-.typing-dot:nth-child(2) { animation-delay: 0.15s; }
-.typing-dot:nth-child(3) { animation-delay: 0.3s; }
+.typing-dot {
+  animation: nova-typing-bounce 1.2s infinite ease-in-out;
+}
+.typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
 @media (prefers-reduced-motion: reduce) {
-  .typing-dot { animation: none; opacity: 0.6; }
+  .typing-dot {
+    animation: none;
+    opacity: 0.6;
+  }
 }
 
 /* Chat surface motion */
 @keyframes nova-fade-rise {
-  from { transform: translateY(6px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
 }
-.chat-in { animation: nova-fade-rise 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.chat-in {
+  animation: nova-fade-rise 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
 @keyframes nova-caret-blink {
-  0%, 45% { opacity: 1; }
-  50%, 100% { opacity: 0; }
+  0%,
+  45% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
 }
-.stream-caret { display: inline-block; width: 3px; height: 0.95em; margin-left: 2px; border-radius: 2px; background: var(--color-primary); vertical-align: -1px; animation: nova-caret-blink 1s steps(1) infinite; }
+.stream-caret {
+  display: inline-block;
+  width: 3px;
+  height: 0.95em;
+  margin-left: 2px;
+  border-radius: 2px;
+  background: var(--color-primary);
+  vertical-align: -1px;
+  animation: nova-caret-blink 1s steps(1) infinite;
+}
 @media (prefers-reduced-motion: reduce) {
-  .chat-in, .stream-caret { animation: none; }
-  .stream-caret { opacity: 0.5; }
+  .chat-in,
+  .stream-caret {
+    animation: none;
+  }
+  .stream-caret {
+    opacity: 0.5;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .rise-in { animation: rise-in .6s cubic-bezier(0,0,.2,1) both; }
-  .rise-in-delay-1 { animation: rise-in .6s .06s cubic-bezier(0,0,.2,1) both; }
-  .rise-in-delay-2 { animation: rise-in .6s .12s cubic-bezier(0,0,.2,1) both; }
-  .rise-in-delay-3 { animation: rise-in .6s .18s cubic-bezier(0,0,.2,1) both; }
+  .rise-in {
+    animation: rise-in 0.6s cubic-bezier(0, 0, 0.2, 1) both;
+  }
+  .rise-in-delay-1 {
+    animation: rise-in 0.6s 0.06s cubic-bezier(0, 0, 0.2, 1) both;
+  }
+  .rise-in-delay-2 {
+    animation: rise-in 0.6s 0.12s cubic-bezier(0, 0, 0.2, 1) both;
+  }
+  .rise-in-delay-3 {
+    animation: rise-in 0.6s 0.18s cubic-bezier(0, 0, 0.2, 1) both;
+  }
 }
-
 
 /* ---------------- Editorial chat workbench ---------------- */
 .chat-editorial-shell {
   isolation: isolate;
   background-color: var(--background);
   background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--foreground) 5%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--foreground) 5%, transparent) 1px, transparent 1px);
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--foreground) 5%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--foreground) 5%, transparent) 1px,
+      transparent 1px
+    );
   background-size: 48px 48px;
 }
 .chat-editorial-shell::before {
@@ -402,7 +987,11 @@ html.reveals-ready .is-revealed {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(700px 420px at 88% -5%, color-mix(in srgb, var(--primary) 11%, transparent), transparent 72%);
+  background: radial-gradient(
+    700px 420px at 88% -5%,
+    color-mix(in srgb, var(--primary) 11%, transparent),
+    transparent 72%
+  );
 }
 .dark .chat-editorial-shell {
   background-image:
@@ -410,17 +999,30 @@ html.reveals-ready .is-revealed {
     linear-gradient(to bottom, oklch(1 0 0 / 0.045) 1px, transparent 1px);
 }
 .dark .chat-editorial-shell::before {
-  background: radial-gradient(700px 420px at 88% -5%, oklch(0.70 0.11 35 / 0.13), transparent 72%);
+  background: radial-gradient(
+    700px 420px at 88% -5%,
+    oklch(0.7 0.11 35 / 0.13),
+    transparent 72%
+  );
 }
 .chat-editorial-orbit {
-  opacity: .7;
+  opacity: 0.7;
   transform: rotate(-16deg);
 }
 .chat-editorial-composer {
-  background: linear-gradient(to top, var(--background) 34%, color-mix(in srgb, var(--background) 92%, transparent), transparent);
+  background: linear-gradient(
+    to top,
+    var(--background) 34%,
+    color-mix(in srgb, var(--background) 92%, transparent),
+    transparent
+  );
 }
 .chat-blank-state {
-  background-image: linear-gradient(135deg, color-mix(in srgb, var(--primary) 6%, transparent), transparent 34%);
+  background-image: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--primary) 6%, transparent),
+    transparent 34%
+  );
 }
 
 /* ---------------- iOS-style surface (first-run onboarding) ----------------
@@ -429,23 +1031,34 @@ html.reveals-ready .is-revealed {
    frosted bars, page dots) rather than the warm editorial brand, so the
    values are local to it and must not leak into the rest of the app. */
 .ios-font {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
     ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
-.ios-grouped { background: #f2f2f7; color: #1c1c1e; }
+.ios-grouped {
+  background: #f2f2f7;
+  color: #1c1c1e;
+}
 .dark .ios-grouped,
-[data-theme="midnight"] .ios-grouped { background: #000; color: #f2f2f7; }
+[data-theme="midnight"] .ios-grouped {
+  background: #000;
+  color: #f2f2f7;
+}
 .ios-card {
   background: #fff;
   border: 1px solid rgb(0 0 0 / 6%);
   border-radius: 20px;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 16px 40px rgb(0 0 0 / 5%);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 4%),
+    0 16px 40px rgb(0 0 0 / 5%);
 }
 .dark .ios-card,
 [data-theme="midnight"] .ios-card {
   background: #1c1c1e;
   border-color: rgb(255 255 255 / 10%);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 16px 40px rgb(0 0 0 / 30%);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 40%),
+    0 16px 40px rgb(0 0 0 / 30%);
 }
 .ios-glass {
   background: rgb(242 242 247 / 82%);
@@ -453,67 +1066,145 @@ html.reveals-ready .is-revealed {
   backdrop-filter: blur(20px) saturate(180%);
 }
 .dark .ios-glass,
-[data-theme="midnight"] .ios-glass { background: rgb(28 28 30 / 82%); }
-.ios-label-secondary { color: #3c3c43; }
+[data-theme="midnight"] .ios-glass {
+  background: rgb(28 28 30 / 82%);
+}
+.ios-label-secondary {
+  color: #3c3c43;
+}
 .dark .ios-label-secondary,
-[data-theme="midnight"] .ios-label-secondary { color: rgb(235 235 245 / 60%); }
-.ios-label-tertiary { color: #6a6a6f; }
+[data-theme="midnight"] .ios-label-secondary {
+  color: rgb(235 235 245 / 60%);
+}
+.ios-label-tertiary {
+  color: #6a6a6f;
+}
 .dark .ios-label-tertiary,
-[data-theme="midnight"] .ios-label-tertiary { color: #98989f; }
+[data-theme="midnight"] .ios-label-tertiary {
+  color: #98989f;
+}
 /* The brand ember is too light for 13px text on the grouped background, so the
    accent steps down a shade in light mode and back up to sunrise in dark. */
-.ios-accent { color: #b04a10; }
+.ios-accent {
+  color: #b04a10;
+}
 .dark .ios-accent,
-[data-theme="midnight"] .ios-accent { color: var(--nova-sunrise); }
-.ios-fill { background: #e9e9eb; }
+[data-theme="midnight"] .ios-accent {
+  color: var(--nova-sunrise);
+}
+.ios-fill {
+  background: #e9e9eb;
+}
 .dark .ios-fill,
-[data-theme="midnight"] .ios-fill { background: #2c2c2e; }
-.ios-hairline { border-color: rgb(0 0 0 / 6%); }
+[data-theme="midnight"] .ios-fill {
+  background: #2c2c2e;
+}
+.ios-hairline {
+  border-color: rgb(0 0 0 / 6%);
+}
 .dark .ios-hairline,
-[data-theme="midnight"] .ios-hairline { border-color: rgb(255 255 255 / 12%); }
+[data-theme="midnight"] .ios-hairline {
+  border-color: rgb(255 255 255 / 12%);
+}
 
 /* iOS motion: a fast ease-out for travel, a slight overshoot for taps and
    entrances. Nothing here snaps. */
 @keyframes ios-in {
-  from { opacity: 0; transform: translateY(12px) scale(0.995); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
-.ios-in { animation: ios-in 360ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+.ios-in {
+  animation: ios-in 360ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
 @keyframes ios-pop {
-  from { opacity: 0; transform: scale(0.94); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
-.ios-pop { animation: ios-pop 320ms cubic-bezier(0.34, 1.25, 0.64, 1) both; }
+.ios-pop {
+  animation: ios-pop 320ms cubic-bezier(0.34, 1.25, 0.64, 1) both;
+}
 
 /* Page-to-page travel. The outgoing page leaves first and the incoming one
    lands on the same node afterwards, so the swap reads as a push (forward)
    or a pop (back) rather than one screen crossfading into an unrelated one.
    `out` is deliberately shorter than `in` - the eye follows the arrival. */
 @keyframes ios-page-out-left {
-  from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translateX(-48px) scale(0.985); }
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-48px) scale(0.985);
+  }
 }
 @keyframes ios-page-out-right {
-  from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translateX(48px) scale(0.985); }
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(48px) scale(0.985);
+  }
 }
 @keyframes ios-page-in-left {
-  from { opacity: 0; transform: translateX(-48px) scale(0.985); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateX(-48px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @keyframes ios-page-in-right {
-  from { opacity: 0; transform: translateX(48px) scale(0.985); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateX(48px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @keyframes ios-enter {
-  from { opacity: 0; transform: translateY(14px) scale(0.995); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
-.ios-page-out-left { animation: ios-page-out-left 160ms cubic-bezier(0.4, 0, 1, 1) both; }
-.ios-page-out-right { animation: ios-page-out-right 160ms cubic-bezier(0.4, 0, 1, 1) both; }
-.ios-page-in-left { animation: ios-page-in-left 380ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-.ios-page-in-right { animation: ios-page-in-right 380ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-.ios-enter { animation: ios-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.ios-page-out-left {
+  animation: ios-page-out-left 160ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+.ios-page-out-right {
+  animation: ios-page-out-right 160ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+.ios-page-in-left {
+  animation: ios-page-in-left 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.ios-page-in-right {
+  animation: ios-page-in-right 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.ios-enter {
+  animation: ios-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
 .ios-press {
   transition:
     transform 180ms cubic-bezier(0.34, 1.3, 0.64, 1),
@@ -521,10 +1212,24 @@ html.reveals-ready .is-revealed {
     box-shadow 180ms ease,
     opacity 180ms ease;
 }
-.ios-press:active { transform: scale(0.97); }
+.ios-press:active {
+  transform: scale(0.97);
+}
 @media (prefers-reduced-motion: reduce) {
-  .ios-in, .ios-pop { animation: none; }
-  .ios-page-out-left, .ios-page-out-right,
-  .ios-page-in-left, .ios-page-in-right, .ios-enter { animation: none; }
-  .ios-press, .ios-press:active { transition: none; transform: none; }
+  .ios-in,
+  .ios-pop {
+    animation: none;
+  }
+  .ios-page-out-left,
+  .ios-page-out-right,
+  .ios-page-in-left,
+  .ios-page-in-right,
+  .ios-enter {
+    animation: none;
+  }
+  .ios-press,
+  .ios-press:active {
+    transition: none;
+    transform: none;
+  }
 }

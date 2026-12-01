@@ -2,6 +2,7 @@ import React from "react";
 import { Github, Inbox, Mail, Triangle } from "lucide-react";
 import { useTranslation } from "@/contexts/LanguageContext";
 
+/** The services the agent can work inside, as one quiet line. */
 export default function Connections() {
   const { t } = useTranslation();
   const connectors = [
@@ -31,31 +32,19 @@ export default function Connections() {
     <section
       id="connections"
       aria-label={t("landing.connections.aria")}
-      className="landing-view"
+      className="landing-connect wrap"
     >
-      <div className="mx-auto grid max-w-6xl gap-6 px-5 py-10 sm:px-8 sm:py-12 lg:grid-cols-[minmax(0,15rem)_1fr] lg:items-center lg:gap-10">
-        <p data-reveal className="max-w-sm text-sm leading-6 text-muted-foreground">
-          {t("landing.connections.lead")}
-        </p>
-        <ul data-reveal-group className="grid gap-y-5 gap-x-6 sm:grid-cols-2 lg:grid-cols-4">
-          {connectors.map(connector => {
-            const Icon = connector.icon;
-            return (
-              <li key={connector.label} className="flex gap-3 lg:border-s lg:ps-5">
-                <Icon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-                <span>
-                  <span className="block text-sm font-semibold text-foreground">
-                    {connector.label}
-                  </span>
-                  <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
-                    {connector.note}
-                  </span>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+      <p>{t("landing.connections.lead")}</p>
+      <ul>
+        {connectors.map(({ icon: Icon, label, note }) => (
+          <li key={label}>
+            <Icon aria-hidden="true" />
+            <span>
+              <strong>{label}</strong> {note}
+            </span>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

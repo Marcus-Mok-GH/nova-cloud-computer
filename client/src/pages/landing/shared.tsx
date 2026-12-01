@@ -30,26 +30,6 @@ export function useEnterNova() {
   };
 }
 
-/** Small uppercase label that opens every section. */
-export function Eyebrow({
-  children,
-  className,
-}: {
-  children: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <p
-      className={cn(
-        "landing-eyebrow text-xs font-bold uppercase tracking-[0.14em] text-primary",
-        className
-      )}
-    >
-      {children}
-    </p>
-  );
-}
-
 interface CtaButtonProps {
   /** Resolved label (the caller picks the signed-in vs signed-out copy). */
   label: string;

@@ -53,7 +53,7 @@ export default function ProductTour() {
     <section
       id="product"
       className="landing-stage wrap"
-      aria-labelledby="landing-tour-title"
+      aria-label={t("landing.product.title")}
     >
       <header className="landing-stage-header">
         <p className="meta">
@@ -91,7 +91,7 @@ export default function ProductTour() {
       <div
         className="landing-stage-tabs"
         role="group"
-        aria-label={t("landing.product.title")}
+        aria-label={t("landing.product.eyebrow")}
       >
         {views.map((item, itemIndex) => (
           <button

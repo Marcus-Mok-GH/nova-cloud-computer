@@ -34,8 +34,13 @@ afterEach(() => {
 describe("landing and sign-in render", () => {
   it("starts with the agent tour, then explains the workflow and pricing", () => {
     const markup = renderToStaticMarkup(<Home />);
-    expect(markup).toContain("Get started");
     expect(markup).toContain('href="#main"');
+    // Scoped to the hero block: the nav's own CTA must not satisfy this.
+    const hero = markup.slice(
+      markup.indexOf('class="landing-intro'),
+      markup.indexOf('id="product"')
+    );
+    expect(hero).toContain("Get started");
     const anchors = [
       "product",
       "connections",
@@ -89,6 +94,10 @@ describe("landing and sign-in render", () => {
       expect(markup).toContain('<option value="es" lang="es">Español</option>');
       expect(markup).toContain(
         isAuthenticated ? "Open workspace" : "Get started"
+      );
+      // Every CTA shares one ternary: the opposite label must be absent page-wide.
+      expect(markup).not.toContain(
+        isAuthenticated ? "Get started" : "Open workspace"
       );
     }
   });

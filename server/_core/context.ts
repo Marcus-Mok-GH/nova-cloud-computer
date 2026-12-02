@@ -9,12 +9,13 @@ import {
   getUserByOpenId,
   upsertUser,
 } from "../db";
+import { shouldRejectNewSignup } from "../disposableAccount";
 import { getSessionCookieOptions } from "./cookies";
 import { ENV, type NeonAuthVerificationConfig } from "./env";
 import { sdk } from "./sdk";
 import { isSupportBotRequestPath } from "./supportBotPath";
 
-export type TrpcContext = { req: CreateExpressContextOptions["req"]; res: CreateExpressContextOptions["res"]; user: User | null; banned: boolean };
+export type TrpcContext = { req: CreateExpressContextOptions["req"]; res: CreateExpressContextOptions["res"]; user: User | null; banned: boolean; disposableRejected?: boolean };
 
 type NeonIdentity = {
   openId: string;
@@ -26,6 +27,9 @@ type BearerAuthentication = {
   user: User;
   identity: NeonIdentity;
 };
+
+type BannedAuthentication = { banned: true };
+type DisposableRejectedAuthentication = { disposableRejected: true };
 
 export function normalizeNeonIdentity(payload: JWTPayload): NeonIdentity | null {
   if (!payload.sub) return null;
@@ -60,8 +64,6 @@ function getNeonVerificationConfigs(): NeonAuthVerificationConfig[] {
   return list;
 }
 
-type BannedAuthentication = { banned: true };
-
 /** How long a stored sign-in stays fresh enough to skip the write that refreshes it. */
 const SIGN_IN_REFRESH_MS = 60_000;
 
@@ -90,29 +92,28 @@ function ensureWorkspaceInBackground(userId: number) {
     .catch(error => console.warn("[Auth] Workspace provisioning deferred", error instanceof Error ? error.message : error));
 }
 
-async function verifyNeonBearerToken(token: string, keySet: ReturnType<typeof getJwks>, config: NeonAuthVerificationConfig): Promise<BearerAuthentication | BannedAuthentication | null> {
-  if (!keySet || !config.issuer || !config.audience) return null;
-  const { payload } = await jwtVerify(token, keySet, {
-    issuer: config.issuer,
-    audience: config.audience,
-  });
-  const identity = normalizeNeonIdentity(payload);
-  if (!identity) return null;
-  // Read first: a returning user costs one query, not a write plus a read on
-  // every authenticated request. The row is written only when it is missing
-  // or its stored sign-in has gone stale.
+/**
+ * Load the Nova user for a Neon identity, or refuse a first-time throwaway
+ * mailbox so it never becomes a row. Existing throwaway accounts stay signed
+ * in so they can be flagged instead of locked out.
+ */
+export async function loadOrCreateUserFromIdentity(
+  identity: NeonIdentity
+): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
   let user = await getUserByOpenId(identity.openId);
-  if (user?.bannedAt) return { banned: true }; // Banned accounts cannot sign in, even with a valid Neon token.
+  if (user?.bannedAt) return { banned: true };
+  // Neon can re-issue a `sub` for an address that already has a Nova row.
+  // Adopt that row onto the incoming subject BEFORE the throwaway check, or
+  // an existing flagged account would be refused as a "new" signup.
+  if (!user && identity.email) {
+    const adoptedId = await adoptUserByEmail(identity.email, identity.openId);
+    if (adoptedId) user = await getUserByOpenId(identity.openId);
+  }
+  if (shouldRejectNewSignup(user, identity.email)) {
+    return { disposableRejected: true };
+  }
   if (!user || needsSignInRefresh(user.lastSignedIn)) {
-    // A new subject for an address that already has a row is the same human
-    // (Neon Auth re-issued their `sub`), not a second account: adopt the row
-    // so sign-in cannot fork a duplicate beside it.
-    if (!user && identity.email) {
-      await adoptUserByEmail(identity.email, identity.openId);
-    }
     await upsertUser({ ...identity, loginMethod: "neon_email_otp", lastSignedIn: new Date() });
-    // The upsert can (re)assert the pinned developer rank, so the stored row
-    // is read back instead of reusing the one fetched before the write.
     user = await getUserByOpenId(identity.openId);
     if (user?.bannedAt) return { banned: true };
   }
@@ -120,7 +121,18 @@ async function verifyNeonBearerToken(token: string, keySet: ReturnType<typeof ge
   return user ? { user, identity } : null;
 }
 
-async function authenticateBearerToken(header: string | undefined): Promise<BearerAuthentication | BannedAuthentication | null> {
+async function verifyNeonBearerToken(token: string, keySet: ReturnType<typeof getJwks>, config: NeonAuthVerificationConfig): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
+  if (!keySet || !config.issuer || !config.audience) return null;
+  const { payload } = await jwtVerify(token, keySet, {
+    issuer: config.issuer,
+    audience: config.audience,
+  });
+  const identity = normalizeNeonIdentity(payload);
+  if (!identity) return null;
+  return loadOrCreateUserFromIdentity(identity);
+}
+
+async function authenticateBearerToken(header: string | undefined): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
   if (!header?.startsWith("Bearer ")) return null;
   const token = header.slice(7);
   for (const config of getNeonVerificationConfigs()) {
@@ -203,26 +215,29 @@ export async function createContext(opts: CreateExpressContextOptions): Promise<
   // `req.path` is the mount-relative path the tRPC adapter dispatches on, so
   // the route is identified exactly the way it is invoked.
   if (isSupportBotRequestPath(opts.req.path || opts.req.originalUrl)) {
-    return { req: opts.req, res: opts.res, user: null, banned: false };
+    return { req: opts.req, res: opts.res, user: null, banned: false, disposableRejected: false };
   }
 
   const bearer = await authenticateBearerToken(opts.req.header("authorization"));
   if (bearer && "banned" in bearer) {
-    return { req: opts.req, res: opts.res, user: null, banned: true };
+    return { req: opts.req, res: opts.res, user: null, banned: true, disposableRejected: false };
+  }
+  if (bearer && "disposableRejected" in bearer) {
+    return { req: opts.req, res: opts.res, user: null, banned: false, disposableRejected: true };
   }
   if (bearer) {
     await persistFirstPartySession(opts, bearer.identity);
-    return { req: opts.req, res: opts.res, user: bearer.user, banned: false };
+    return { req: opts.req, res: opts.res, user: bearer.user, banned: false, disposableRejected: false };
   }
 
   const firstParty = await authenticateFirstPartySession(opts.req.header("cookie"));
   if (firstParty && "banned" in firstParty) {
-    return { req: opts.req, res: opts.res, user: null, banned: true };
+    return { req: opts.req, res: opts.res, user: null, banned: true, disposableRejected: false };
   }
   if (firstParty) {
     await persistFirstPartySession(opts, firstParty.identity);
-    return { req: opts.req, res: opts.res, user: firstParty.user, banned: false };
+    return { req: opts.req, res: opts.res, user: firstParty.user, banned: false, disposableRejected: false };
   }
 
-  return { req: opts.req, res: opts.res, user: null, banned: false };
+  return { req: opts.req, res: opts.res, user: null, banned: false, disposableRejected: false };
 }

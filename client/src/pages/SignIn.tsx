@@ -3,9 +3,10 @@ import { exchangeNeonVerifierAndGetJwt, neonAuth } from "@/lib/neonAuth";
 import { clearPendingSignIn, readPendingSignIn, rememberPendingSignIn } from "@/lib/pendingSignIn";
 import {
   EMAIL_INPUT_NAME,
+  disposableSignInMessage,
   friendlyOtpSendError,
-  isValidSignInEmail,
   readSubmittedEmail,
+  signInEmailError,
 } from "@/lib/signInEmail";
 import NovaLogo from "@/components/NovaLogo";
 import { ArrowLeft, ArrowRight, Mail } from "lucide-react";
@@ -55,8 +56,9 @@ export default function SignIn() {
     // "Invalid email address format" dead end for perfectly valid addresses.
     const submittedEmail = readSubmittedEmail(new FormData(event.currentTarget));
     setEmail(submittedEmail);
-    if (!isValidSignInEmail(submittedEmail)) {
-      setError("Please enter a valid email address, like you@example.com.");
+    const refusal = signInEmailError(submittedEmail);
+    if (refusal) {
+      setError(refusal);
       return;
     }
     if (!neonAuth) {
@@ -158,6 +160,8 @@ export default function SignIn() {
             const status = await utils.auth.banStatus.fetch().catch(() => null);
             if (status?.banned) {
               setError("Your account has been disabled by a Nova administrator. Contact the Nova team if you believe this is a mistake.");
+            } else if (status?.disposableRejected) {
+              setError(disposableSignInMessage);
             } else {
               setError("Signed in, but Nova could not load your account session. Check your deployment auth configuration.");
             }

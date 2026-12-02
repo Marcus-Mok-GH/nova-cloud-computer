@@ -112,6 +112,11 @@ vi.mock("./workspace/workspaceSync", () => ({
 // call is made without pulling in the real lifecycle-lock machinery.
 const pauseAgentSandbox = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("./sandboxWorkspace", () => ({ pauseAgentSandbox }));
+vi.mock("./disposableAccount", () => ({
+  assertHostedVmAllowed: vi.fn(async () => undefined),
+  DisposableAccountError: class DisposableAccountError extends Error {},
+  HOSTED_VM_BLOCKED_MESSAGE: "Hosted virtual machines are not available on temporary-email accounts.",
+}));
 
 function configure(configured = true) {
   state.client = configured

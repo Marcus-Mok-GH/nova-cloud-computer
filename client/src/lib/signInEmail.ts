@@ -12,9 +12,19 @@
 export const EMAIL_INPUT_NAME = "email";
 
 /**
+ * Shown when a NEW sign-up arrives on a known throwaway mailbox. Existing
+ * accounts on those domains are flagged, not locked out, so this is only ever
+ * the answer to a first-time sign-in.
+ */
+export const disposableSignInMessage =
+  "Nova does not accept temporary or disposable email addresses. Use a lasting address.";
+
+/**
  * Matches a normal, deliverable-looking address. Deliberately permissive
- * about the domain: temporary and disposable email providers are valid
- * sign-in destinations, so no blocklist filtering happens client-side.
+ * about the domain: this form cannot tell a new sign-up from a returning
+ * flagged account, and refusing the address here would lock existing
+ * temporary-email accounts out of their own workspace. The server decides -
+ * it refuses only a first-time identity and keeps existing rows signed in.
  */
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -27,6 +37,18 @@ export function readSubmittedEmail(form: FormData) {
 /** Whether the submitted value looks like a usable email address. */
 export function isValidSignInEmail(email: string) {
   return EMAIL_PATTERN.test(email);
+}
+
+/**
+ * The refusal to show on the sign-in form, or null when the address is fine
+ * to send an OTP to. Format only: the throwaway-domain refusal belongs to the
+ * server, which can see whether the address already owns a Nova row.
+ */
+export function signInEmailError(email: string): string | null {
+  if (!EMAIL_PATTERN.test(email)) {
+    return "Please enter a valid email address, like you@example.com.";
+  }
+  return null;
 }
 
 /**
@@ -45,3 +67,4 @@ export function friendlyOtpSendError(
   }
   return message;
 }
+

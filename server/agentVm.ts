@@ -20,6 +20,7 @@ import {
 import { persistE2BWorkspace, restoreWorkspaceToE2B } from "./workspace/workspaceSync";
 import { pauseAgentSandbox } from "./sandboxWorkspace";
 import { hasOpenTerminalSession } from "./sandboxLiveness";
+import { assertHostedVmAllowed } from "./disposableAccount";
 
 const ERROR_LIMIT = 1000;
 
@@ -69,6 +70,7 @@ export async function startAgentVmRun(
   input: { task: string; code?: string; chatId?: string | null },
   options: { skipRestore?: boolean; pauseWhenDone?: boolean } = {}
 ) {
+  await assertHostedVmAllowed(ownerId);
   const client = getE2BClient();
   if (!client) {
     return {

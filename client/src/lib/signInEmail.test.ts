@@ -4,6 +4,7 @@ import {
   friendlyOtpSendError,
   isValidSignInEmail,
   readSubmittedEmail,
+  signInEmailError,
 } from "./signInEmail";
 
 function formWithEmail(value: string | null) {
@@ -25,9 +26,13 @@ describe("readSubmittedEmail", () => {
 });
 
 describe("isValidSignInEmail", () => {
-  it("accepts temporary and disposable email domains", () => {
+  // Returning flagged accounts must still be able to request a code: only the
+  // server can tell a first-time sign-up from an existing row, and refusing the
+  // domain here locked those accounts out of their own workspace for good.
+  it("accepts temporary domains so flagged accounts can still sign in", () => {
     expect(isValidSignInEmail("novaverify1789469673@uberip.com")).toBe(true);
     expect(isValidSignInEmail("someone@mail.temp-mail.org")).toBe(true);
+    expect(isValidSignInEmail("b4f05b@tenmin.app")).toBe(true);
   });
 
   it("accepts ordinary addresses", () => {
@@ -60,5 +65,19 @@ describe("friendlyOtpSendError", () => {
     expect(friendlyOtpSendError(undefined, "Nova could not send that sign-in code.")).toBe(
       "Nova could not send that sign-in code."
     );
+  });
+});
+
+describe("signInEmailError", () => {
+  it("asks for a real address when the value is not an email", () => {
+    expect(signInEmailError("notanemail")).toMatch(/valid email/i);
+  });
+
+  it("does not refuse a throwaway domain - the server decides on sign-up", () => {
+    expect(signInEmailError("b4f05b@tenmin.app")).toBeNull();
+  });
+
+  it("returns null for a lasting address", () => {
+    expect(signInEmailError("marcus@example.com")).toBeNull();
   });
 });

@@ -8,6 +8,7 @@ import { getWorkspaceComputer } from "./db";
 import { persistE2BWorkspace } from "./workspace/workspaceSync";
 import { pauseAgentSandbox } from "./sandboxWorkspace";
 import { markTerminalSessionClosed, markTerminalSessionOpen, resetSandboxLivenessForTests } from "./sandboxLiveness";
+import { assertHostedVmAllowed, DisposableAccountError, HOSTED_VM_BLOCKED_MESSAGE } from "./disposableAccount";
 
 /**
  * Direct terminal access to the workspace's persistent agent VM (E2B). A
@@ -149,6 +150,14 @@ async function createTerminalSession(
     );
   }
   const computer = await getWorkspaceComputer(ownerId);
+  try {
+    await assertHostedVmAllowed(ownerId);
+  } catch (error) {
+    if (error instanceof DisposableAccountError) {
+      throw new TerminalError(HOSTED_VM_BLOCKED_MESSAGE, "precondition");
+    }
+    throw error;
+  }
   // The terminal works on the live sandbox state; restoring Neon's stored
   // files here would wipe whatever the agent or the user changed live.
   const sandbox = await ensurePersistentSandbox(

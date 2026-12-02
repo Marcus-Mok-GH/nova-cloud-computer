@@ -7,6 +7,7 @@ import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { ENV } from "./env";
+import { DISPOSABLE_SIGNUP_MESSAGE, shouldRejectNewSignup } from "../disposableAccount";
 import type {
   ExchangeTokenRequest,
   ExchangeTokenResponse,
@@ -291,26 +292,36 @@ class SDKServer {
 
     // If user not in DB, sync from OAuth server automatically
     if (!user) {
+      let userInfo: Awaited<ReturnType<typeof this.getUserInfoWithJwt>>;
       try {
-        const userInfo = await this.getUserInfoWithJwt(sessionToken ?? "");
-        // Same rule as the Neon-token path: a re-issued subject for an
-        // address that already has a row adopts that row instead of
-        // inserting a duplicate account beside it.
-        if (userInfo.email) {
-          await db.adoptUserByEmail(userInfo.email, userInfo.openId);
-        }
-        await db.upsertUser({
-          openId: userInfo.openId,
-          name: userInfo.name || null,
-          email: userInfo.email ?? null,
-          loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
-          lastSignedIn: signedInAt,
-        });
-        user = await db.getUserByOpenId(userInfo.openId);
+        userInfo = await this.getUserInfoWithJwt(sessionToken ?? "");
       } catch (error) {
         console.error("[Auth] Failed to sync user from OAuth:", error);
         throw ForbiddenError("Failed to sync user info");
       }
+      // Same rule as the Neon-token path: a re-issued subject for an
+      // address that already has a row adopts that row instead of
+      // inserting a duplicate account beside it.
+      if (userInfo.email) {
+        await db.adoptUserByEmail(userInfo.email, userInfo.openId);
+      }
+      // This is a second door into account creation, and it must apply the
+      // same throwaway-mailbox refusal as the tRPC context - otherwise a
+      // disposable address reaches a Nova row through any REST route that
+      // authenticates with `sdk.authenticateRequest`. Kept outside the sync
+      // try/catch so the refusal reaches the caller as itself instead of
+      // being rewritten into "Failed to sync user info".
+      if (shouldRejectNewSignup(await db.getUserByOpenId(userInfo.openId), userInfo.email)) {
+        throw ForbiddenError(DISPOSABLE_SIGNUP_MESSAGE);
+      }
+      await db.upsertUser({
+        openId: userInfo.openId,
+        name: userInfo.name || null,
+        email: userInfo.email ?? null,
+        loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
+        lastSignedIn: signedInAt,
+      });
+      user = await db.getUserByOpenId(userInfo.openId);
     }
 
     if (!user) {

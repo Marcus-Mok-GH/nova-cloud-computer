@@ -15,6 +15,7 @@ import { persistE2BWorkspace, restoreWorkspaceToE2B } from "./workspace/workspac
 import { hasOpenTerminalSession } from "./sandboxLiveness";
 import { safeRelativePath } from "./workspace/paths";
 import { truncateOutput } from "./truncate";
+import { assertHostedVmAllowed, DisposableAccountError } from "./disposableAccount";
 import {
   getWorkspaceComputer,
   getWorkspaceFileRevision,
@@ -157,6 +158,12 @@ export async function prepareAgentSandbox(
     folders: FolderLike[];
   }
 ): Promise<E2BSandboxLike | undefined> {
+  try {
+    await assertHostedVmAllowed(ownerId);
+  } catch (error) {
+    if (error instanceof DisposableAccountError) return undefined;
+    throw error;
+  }
   if (!isE2BConfigured()) return undefined;
   const client = getE2BClient();
   if (!client) return undefined;

@@ -1,3 +1,11 @@
+2026-12-02 - feat(auth): refuse throwaway mailboxes and flag existing ones
+
+New sign-ups from known disposable domains are refused before a user row is
+created. Existing accounts on those addresses stay signed in but lose daily
+credits and Nova-hosted VMs; the workspace points them at Settings →
+Connections to SSH into a machine they run or to use GitHub, Gmail, Telegram,
+or Vercel instead.
+
 2026-11-30 - fix(waitlist): unlock on the visitor's own calendar
 
 The waitlist gate closed at midnight UTC, so a visitor whose own calendar had

@@ -93,13 +93,33 @@ export function getDailyCreditPolicyForPlan(plan: PlanTier) {
  * Daily credit policy for an account: the plan sets the allowance and the role
  * only elevates it (admins get at least `ADMIN_DAILY_CREDITS`, developers are
  * unlimited).
+ *
+ * A temporary/disposable mailbox draws nothing: we cannot tell one day's
+ * burner from the next, so a fresh 500-credit allowance per address is a free
+ * inference spigot. The check comes BEFORE the role elevation so a throwaway
+ * account cannot inherit an admin allocation, and AFTER the developer branch
+ * because that rank is pinned to one real address.
  */
-export function getDailyCreditPolicyForAccount(role: CreditRole, plan: PlanTier, region = DEFAULT_CREDIT_REGION) {
+export function getDailyCreditPolicyForAccount(
+  role: CreditRole,
+  plan: PlanTier,
+  region = DEFAULT_CREDIT_REGION,
+  account: { disposableEmail?: boolean } = {}
+) {
   const base = getDailyCreditPolicy(region);
   if (role === "developer") return { region: base.region, dailyCredits: null, unlimited: true } as const;
+  if (account.disposableEmail) return { region: base.region, dailyCredits: 0, unlimited: false } as const;
   const planDaily = getDailyCreditPolicyForPlan(plan);
   if (role === "admin") return { region: base.region, dailyCredits: Math.max(ADMIN_DAILY_CREDITS, planDaily), unlimited: false } as const;
   return { region: base.region, dailyCredits: planDaily, unlimited: false } as const;
+}
+
+/** False when a first INSERT would mint a credit against a zero allowance. */
+export function dailyCreditClaimAllowed(policy: {
+  unlimited: boolean;
+  dailyCredits: number | null;
+}): boolean {
+  return policy.unlimited || (policy.dailyCredits ?? 0) > 0;
 }
 
 /** Credits reset at UTC midnight for now; the policy is deliberately isolated for region-aware resets later. */

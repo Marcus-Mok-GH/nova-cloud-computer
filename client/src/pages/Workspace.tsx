@@ -115,6 +115,35 @@ function TrialEndedNotice() {
 }
 
 /**
+ * Existing accounts on a throwaway mailbox stay signed in, but Nova-hosted
+ * compute and the daily credit allowance are off. The only way forward is
+ * a lasting address or a machine they connect themselves.
+ */
+function DisposableAccountNotice() {
+  return (
+    <div
+      data-testid="disposable-account-notice"
+      className="rise-in w-full max-w-2xl rounded-2xl border border-amber-500/30 bg-amber-500/[0.08] p-5 text-center dark:border-amber-400/25 dark:bg-amber-400/[0.08]"
+    >
+      <p className="font-medium text-foreground">
+        This account uses a temporary email address
+      </p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Daily credits and hosted virtual machines are turned off. Connect your
+        own machine over SSH from Settings → Connections, or use another
+        connection there.
+      </p>
+      <a
+        href="/app/settings?tab=connections"
+        className="mt-4 inline-flex items-center gap-2 rounded-full bg-foreground px-5 py-2.5 text-sm font-medium text-background transition hover:opacity-90 dark:bg-white dark:text-black"
+      >
+        Open Connections
+      </a>
+    </div>
+  );
+}
+
+/**
  * The Nova workspace screen: the Overview home page (headline + connectors)
  * when no conversation is open, and the thread view with its composer once a
  * chat is selected.
@@ -434,6 +463,7 @@ export default function Workspace() {
   // rule on every AI path; this is the UI mirror. Unknown while the query is
   // in flight reads active so a slow network never locks a paying account.
   const accessActive = subscription.data?.accessActive ?? true;
+  const disposableEmail = Boolean(subscription.data?.disposableEmail);
   const [selectedModelId, setSelectedModelId] = useState(FREE_CHAT_MODEL_ID);
   const [selectedEffortId, setSelectedEffortId] = useState<EffortId>("auto");
   const [startingSession, setStartingSession] = useState(false);
@@ -957,6 +987,11 @@ export default function Workspace() {
               <TrialEndedNotice />
             </div>
           )}
+          {disposableEmail && (
+            <div className="mx-auto w-full max-w-[1240px] px-4 pt-4 sm:px-7">
+              <DisposableAccountNotice />
+            </div>
+          )}
 
           <form
             onSubmit={event => {
@@ -1225,6 +1260,7 @@ export default function Workspace() {
         </h1>
 
         {!accessActive && <TrialEndedNotice />}
+        {disposableEmail && <DisposableAccountNotice />}
 
         <form
           className="rise-in mt-8 w-full max-w-2xl rounded-2xl border border-foreground/[0.14] bg-card p-4 shadow-[0_14px_45px_rgba(36,40,34,0.10)] focus-within:border-primary/50 focus-within:ring-4 focus-within:ring-primary/10 dark:border-white/[0.12] dark:bg-white/[0.06] dark:shadow-[0_14px_45px_rgba(0,0,0,0.25)]"

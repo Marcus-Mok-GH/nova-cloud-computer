@@ -59,6 +59,7 @@ const state = vi.hoisted(() => ({
       plan: "free" as "free" | "paid",
       proAccess: true,
       accessActive: true,
+      disposableEmail: false,
     },
     isLoading: false,
     isError: false,
@@ -241,7 +242,7 @@ describe("Workspace rendered browser states", () => {
       refetch: vi.fn(),
     };
     state.subscription = {
-      data: { plan: "free", proAccess: true, accessActive: true },
+      data: { plan: "free", proAccess: true, accessActive: true, disposableEmail: false },
       isLoading: false,
       isError: false,
     };
@@ -370,7 +371,7 @@ describe("Workspace rendered browser states", () => {
       refetch: vi.fn(),
     };
     state.subscription = {
-      data: { plan: "free", proAccess: false, accessActive: false },
+      data: { plan: "free", proAccess: false, accessActive: false, disposableEmail: false },
       isLoading: false,
       isError: false,
     };
@@ -382,7 +383,7 @@ describe("Workspace rendered browser states", () => {
 
   it("shows the same trial lock above the chat composer, not just the task prompt", () => {
     state.subscription = {
-      data: { plan: "free", proAccess: false, accessActive: false },
+      data: { plan: "free", proAccess: false, accessActive: false, disposableEmail: false },
       isLoading: false,
       isError: false,
     };
@@ -391,6 +392,47 @@ describe("Workspace rendered browser states", () => {
     globalThis.window = { location: { search: "" } } as unknown as Window & typeof globalThis;
     expect(markup).toContain("Your 14-day free trial has ended");
     expect(markup).toContain("Upgrade - $7.99/month");
+  });
+
+  it("flags a throwaway mailbox and points to SSH connections on the task prompt", () => {
+    state.computer = {
+      data: { folders: [], files: [] },
+      isError: false,
+      isLoading: false,
+      refetch: vi.fn(),
+    };
+    state.subscription = {
+      data: {
+        plan: "free",
+        proAccess: false,
+        accessActive: true,
+        disposableEmail: true,
+      },
+      isLoading: false,
+      isError: false,
+    };
+    const markup = renderWorkspace();
+    expect(markup).toContain("data-testid=\"disposable-account-notice\"");
+    expect(markup).toContain("This account uses a temporary email address");
+    expect(markup).toContain("Open Connections");
+    expect(markup).toContain("/app/settings?tab=connections");
+  });
+
+  it("shows the same throwaway flag above the chat composer", () => {
+    state.subscription = {
+      data: {
+        plan: "free",
+        proAccess: false,
+        accessActive: true,
+        disposableEmail: true,
+      },
+      isLoading: false,
+      isError: false,
+    };
+    const markup = renderChat();
+    globalThis.window = { location: { search: "" } } as unknown as Window & typeof globalThis;
+    expect(markup).toContain("data-testid=\"disposable-account-notice\"");
+    expect(markup).toContain("Connect your own machine over SSH");
   });
 
   it("renders loading, empty, and error states for the workspace summary", () => {

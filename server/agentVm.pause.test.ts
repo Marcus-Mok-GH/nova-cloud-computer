@@ -47,6 +47,10 @@ vi.mock("./workspace/workspaceSync", () => ({
 
 vi.mock("./sandboxWorkspace", () => ({ pauseAgentSandbox }));
 
+vi.mock("./disposableAccount", () => ({
+  assertHostedVmAllowed: vi.fn(async () => undefined),
+}));
+
 vi.mock("./db", () => ({
   hasActiveAccessForUser: vi.fn(async () => true),
   getWorkspaceComputer: vi.fn(async () => ({

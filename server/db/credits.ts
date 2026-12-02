@@ -1,9 +1,10 @@
 import { and, eq, sql } from "drizzle-orm";
 import { dailyCredits, inferenceAllowances, userSubscriptions, users, whopWebhookEvents } from "../../drizzle/schema";
-import { CREDIT_VALUE_CENTS, DEFAULT_CREDIT_REGION, DEFAULT_DAILY_CREDITS, FREE_TRIAL_DAYS, getCreditDay, getDailyCreditPolicyForAccount, type InferenceTokenUsage, type PlanTier } from "../credits";
+import { CREDIT_VALUE_CENTS, DEFAULT_CREDIT_REGION, DEFAULT_DAILY_CREDITS, FREE_TRIAL_DAYS, dailyCreditClaimAllowed, getCreditDay, getDailyCreditPolicyForAccount, type InferenceTokenUsage, type PlanTier } from "../credits";
+import { isDisposableEmail } from "@shared/disposableEmail";
 import { requireDb } from "./core";
 import { getOrCreateWorkspace } from "./workspace";
-import { getUserRole } from "./users";
+import { getUserEmailForUser, getUserRole } from "./users";
 
 export async function getInferenceAllowanceForUser(ownerId: number) {
   const db = await requireDb();
@@ -47,7 +48,8 @@ export async function getDailyCreditStatusForUser(ownerId: number) {
     .limit(1);
   const role = await getUserRole(ownerId);
   const plan = (await getSubscriptionForUser(ownerId)).plan;
-  const policy = getDailyCreditPolicyForAccount(role, plan, row?.region ?? DEFAULT_CREDIT_REGION);
+  const disposableEmail = isDisposableEmail(await getUserEmailForUser(ownerId));
+  const policy = getDailyCreditPolicyForAccount(role, plan, row?.region ?? DEFAULT_CREDIT_REGION, { disposableEmail });
   const dailyCreditsTotal = policy.unlimited ? null : policy.dailyCredits ?? Number(row?.allocatedCredits ?? DEFAULT_DAILY_CREDITS);
   const usedCredits = Number(row?.usedCredits ?? 0);
   return {
@@ -74,7 +76,9 @@ export async function claimDailyCreditForUser(ownerId: number) {
   const creditDay = getCreditDay();
   const role = await getUserRole(ownerId);
   const plan = (await getSubscriptionForUser(ownerId)).plan;
-  const policy = getDailyCreditPolicyForAccount(role, plan);
+  const disposableEmail = isDisposableEmail(await getUserEmailForUser(ownerId));
+  const policy = getDailyCreditPolicyForAccount(role, plan, DEFAULT_CREDIT_REGION, { disposableEmail });
+  if (!dailyCreditClaimAllowed(policy)) return undefined;
   // The stored allocation is only a record-keeping value for an unlimited
   // developer, so keep it at the standard size in case the role changes later.
   const storedAllocation = policy.unlimited ? DEFAULT_DAILY_CREDITS : policy.dailyCredits ?? DEFAULT_DAILY_CREDITS;

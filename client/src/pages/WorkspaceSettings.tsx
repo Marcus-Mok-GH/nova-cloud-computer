@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { trpc } from "@/lib/trpc";
-import { AlertTriangle, Brain, Check, Clipboard, Github, KeyRound, KeySquare, Loader2, LogOut, Mail, MessageCircle, Plug, RefreshCw, Rocket, Send, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, UserCircle, UserX, Variable } from "lucide-react";
+import { AlertTriangle, Brain, Check, Clipboard, Github, KeyRound, KeySquare, Loader2, LogOut, Mail, MessageCircle, Plug, RefreshCw, Rocket, Send, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, UserCircle, UserX, Variable } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -110,7 +110,7 @@ export default function WorkspaceSettings() {
     <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" className={activeTab === "general" ? "space-y-7" : "hidden"}><section className="rise-in rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-7"><p className="text-[10px] font-bold uppercase tracking-[.14em] text-muted-foreground">{t("settings.rules.eyebrow")}</p><h2 className="mt-1 text-xl font-bold tracking-tight">{t("settings.rules.title")}</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">{t("settings.rules.body")}</p><Textarea className="mt-5 min-h-44 resize-y" value={rules} onChange={event => setRules(event.target.value)} placeholder={t("settings.rules.placeholder")} maxLength={8000} /><div className="mt-4 flex justify-end"><Button onClick={() => updateSettings.mutate({ workspaceRules: rules.trim() || null })} disabled={updateSettings.isPending}>{updateSettings.isPending && <Loader2 size={15} className="animate-spin" />} {t("settings.rules.save")}</Button></div></section><LanguageCard /><ThemeCard /></div>
     <div role="tabpanel" id="settings-panel-personalisation" aria-labelledby="settings-tab-personalisation" className={activeTab === "personalisation" ? "space-y-7" : "hidden"}><PersonalitiesCard /><PersonalisationCard /><MemoryCard /></div>
     <div role="tabpanel" id="settings-panel-ai" aria-labelledby="settings-tab-ai" className={activeTab === "ai" ? "space-y-7" : "hidden"}><ModelProviderCard /></div>
-    <div role="tabpanel" id="settings-panel-connections" aria-labelledby="settings-tab-connections" className={activeTab === "connections" ? "space-y-7" : "hidden"}><TelegramBotCard /><CodexConnectorCard enabled={activeTab === "connections"} /><ConnectorCard toolkit="github" /><ConnectorCard toolkit="gmail" /><ConnectorCard toolkit="vercel" /></div>
+    <div role="tabpanel" id="settings-panel-connections" aria-labelledby="settings-tab-connections" className={activeTab === "connections" ? "space-y-7" : "hidden"}><OwnMachineCard /><TelegramBotCard /><CodexConnectorCard enabled={activeTab === "connections"} /><ConnectorCard toolkit="github" /><ConnectorCard toolkit="gmail" /><ConnectorCard toolkit="vercel" /></div>
     <div role="tabpanel" id="settings-panel-environment" aria-labelledby="settings-tab-environment" className={activeTab === "environment" ? "space-y-7" : "hidden"}><EnvironmentVarsCard /></div>
     <div role="tabpanel" id="settings-panel-automations" aria-labelledby="settings-tab-automations" className={activeTab === "automations" ? "space-y-7" : "hidden"}><UserAutomationsCard /></div>
     <div role="tabpanel" id="settings-panel-api" aria-labelledby="settings-tab-api" className={activeTab === "api" ? "space-y-7" : "hidden"}><ApiKeysCard /></div>
@@ -266,6 +266,30 @@ function EnvironmentVarsCard() {
       <p className="mt-4 flex items-start gap-1.5 text-xs leading-5 text-muted-foreground"><ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" /> {t("settings.env.privacy")}</p>
     </>}
   </section>;
+}
+
+function OwnMachineCard() {
+  const { t } = useTranslation();
+  return (
+    <section
+      data-testid="own-machine-card"
+      className="rise-in rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-7"
+    >
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[.14em] text-muted-foreground">
+            {t("settings.ownMachine.eyebrow")}
+          </p>
+          <h2 className="mt-1 text-xl font-bold tracking-tight">{t("settings.ownMachine.title")}</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{t("settings.ownMachine.body")}</p>
+          <p className="mt-3 font-mono text-xs leading-5 text-muted-foreground">{t("settings.ownMachine.ssh")}</p>
+        </div>
+        <div className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary ring-1 ring-primary/15">
+          <Terminal size={22} />
+        </div>
+      </div>
+    </section>
+  );
 }
 
 function TelegramBotCard() {

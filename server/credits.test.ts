@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ADMIN_DAILY_CREDITS, DEFAULT_DAILY_CREDITS, PLUS_DAILY_CREDITS, PRO_DAILY_CREDITS, calculateInferenceCredits, getDailyCreditPolicyForAccount, getTokenCreditRates } from "./credits";
+import { ADMIN_DAILY_CREDITS, DEFAULT_DAILY_CREDITS, PLUS_DAILY_CREDITS, PRO_DAILY_CREDITS, calculateInferenceCredits, dailyCreditClaimAllowed, getDailyCreditPolicyForAccount, getTokenCreditRates } from "./credits";
 
 describe("plan-aware daily credit policy", () => {
   it("gives free accounts the default allocation", () => {
@@ -21,6 +21,31 @@ describe("plan-aware daily credit policy", () => {
 
   it("marks developers unlimited regardless of plan", () => {
     expect(getDailyCreditPolicyForAccount("developer", "paid")).toEqual({ region: "global", dailyCredits: null, unlimited: true });
+  });
+});
+
+describe("temporary-email accounts draw no daily credits", () => {
+  it("gives a throwaway standard account nothing, whatever its plan", () => {
+    expect(getDailyCreditPolicyForAccount("user", "free", "global", { disposableEmail: true })).toEqual({ region: "global", dailyCredits: 0, unlimited: false });
+    expect(getDailyCreditPolicyForAccount("user", "paid", "global", { disposableEmail: true })).toEqual({ region: "global", dailyCredits: 0, unlimited: false });
+  });
+
+  it("does not let a throwaway account inherit an admin allocation", () => {
+    expect(getDailyCreditPolicyForAccount("admin", "free", "global", { disposableEmail: true }).dailyCredits).toBe(0);
+  });
+
+  it("leaves the pinned developer unlimited", () => {
+    expect(getDailyCreditPolicyForAccount("developer", "free", "global", { disposableEmail: true })).toEqual({ region: "global", dailyCredits: null, unlimited: true });
+  });
+
+  it("does not let a zero-allowance account claim a first credit of the day", () => {
+    expect(dailyCreditClaimAllowed({ unlimited: false, dailyCredits: 0 })).toBe(false);
+    expect(dailyCreditClaimAllowed({ unlimited: false, dailyCredits: 500 })).toBe(true);
+    expect(dailyCreditClaimAllowed({ unlimited: true, dailyCredits: null })).toBe(true);
+  });
+
+  it("leaves lasting addresses on the normal ladder", () => {
+    expect(getDailyCreditPolicyForAccount("user", "free", "global", { disposableEmail: false }).dailyCredits).toBe(DEFAULT_DAILY_CREDITS);
   });
 });
 

@@ -50,6 +50,9 @@ describe("Workspace settings page", () => {
     expect(markup).toContain("General");
     expect(markup).toContain("AI provider (BYOK)");
     expect(markup).toContain("Connections");
+    expect(markup).toContain("Your own machine");
+    expect(markup).toContain("Connect over SSH");
+    expect(markup).toContain("ssh user@your-host");
     expect(markup).toContain("OpenAI Codex");
     expect(markup).toContain("Automations");
     expect(markup).toContain("API keys");

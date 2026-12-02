@@ -101,6 +101,8 @@ import {
   PERSONALITY_INSTRUCTIONS_MAX,
   PERSONALITY_NAME_MAX,
 } from "@shared/personalities";
+import { isDisposableEmail } from "@shared/disposableEmail";
+import { DisposableAccountError } from "./disposableAccount";
 import { cancelAgentVmRun, getAgentVmStatus, listAgentVmRuns, startAgentVmRun } from "./agentVm";
 import { sendAccountDeletionOtp, verifyAccountDeletionOtp } from "./accountDeletion";
 import { ApiKeyLimitError, ApiKeyStorageError, API_KEY_SCOPES, createApiKeyForUser, listApiKeysForUser, renameApiKeyForUser, revokeApiKeyForUser } from "./apiKeys";
@@ -263,7 +265,7 @@ export const appRouter = router({
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     /** Lets the sign-in page tell a banned account apart from a broken deployment. */
-    banStatus: publicProcedure.query(opts => ({ banned: opts.ctx.banned })),
+    banStatus: publicProcedure.query(opts => ({ banned: opts.ctx.banned, disposableRejected: Boolean(opts.ctx.disposableRejected) })),
     /** The starter-question answers for the signed-in user, plus whether they
      * have finished onboarding. The client shows the onboarding modal only
      * while `completed` is false. */
@@ -498,6 +500,8 @@ export const appRouter = router({
         priceCents: PAID_PLAN_PRICE_CENTS,
         currency: PAID_PLAN_CURRENCY,
         creditTopUps,
+        /** True when the signed-in address is a known throwaway mailbox. */
+        disposableEmail: isDisposableEmail(ctx.user.email),
         /** The purchasable bundles, priced from the shared catalog. */
         topUpProducts: CREDIT_TOPUP_PRODUCTS.map(product => ({
           id: product.id,
@@ -908,7 +912,7 @@ export const appRouter = router({
   }),
   agentVm: router({
     status: protectedProcedure.query(({ ctx }) => getAgentVmStatus(ctx.user.id)), list: protectedProcedure.query(({ ctx }) => listAgentVmRuns(ctx.user.id)),
-    start: protectedProcedure.input(agentVmRunInput).mutation(async ({ ctx, input }) => { try { return await startAgentVmRun(ctx.user.id, input, { pauseWhenDone: true }); } catch (error) { /* Only curated, user-facing messages reach the client; unexpected errors (sandbox/provider internals) are logged and replaced with a fixed generic message. */ const detail = error instanceof Error ? error.message : ""; const code = /active agent VM run/i.test(detail) ? "PRECONDITION_FAILED" : /blocked|limits/i.test(detail) ? "BAD_REQUEST" : "INTERNAL_SERVER_ERROR"; if (code === "INTERNAL_SERVER_ERROR") console.warn("[AgentVM] start failed:", detail); throw new TRPCError({ code, message: code === "INTERNAL_SERVER_ERROR" ? "Nova could not start that agent VM run." : detail }); } }),
+    start: protectedProcedure.input(agentVmRunInput).mutation(async ({ ctx, input }) => { try { return await startAgentVmRun(ctx.user.id, input, { pauseWhenDone: true }); } catch (error) { if (error instanceof DisposableAccountError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message }); /* Only curated, user-facing messages reach the client; unexpected errors (sandbox/provider internals) are logged and replaced with a fixed generic message. */ const detail = error instanceof Error ? error.message : ""; const code = /active agent VM run/i.test(detail) ? "PRECONDITION_FAILED" : /blocked|limits/i.test(detail) ? "BAD_REQUEST" : "INTERNAL_SERVER_ERROR"; if (code === "INTERNAL_SERVER_ERROR") console.warn("[AgentVM] start failed:", detail); throw new TRPCError({ code, message: code === "INTERNAL_SERVER_ERROR" ? "Nova could not start that agent VM run." : detail }); } }),
     cancel: protectedProcedure.input(idInput).mutation(async ({ ctx, input }) => { const run = await cancelAgentVmRun(ctx.user.id, input.id); if (!run) throwIfNotFound(run, "active agent VM run"); return run; }),
   }),
   automations: router({

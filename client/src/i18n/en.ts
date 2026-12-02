@@ -234,6 +234,12 @@ export const en = {
   "settings.telegram.test.sent": "Test message sent to Telegram.",
   "settings.telegram.test.defaultMessage": "Nova Telegram test message.",
 
+  // Settings: own-machine / SSH (Connections tab)
+  "settings.ownMachine.eyebrow": "Your own machine",
+  "settings.ownMachine.title": "Connect over SSH",
+  "settings.ownMachine.body": "Temporary-email accounts cannot use Nova-hosted virtual machines or daily credits. SSH into a computer you run, or connect GitHub, Gmail, Telegram, or Vercel below so Nova can work through those accounts instead.",
+  "settings.ownMachine.ssh": "From a laptop or VPS you control: ssh user@your-host. Keep using the connectors on this tab in the meantime.",
+
   // Settings: connectors (GitHub, Gmail, Vercel)
   "settings.connectors.eyebrow": "Connectors",
   "settings.connectors.toolkit.github": "GitHub",

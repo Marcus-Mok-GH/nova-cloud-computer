@@ -393,6 +393,18 @@ vi.mock("./telegram", () => ({
   presentTelegramFile: vi.fn(async () => ({ messageId: 78, as: "document" })),
 }));
 
+// The hosted-VM gate reads the account email through `./db/users` directly, so
+// mocking the `./db` barrel does not cover it: without this the real lookup
+// runs against an unmocked pool and every sandbox wake fails.
+vi.mock("./disposableAccount", () => ({
+  assertHostedVmAllowed: vi.fn(async () => undefined),
+  DisposableAccountError: class DisposableAccountError extends Error {},
+  HOSTED_VM_BLOCKED_MESSAGE: "Hosted virtual machines are not available on temporary-email accounts.",
+  DISPOSABLE_SIGNUP_MESSAGE: "Nova does not accept temporary or disposable email addresses. Use a lasting address.",
+  isDisposableEmailUser: vi.fn(async () => false),
+  shouldRejectNewSignup: vi.fn(() => false),
+}));
+
 const {
   runWorkspaceAgent,
   agentIdentityPromptBlock,

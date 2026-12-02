@@ -124,6 +124,13 @@ export async function getUserRole(ownerId: number): Promise<CreditRole> {
   return row?.role ?? "user";
 }
 
+/** The account's stored email address, or null when the row has none. */
+export async function getUserEmailForUser(ownerId: number): Promise<string | null> {
+  const db = await requireDb();
+  const [row] = await db.select({ email: users.email }).from(users).where(eq(users.id, ownerId)).limit(1);
+  return row?.email ?? null;
+}
+
 /** The starter-question answers a new user gave on first sign-in, or null when
  * they have not completed onboarding yet. `country` is the ISO 3166-1 alpha-2
  * code from the country question, or null when it was skipped;

@@ -132,6 +132,57 @@ describe("first-party session developer pin", () => {
   });
 });
 
+describe("loadOrCreateUserFromIdentity", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.upsertUser.mockResolvedValue(undefined);
+    mocks.adoptUserByEmail.mockResolvedValue(null);
+    mocks.ensureUserWorkspaceProvisioned.mockResolvedValue(undefined);
+  });
+
+  it("refuses a first-time throwaway mailbox instead of creating a row", async () => {
+    mocks.getUserByOpenId.mockResolvedValue(null);
+    const { loadOrCreateUserFromIdentity } = await import("./context");
+    const result = await loadOrCreateUserFromIdentity({
+      openId: "new-open",
+      email: "b4f05b@tenmin.app",
+      name: "temp",
+    });
+    expect(result).toEqual({ disposableRejected: true });
+    expect(mocks.upsertUser).not.toHaveBeenCalled();
+  });
+
+  it("lets an existing throwaway account keep its row", async () => {
+    mocks.getUserByOpenId.mockResolvedValue(
+      storedUser({ email: "b4f05b@tenmin.app", role: "user" })
+    );
+    const { loadOrCreateUserFromIdentity } = await import("./context");
+    const result = await loadOrCreateUserFromIdentity({
+      openId: "open-1",
+      email: "b4f05b@tenmin.app",
+      name: "temp",
+    });
+    expect(result && "user" in result && result.user.email).toBe("b4f05b@tenmin.app");
+    expect(mocks.upsertUser).not.toHaveBeenCalled();
+  });
+
+  it("adopts an existing throwaway row onto a new subject instead of refusing", async () => {
+    mocks.getUserByOpenId
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(storedUser({ email: "b4f05b@tenmin.app", role: "user", openId: "new-open" }));
+    mocks.adoptUserByEmail.mockResolvedValue(1);
+    const { loadOrCreateUserFromIdentity } = await import("./context");
+    const result = await loadOrCreateUserFromIdentity({
+      openId: "new-open",
+      email: "b4f05b@tenmin.app",
+      name: "temp",
+    });
+    expect(mocks.adoptUserByEmail).toHaveBeenCalledWith("b4f05b@tenmin.app", "new-open");
+    expect(result).not.toEqual({ disposableRejected: true });
+    expect(result && "user" in result && result.user.email).toBe("b4f05b@tenmin.app");
+  });
+});
+
 describe("workspace provisioning check", () => {
   beforeEach(() => {
     vi.clearAllMocks();

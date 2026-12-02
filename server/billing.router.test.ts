@@ -208,6 +208,15 @@ describe("billing router", () => {
     expect(result.creditTopUps).toEqual({ remainingCredits: 0, activeBundles: 0, purchasedCredits: 0 });
     // The monthly pool is gone: every tier draws from the daily ledger now.
     expect(result.monthlyCredits).toBeUndefined();
+    expect(result.disposableEmail).toBe(false);
+  });
+
+  it("flags a throwaway mailbox on the subscription read", async () => {
+    const caller = appRouter.createCaller(
+      contextFor({ ...userRow(4), email: "b4f05b@tenmin.app" })
+    );
+    const result = await caller.billing.subscription();
+    expect(result.disposableEmail).toBe(true);
   });
 
   it("opens Pro checkout by default", async () => {

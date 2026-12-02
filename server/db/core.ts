@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
-import { FailoverPool, failoverCooldownMsFromEnv, isTransientDatabaseError, type FailoverBackend } from "./failover";
+import { FailoverPool, failoverCooldownMsFromEnv, isTransientDatabaseError, type FailoverBackend, type FailoverBackendState } from "./failover";
 import { ensureReconciliationState, reconcileDatabases, verifyReconciliation } from "./reconciliation";
 
 export { isTransientDatabaseError };
@@ -214,6 +214,37 @@ export async function requireDb(): Promise<Database> {
 
 export function getDatabasePool(): pg.Pool | null {
   return _pool;
+}
+
+/** Which database backend the shared pool would route to right now. */
+export function getActiveBackend(): FailoverBackend {
+  return _pool instanceof FailoverPool ? _pool.activeBackend : "primary";
+}
+
+/**
+ * The failover chain as the running process sees it: every hop the environment
+ * configures, plus each hop's live routing state from the pool. Reads only
+ * in-memory bookkeeping (no probe, no extra connection), so it is safe to call
+ * on a request path - reachability itself comes from `dbStatus.ts`.
+ */
+export function getBackendStates(): FailoverBackendState[] {
+  const configured: FailoverBackend[] = ["primary"];
+  if (process.env.BACKUP_DATABASE_URL?.trim()) configured.push("backup");
+  if (process.env.BACKUP2_DATABASE_URL?.trim()) configured.push("backup2");
+  const live = _pool instanceof FailoverPool ? _pool.backendStates : [];
+  return configured.map(backend => {
+    const state = live.find(entry => entry.backend === backend);
+    return (
+      state ?? {
+        backend,
+        configured: true,
+        down: false,
+        cooldownRemainingMs: 0,
+        lastError: null,
+        lastErrorAt: null,
+      }
+    );
+  });
 }
 
 export async function withDatabaseReadRetry<T>(operation: () => Promise<T>, options: { attempts?: number; baseDelayMs?: number } = {}): Promise<T> {

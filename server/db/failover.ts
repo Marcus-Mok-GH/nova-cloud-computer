@@ -89,6 +89,22 @@ export function isTransientDatabaseError(error: unknown): boolean {
 
 export type FailoverBackend = "primary" | "backup" | "backup2";
 
+/**
+ * One hop in the failover chain, as the admin console reports it. `down` is the
+ * pool's own view (inside a cooldown window), which is what actually decides
+ * where the next query goes; `configured` says whether the hop exists at all.
+ */
+export type FailoverBackendState = {
+  backend: FailoverBackend;
+  configured: boolean;
+  down: boolean;
+  /** Milliseconds left in this hop's cooldown, 0 when it is not cooling down. */
+  cooldownRemainingMs: number;
+  /** The last transient failure seen on this hop, for the admin console. */
+  lastError: string | null;
+  lastErrorAt: number | null;
+};
+
 /** The sliver of a pooled client the app uses (`query` + `release`). */
 type PoolClientLike = {
   query: (...args: unknown[]) => Promise<unknown>;
@@ -136,6 +152,15 @@ export class FailoverPool {
   private primaryDownUntil = 0;
   private backupDownUntil = 0;
   private backupActive = false;
+  /**
+   * The last transient failure per hop, kept for the admin console. Only the
+   * message text survives - the original error can hold connection details we
+   * never want to hand back over an API.
+   */
+  private readonly lastErrors = new Map<
+    FailoverBackend,
+    { message: string; at: number }
+  >();
 
   constructor(options: FailoverPoolOptions) {
     // pg.Pool's overloaded `on` never satisfies a structural function-property
@@ -171,8 +196,16 @@ export class FailoverPool {
     return Date.now() < this.backupDownUntil;
   }
 
+  private recordError(backend: FailoverBackend, error: unknown) {
+    this.lastErrors.set(backend, {
+      message: error instanceof Error ? error.message : String(error),
+      at: Date.now(),
+    });
+  }
+
   private markBackupDown(error: unknown) {
     this.backupDownUntil = Date.now() + this.cooldownMs;
+    this.recordError("backup", error);
     console.warn(
       `[Database] Backup unreachable, failing over to the second backup for ~${Math.round(
         this.cooldownMs / 1000
@@ -191,6 +224,7 @@ export class FailoverPool {
 
   private markPrimaryDown(error: unknown) {
     this.primaryDownUntil = Date.now() + this.cooldownMs;
+    this.recordError("primary", error);
     console.warn(
       `[Database] Primary unreachable, failing over to the backup for ~${Math.round(
         this.cooldownMs / 1000
@@ -216,6 +250,36 @@ export class FailoverPool {
     if (!this.primaryIsDown()) return "primary";
     if (!this.backupIsDown() || !this.backup2Factory) return "backup";
     return "backup2";
+  }
+
+  /**
+   * Every hop in the chain with its live routing state, for the admin console.
+   * Reads only in-memory bookkeeping - it never probes a database, so calling
+   * it cannot wake a suspended compute or cost a connection. Whether a hop is
+   * actually reachable is the reconciler's job (see `dbStatus.ts`).
+   */
+  get backendStates(): FailoverBackendState[] {
+    const now = Date.now();
+    const stateFor = (
+      backend: FailoverBackend,
+      configured: boolean,
+      downUntil: number
+    ): FailoverBackendState => {
+      const lastError = this.lastErrors.get(backend);
+      return {
+        backend,
+        configured,
+        down: now < downUntil,
+        cooldownRemainingMs: Math.max(0, downUntil - now),
+        lastError: lastError?.message ?? null,
+        lastErrorAt: lastError?.at ?? null,
+      };
+    };
+    return [
+      stateFor("primary", true, this.primaryDownUntil),
+      stateFor("backup", true, this.backupDownUntil),
+      stateFor("backup2", Boolean(this.backup2Factory), this.backupDownUntil),
+    ];
   }
 
   /**

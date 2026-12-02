@@ -141,6 +141,31 @@ Caveats for the second standby:
   the standby sync must still include the `users` table (login
   identity), not just workspace data.
 
+## Inspecting the chain (`/app/admin/database`)
+
+The admin console's Database tab (`/app/admin/database`, tRPC
+`admin.databaseStatus`) is the read-only operational view of everything above:
+
+- **Serving from** - the hop the pool would route to right now
+  (`primary` / `backup` / `backup2`), the same value `/api/health` prints.
+- **One row per configured hop** - host (never the connection string),
+  `Available` / `Unavailable`, a `serving` badge on the active hop, how long
+  is left in its failover cooldown, and the last transient error with its
+  timestamp. A hop shown as unavailable without a cooldown means the pool is
+  skipping it, not that it failed a check just now.
+- **Probe now** - dials each configured hop once (`select 1`, 4 s connect
+  bound) and reports latency or the exact failure. It is a deliberate click
+  because a probe wakes a suspended free-plan compute and counts as downtime
+  spend; the default view reads only in-memory pool bookkeeping, so opening
+  the tab costs no I/O and cannot wake anything.
+- **Reconciliation** - `db_reconciliation_state` rows with their epoch and
+  `last_verified_at`, plus whether `NOVA_DB_RECONCILE=on`. Without it a
+  failback does not merge the two databases automatically.
+
+The endpoint is admin-only (`adminProcedure`) because the hostnames describe
+the infrastructure. `/api/health` stays the public surface and keeps answering
+only `ok` plus the active backend name.
+
 ## Environment variables
 
 | Variable | Purpose |

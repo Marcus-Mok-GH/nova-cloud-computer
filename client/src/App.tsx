@@ -62,6 +62,7 @@ function Router() {
       <Route path={"/app/more"} component={More} />
       <Route path={"/app/admin"} component={Admin} />
       <Route path={"/app/admin/notifications"} component={Admin} />
+      <Route path={"/app/admin/database"} component={Admin} />
       <Route path={"/checkout"} component={Checkout} />
       <Route path={"/app/checkout"} component={Checkout} />
       <Route path={"/docs"} component={ApiDocs} />

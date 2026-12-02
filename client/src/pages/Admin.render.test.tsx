@@ -5,6 +5,9 @@ import Admin from "./Admin";
 
 let authState: { loading: boolean; user: { id: number; role: "user" | "admin" } | null };
 let mockPath = "/app/admin";
+let databaseStatusData: unknown;
+
+const databaseStatusFetch = vi.fn(async () => databaseStatusData);
 
 vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem: () => {} }, innerWidth: 1200, addEventListener: () => {} });
 
@@ -21,7 +24,14 @@ vi.mock("@/lib/trpc", () => ({
     credits: { status: { useQuery: () => ({ data: undefined, isLoading: false }) } },
     // The header's plan badge reads this; the layout renders on every page.
     billing: { subscription: { useQuery: () => ({ data: { plan: "free" } }) } },
-    useUtils: () => ({ admin: { overview: { invalidate: vi.fn() }, users: { invalidate: vi.fn() }, apiErrorLogs: { invalidate: vi.fn() } } }),
+    useUtils: () => ({
+      admin: {
+        overview: { invalidate: vi.fn() },
+        users: { invalidate: vi.fn() },
+        apiErrorLogs: { invalidate: vi.fn() },
+        databaseStatus: { fetch: databaseStatusFetch, setData: vi.fn() },
+      },
+    }),
     admin: {
       overview: { useQuery: () => ({ data: { totals: { users: 2, admins: 1, chats: 3, messages: 12, projects: 1, tasks: 4, automations: 0, workspaces: 2, telegramLinked: 1, activeAgentRuns: 0 }, recentUsers: [], recentAgentRuns: [] }, isLoading: false }) },
       users: { useQuery: () => ({ data: [
@@ -36,6 +46,14 @@ vi.mock("@/lib/trpc", () => ({
       userFileContent: { useQuery: () => ({ data: undefined, isLoading: false }) },
       apiErrorLogs: { useQuery: () => ({ data: [], isLoading: false, refetch: vi.fn() }) },
       clearApiErrorLogs: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+      databaseStatus: {
+        useQuery: () => ({
+          data: databaseStatusData,
+          isLoading: databaseStatusData === undefined,
+          isError: false,
+          refetch: vi.fn(),
+        }),
+      },
     },
   },
 }));
@@ -81,5 +99,35 @@ describe("Admin console page", () => {
     const markup = renderToStaticMarkup(<Admin />);
     expect(markup).not.toContain('role="tabpanel"');
     expect(markup).toContain("total");
+  });
+
+  it("opens the database tab straight from the /app/admin/database route", () => {
+    setAuth({ id: 1, role: "admin" });
+    mockPath = "/app/admin/database";
+    databaseStatusData = {
+      activeBackend: "backup",
+      failoverAvailable: true,
+      backends: [
+        { backend: "primary", configured: true, down: true, cooldownRemainingMs: 30_000, lastError: "connection reset", lastErrorAt: Date.now(), active: false, host: "primary.example.tech", probe: null },
+        { backend: "backup", configured: true, down: false, cooldownRemainingMs: 0, lastError: null, lastErrorAt: null, active: true, host: "backup.example.tech", probe: null },
+      ],
+      reconciliation: { enabled: false, roles: [], readError: null },
+    };
+
+    const markup = renderToStaticMarkup(<Admin />);
+
+    expect(markup).toContain('role="tabpanel"');
+    // Which database is serving, and the fact that one is unavailable.
+    expect(markup).toContain('data-testid="admin-database-active"');
+    expect(markup).toContain("backup");
+    expect(markup).toContain("Unavailable");
+    expect(markup).toContain("Available");
+    expect(markup).toContain("primary.example.tech");
+    expect(markup).toContain("connection reset");
+    expect(markup).toContain("serving");
+    // Reconciliation is off and says why that matters.
+    expect(markup).toContain("Reconciliation is off");
+
+    databaseStatusData = undefined;
   });
 });

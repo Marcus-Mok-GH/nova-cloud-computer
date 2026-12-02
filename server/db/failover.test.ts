@@ -296,6 +296,61 @@ describe("FailoverPool second standby (BACKUP2)", () => {
     expect(backup2.end).toHaveBeenCalledTimes(1);
   });
 
+  it("reports one state per configured hop, with the failing hop's error", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool();
+    const pool = new FailoverPool({
+      primary,
+      backup: () => backup,
+      backup2: () => makePool(),
+      cooldownMs: 60_000,
+    });
+
+    await pool.query("select 1");
+    const states = pool.backendStates;
+
+    expect(states.map(state => state.backend)).toEqual([
+      "primary",
+      "backup",
+      "backup2",
+    ]);
+    expect(states[0]).toMatchObject({
+      configured: true,
+      down: true,
+      cooldownRemainingMs: 60_000,
+      lastError: "connection reset",
+    });
+    expect(states[0].lastErrorAt).toBe(Date.now());
+    // The hop that answered is healthy and has no error on record.
+    expect(states[1]).toMatchObject({ down: false, cooldownRemainingMs: 0, lastError: null });
+    expect(states[2].configured).toBe(true);
+  });
+
+  it("marks the second backup unconfigured when no factory is given", () => {
+    const pool = new FailoverPool({
+      primary: makePool(),
+      backup: () => makePool(),
+      cooldownMs: 60_000,
+    });
+
+    const backup2 = pool.backendStates.find(state => state.backend === "backup2");
+    expect(backup2?.configured).toBe(false);
+  });
+
+  it("never records a non-transient error, because it never fails over", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(integrityError()) });
+    const pool = new FailoverPool({
+      primary,
+      backup: () => makePool(),
+      cooldownMs: 60_000,
+    });
+
+    await expect(pool.query("select 1")).rejects.toThrow("duplicate key");
+    expect(pool.backendStates[0]).toMatchObject({
+      down: false,
+      lastError: null,
+    });
+  });
 });
 
 describe("failoverCooldownMsFromEnv", () => {

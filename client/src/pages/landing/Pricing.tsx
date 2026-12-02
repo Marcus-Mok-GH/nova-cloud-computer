@@ -18,7 +18,7 @@ export default function Pricing() {
       <div className="wrap chapter">
         <header className="chapter-head">
           <p className="meta">
-            <span aria-hidden="true">02 / </span>
+            <span aria-hidden="true">03 / </span>
             {t("landing.pricing.eyebrow")}
           </p>
           <div>

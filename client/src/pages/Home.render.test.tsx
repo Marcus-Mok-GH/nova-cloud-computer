@@ -46,6 +46,7 @@ describe("landing and sign-in render", () => {
       "connections",
       "how-it-works",
       "channels",
+      "jobs",
       "pricing",
       "faq",
       "developers",
@@ -99,6 +100,37 @@ describe("landing and sign-in render", () => {
       expect(markup).not.toContain(
         isAuthenticated ? "Get started" : "Open workspace"
       );
+    }
+  });
+
+  it("shows the concrete jobs a visitor can hand over, with the hero proof points", () => {
+    const markup = renderToStaticMarkup(<Home />);
+    const jobs = markup.slice(
+      markup.indexOf('id="jobs"'),
+      markup.indexOf('id="pricing"')
+    );
+    // Six concrete examples, numbered in reading order.
+    for (const title of [
+      "Research a question",
+      "Make sense of a document",
+      "Write and run code",
+      "Answer its own mail",
+      "Keep a routine running",
+      "Ship something small",
+    ]) {
+      expect(jobs).toContain(title);
+    }
+    expect(jobs.match(/<li>/g)?.length).toBeGreaterThanOrEqual(6);
+    // The hero's unused proof points now render beside the CTA.
+    expect(markup).toContain("Files and chats in one workspace");
+    expect(markup).toContain("Tasks continue in the cloud");
+    // And the dark stage closes with the infrastructure the claims rest on.
+    for (const point of [
+      "Persistent storage with Neon",
+      "Isolated execution with E2B",
+      "Bring your own model provider",
+    ]) {
+      expect(markup).toContain(point);
     }
   });
 

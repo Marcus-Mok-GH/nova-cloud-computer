@@ -6,6 +6,7 @@ import Hero from "./landing/Hero";
 import ProductTour from "./landing/ProductTour";
 import Connections from "./landing/Connections";
 import HowItWorks from "./landing/HowItWorks";
+import Jobs from "./landing/Jobs";
 import Pricing from "./landing/Pricing";
 import Faq from "./landing/Faq";
 import DevCallout from "./landing/DevCallout";
@@ -33,6 +34,7 @@ export default function Home() {
         <ProductTour />
         <Connections />
         <HowItWorks />
+        <Jobs />
         <Pricing />
         <Faq />
         <DevCallout />

@@ -48,6 +48,11 @@ export default function ProductTour() {
   const [active, setActive] = useState(0);
   const view = views[active];
   const index = String(active + 1).padStart(2, "0");
+  const trustPoints: ReadonlyArray<TranslationKey> = [
+    "landing.channels.trust.storage",
+    "landing.channels.trust.execution",
+    "landing.channels.trust.byok",
+  ];
 
   return (
     <section
@@ -107,6 +112,11 @@ export default function ProductTour() {
           </button>
         ))}
       </div>
+      <ul className="landing-stage-trust">
+        {trustPoints.map(key => (
+          <li key={key}>{t(key)}</li>
+        ))}
+      </ul>
     </section>
   );
 }

@@ -345,6 +345,28 @@ a,
 .landing-intro-aside {
   padding-bottom: 8px;
 }
+.landing-intro-points {
+  display: grid;
+  gap: 7px;
+  margin-top: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.landing-intro-points li {
+  display: flex;
+  gap: 9px;
+  align-items: baseline;
+}
+.landing-intro-points li::before {
+  content: "";
+  inline-size: 5px;
+  block-size: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--landing-ink);
+  transform: translateY(-2px);
+}
 .landing-intro-actions {
   display: flex;
   flex-wrap: wrap;
@@ -484,6 +506,79 @@ a,
   font:
     11px ui-monospace,
     monospace;
+}
+
+.landing-stage-trust {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px clamp(18px, 3vw, 34px);
+  padding: 15px clamp(16px, 2.4vw, 34px);
+  border-top: 1px solid var(--nova-night-line);
+  color: oklch(0.82 0.014 68);
+  font-size: 13px;
+  letter-spacing: 0.01em;
+}
+.landing-stage-trust li {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+}
+.landing-stage-trust li::before {
+  content: "";
+  inline-size: 4px;
+  block-size: 4px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--nova-sunrise);
+  transform: translateY(-2px);
+}
+
+.landing-jobs {
+  padding-block: clamp(62px, 9.2vw, 125px);
+}
+.landing-jobs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-inline-start: auto;
+  max-width: 830px;
+  border-top: 1px solid var(--border);
+}
+/* No column-gap: the gutter is padding, so each row's rule runs unbroken from
+   the left edge of the page to the right one instead of splitting in two. */
+.landing-jobs-grid li {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0 14px;
+  padding-block: 22px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.landing-jobs-grid li:nth-child(odd) {
+  padding-inline-end: clamp(22px, 3.4vw, 48px);
+}
+.landing-jobs-grid li:nth-child(even) {
+  padding-inline-start: clamp(22px, 3.4vw, 48px);
+}
+.landing-jobs-grid .meta {
+  color: var(--landing-ink);
+  grid-column: 1;
+  grid-row: 1;
+}
+.landing-jobs-grid h3 {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: clamp(19px, 1.7vw, 23px);
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.landing-jobs-grid p {
+  grid-column: 2;
+  margin-top: 7px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .landing-connect {
@@ -748,6 +843,10 @@ a,
   .landing-connect ul {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .landing-jobs-grid {
+    grid-template-columns: 1fr;
+    column-gap: 0;
+  }
   .landing-steps li {
     grid-template-columns: 29px 1fr;
     gap: 6px 12px;
@@ -775,6 +874,16 @@ a,
   }
   .landing-shell .prices {
     grid-template-columns: 1fr;
+  }
+  .landing-jobs-grid {
+    grid-template-columns: 1fr;
+  }
+  .landing-jobs-grid li {
+    padding-block: 18px 20px;
+  }
+  .landing-jobs-grid li:nth-child(odd),
+  .landing-jobs-grid li:nth-child(even) {
+    padding-inline: 0;
   }
   .landing-shell .price {
     border-inline-end: 0;

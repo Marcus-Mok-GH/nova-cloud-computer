@@ -1,3 +1,15 @@
+2026-12-02 - feat(landing): show the work a visitor would actually hand over
+
+The landing page argued that Nova is useful but never showed what to give it, so
+a reader had to invent the use case themselves before pricing asked for money.
+A new "What you can hand it" chapter now sits between "how it works" and
+pricing: six numbered examples on a two-column ledger - research, documents,
+code, its own inbox, routines, small deploys. The copy already existed in all 17
+locales and was simply never rendered. Two smaller additions use the same
+approach: the hero's dormant proof points now sit beside the CTA, and the dark
+product stage closes with the three infrastructure claims the page's other
+statements rest on (Neon storage, E2B execution, bring-your-own model).
+
 2026-12-02 - feat(admin): show which database is serving and which hops are down
 
 The admin console has a Database tab. It names the backend the pool would route

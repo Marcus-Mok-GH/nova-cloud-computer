@@ -10,7 +10,7 @@ export default function Faq() {
     <section id="faq" className="wrap chapter faq" aria-labelledby="faq-title">
       <div>
         <p className="meta">
-          <span aria-hidden="true">03 / </span>
+          <span aria-hidden="true">04 / </span>
           {t("landing.faq.eyebrow")}
         </p>
         <h2 id="faq-title">{t("landing.faq.title")}</h2>

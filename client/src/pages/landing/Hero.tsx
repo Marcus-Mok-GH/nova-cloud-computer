@@ -15,6 +15,10 @@ export default function Hero() {
       </div>
       <div className="landing-intro-aside">
         <p className="lede">{t("landing.hero.body")}</p>
+        <ul className="landing-intro-points">
+          <li>{t("landing.hero.bullet1")}</li>
+          <li>{t("landing.hero.bullet2")}</li>
+        </ul>
         <div className="landing-intro-actions">
           <CtaButton
             label={

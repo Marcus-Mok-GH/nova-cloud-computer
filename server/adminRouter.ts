@@ -3,6 +3,7 @@ import { z } from "zod";
 import { adminProcedure, router } from "./_core/trpc";
 import { countOtherActiveAdmins, deleteUserForAdmin, getAdminOverview, getUserChatsForAdmin, getUserFileContentForAdmin, getUserFilesForAdmin, getUserRoleForAdmin, listUsersForAdmin, setUserBannedForAdmin, setUserRoleForAdmin } from "./admin";
 import { clearNovaApiErrorLogs, listNovaApiErrorLogs } from "./novaApiErrors";
+import { getDatabaseStatus } from "./db/status";
 
 const managedRole = z.enum(["user", "admin"]);
 
@@ -104,4 +105,15 @@ export const adminRouter = router({
     const cleared = await clearNovaApiErrorLogs();
     return { success: true, cleared };
   }),
+
+  /**
+   * Which database is serving right now and how each configured hop in the
+   * failover chain is doing. `probe: true` dials every hop (and therefore wakes
+   * a suspended compute) - the default reads only in-memory routing state.
+   */
+  databaseStatus: adminProcedure
+    .input(
+      z.object({ probe: z.boolean().optional() }).optional()
+    )
+    .query(({ input }) => getDatabaseStatus({ probe: input?.probe === true })),
 });

@@ -1,3 +1,13 @@
+2026-12-02 - feat(admin): show which database is serving and which hops are down
+
+The admin console has a Database tab. It names the backend the pool would route
+to right now, lists every configured hop in the failover chain with its host,
+routing state, remaining cooldown and last transient error, and shows the
+reconciliation epoch/last-verified stamps. The default view reads only in-memory
+pool bookkeeping, so opening the tab cannot wake a suspended Neon compute;
+"Probe now" dials each hop once and reports latency or the exact failure. The
+endpoint is admin-only, and only hosts are exposed - never connection strings.
+
 2026-12-02 - feat(auth): refuse throwaway mailboxes and flag existing ones
 
 New sign-ups from known disposable domains are refused before a user row is

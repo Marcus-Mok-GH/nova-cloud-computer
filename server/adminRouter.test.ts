@@ -35,6 +35,18 @@ const countOtherActiveAdminsSpy = vi.fn(async (userId: number) =>
   [...users.values()].filter(u => u.id !== userId && (u.role === "admin" || u.role === "developer") && !u.bannedAt).length);
 const getUserRoleForAdminSpy = vi.fn(async (userId: number) => users.get(userId)?.role);
 
+const databaseStatusSpy = vi.fn(async () => ({
+  activeBackend: "primary" as const,
+  failoverAvailable: true,
+  backends: [
+    { backend: "primary" as const, configured: true, down: false, cooldownRemainingMs: 0, lastError: null, lastErrorAt: null, active: true, host: "primary.example.tech", probe: null },
+    { backend: "backup" as const, configured: true, down: true, cooldownRemainingMs: 12_000, lastError: "connection reset", lastErrorAt: 1, active: false, host: "backup.example.tech", probe: null },
+  ],
+  reconciliation: { enabled: false, roles: [], readError: null },
+}));
+
+vi.mock("./db/status", () => ({ getDatabaseStatus: databaseStatusSpy }));
+
 vi.mock("./admin", () => ({
   getAdminOverview: overviewSpy,
   listUsersForAdmin: listUsersSpy,
@@ -82,6 +94,24 @@ describe("Nova admin console API", () => {
     await expect(member.admin.userFileContent({ userId: 1, fileId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
     const anonymous = appRouter.createCaller(contextFor(null));
     await expect(anonymous.admin.overview()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(anonymous.admin.databaseStatus({ probe: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(member.admin.databaseStatus()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("reports the database chain to an admin and forwards the probe flag", async () => {
+    const caller = appRouter.createCaller(contextFor(userRow(1, "admin")));
+
+    const routing = await caller.admin.databaseStatus();
+    expect(routing).toMatchObject({ activeBackend: "primary", failoverAvailable: true });
+    expect(routing.backends.map(backend => backend.backend)).toEqual(["primary", "backup"]);
+    expect(databaseStatusSpy).toHaveBeenLastCalledWith({ probe: false });
+
+    await caller.admin.databaseStatus({ probe: true });
+    expect(databaseStatusSpy).toHaveBeenLastCalledWith({ probe: true });
+
+    // The input is optional: opening the tab must not need a payload at all.
+    await caller.admin.databaseStatus(undefined);
+    expect(databaseStatusSpy).toHaveBeenLastCalledWith({ probe: false });
   });
 
   it("promotes and demotes accounts through an admin caller", async () => {

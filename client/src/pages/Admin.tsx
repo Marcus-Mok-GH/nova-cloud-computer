@@ -5,6 +5,7 @@ import {
   BadgeCheck,
   Bell,
   Bot,
+  Database,
   Eye,
   FileText,
   Loader2,
@@ -369,6 +370,201 @@ export function AdminApiErrorNotifications() {
   );
 }
 
+/**
+ * Database backend health for the failover chain. The routing view costs no I/O
+ * (it reads the pool's in-memory state), while "Probe now" dials each hop once
+ * and may therefore wake a suspended compute - so it is a deliberate click.
+ */
+export function AdminDatabaseStatus() {
+  const [probing, setProbing] = useState(false);
+  const statusQuery = trpc.admin.databaseStatus.useQuery(
+    { probe: false },
+    { retry: false, refetchInterval: 60_000 }
+  );
+  const utils = trpc.useUtils();
+
+  const probeNow = async () => {
+    setProbing(true);
+    try {
+      // A separate call rather than a query-cache swap: the probed result is a
+      // point-in-time answer and must not become the cached "current" view.
+      const probed = await utils.admin.databaseStatus.fetch({ probe: true });
+      utils.admin.databaseStatus.setData({ probe: false }, probed);
+    } catch (error) {
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not probe the databases."
+      );
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  const status = statusQuery.data;
+  const backends = status?.backends ?? [];
+
+  return (
+    <div className="overflow-hidden rounded-2xl border border-border bg-card dark:border-white/10 dark:bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4 dark:border-white/5">
+        <h2 className="flex items-center gap-2 text-sm font-bold">
+          <Database className="size-4" /> Database
+        </h2>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => statusQuery.refetch()}
+            className="pill-btn px-3 py-1.5 text-xs"
+          >
+            Refresh
+          </button>
+          <button
+            onClick={() => void probeNow()}
+            disabled={probing}
+            className="pill-btn flex items-center gap-1.5 px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {probing && <Loader2 className="size-3.5 animate-spin" />}
+            Probe now
+          </button>
+        </div>
+      </div>
+
+      {statusQuery.isError ? (
+        <div className="flex items-center gap-2 px-5 py-8 text-xs text-red-600 dark:text-red-400">
+          Couldn't load database status.
+          <button
+            onClick={() => statusQuery.refetch()}
+            className="pill-btn px-2.5 py-1 text-[11px]"
+          >
+            Retry
+          </button>
+        </div>
+      ) : statusQuery.isLoading || !status ? (
+        <div className="flex items-center justify-center gap-2 px-5 py-10 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" /> Loading database status…
+        </div>
+      ) : (
+        <div className="space-y-4 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+            <p>
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Serving from{" "}
+              </span>
+              <span
+                data-testid="admin-database-active"
+                className="font-mono font-bold text-primary"
+              >
+                {status.activeBackend}
+              </span>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {status.failoverAvailable
+                ? `${pluralize(backends.length, "configured database")} in the failover chain`
+                : "Single database - no failover configured"}
+            </p>
+          </div>
+
+          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border dark:divide-white/5 dark:border-white/10">
+            {backends.map(backend => {
+              const probed = backend.probe;
+              // Cooldown means the pool is skipping a hop that is probably
+              // unreachable; "down" with no cooldown and no probe is still a
+              // routing fact worth showing. A failed probe is the hard answer.
+              const unavailable = probed ? !probed.reachable : backend.down;
+              const label = probed
+                ? probed.reachable
+                  ? "Reachable"
+                  : "Unavailable"
+                : backend.down
+                  ? "Unavailable"
+                  : "Available";
+              return (
+                <li key={backend.backend} className="px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-bold">
+                      {backend.backend}
+                    </span>
+                    {backend.active && (
+                      <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
+                        serving
+                      </span>
+                    )}
+                    <span
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                        unavailable
+                          ? "bg-red-100 text-red-700 dark:bg-red-500/10 dark:text-red-300"
+                          : "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
+                      }`}
+                    >
+                      {label}
+                    </span>
+                    {backend.host && (
+                      <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        {backend.host}
+                      </span>
+                    )}
+                    {probed && (
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        {probed.latencyMs}ms
+                      </span>
+                    )}
+                    {backend.cooldownRemainingMs > 0 && (
+                      <span className="ms-auto text-[11px] text-muted-foreground">
+                        skipped for {Math.ceil(backend.cooldownRemainingMs / 1000)}s
+                      </span>
+                    )}
+                  </div>
+                  {(backend.lastError || probed?.error) && (
+                    <p className="mt-1 break-words font-mono text-[10px] text-muted-foreground">
+                      {probed?.error ?? backend.lastError}
+                      {backend.lastErrorAt && !probed?.error
+                        ? ` · ${formatStamp(new Date(backend.lastErrorAt))}`
+                        : ""}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="rounded-xl bg-muted/40 px-4 py-3 text-xs">
+            <p className="font-semibold uppercase tracking-wide text-muted-foreground">
+              Reconciliation
+            </p>
+            {status.reconciliation.roles.length === 0 ? (
+              <p className="mt-1 text-muted-foreground">
+                {status.reconciliation.enabled
+                  ? "No reconciliation state recorded on the active database yet."
+                  : "Reconciliation is off (NOVA_DB_RECONCILE is not \"on\")."}
+                {status.reconciliation.readError
+                  ? ` ${status.reconciliation.readError}`
+                  : ""}
+              </p>
+            ) : (
+              <ul className="mt-1 space-y-1">
+                {status.reconciliation.roles.map(role => (
+                  <li key={role.role} className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold">{role.role}</span>
+                    <span className="text-muted-foreground">epoch {role.epoch}</span>
+                    <span className="text-muted-foreground">
+                      last verified {formatStamp(role.lastVerifiedAt)}
+                    </span>
+                  </li>
+                ))}
+                {!status.reconciliation.enabled && (
+                  <li className="text-muted-foreground">
+                    Reconciliation is off - after a failback the two databases are
+                    not merged automatically.
+                  </li>
+                )}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Admin() {
   const { loading, user } = useAuth();
   const utils = trpc.useUtils();
@@ -378,10 +574,16 @@ export default function Admin() {
   // The active tab follows the URL so the sidebar Notifications entry can link
   // straight here (and back/forward keeps the tab in sync).
   const onNotificationsRoute = location.replace(/\/+$/, "") === "/app/admin/notifications";
-  const [activeTab, setActiveTab] = useState<"accounts" | "notifications">(onNotificationsRoute ? "notifications" : "accounts");
+  const onDatabaseRoute = location.replace(/\/+$/, "") === "/app/admin/database";
+  const routeTab: "accounts" | "notifications" | "database" = onNotificationsRoute
+    ? "notifications"
+    : onDatabaseRoute
+      ? "database"
+      : "accounts";
+  const [activeTab, setActiveTab] = useState<"accounts" | "notifications" | "database">(routeTab);
   useEffect(() => {
-    setActiveTab(onNotificationsRoute ? "notifications" : "accounts");
-  }, [onNotificationsRoute]);
+    setActiveTab(routeTab);
+  }, [routeTab]);
   const [pendingAction, setPendingAction] = useState<
     "role" | "ban" | "delete" | null
   >(null);
@@ -563,6 +765,15 @@ export default function Admin() {
           </button>
           <button
             role="tab"
+            aria-selected={activeTab === "database"}
+            onClick={() => setLocation("/app/admin/database")}
+            className={`pill-btn flex items-center gap-2 px-4 py-2 text-sm ${activeTab === "database" ? "pill-btn-primary" : ""}`}
+          >
+            <Database className="size-4" />
+            Database
+          </button>
+          <button
+            role="tab"
             aria-selected={activeTab === "notifications"}
             onClick={() => setLocation("/app/admin/notifications")}
             className={`pill-btn flex items-center gap-2 px-4 py-2 text-sm ${activeTab === "notifications" ? "pill-btn-primary" : ""}`}
@@ -580,6 +791,10 @@ export default function Admin() {
         {activeTab === "notifications" ? (
           <div role="tabpanel" className="mt-4">
             <AdminApiErrorNotifications />
+          </div>
+        ) : activeTab === "database" ? (
+          <div role="tabpanel" className="mt-4">
+            <AdminDatabaseStatus />
           </div>
         ) : (
           <>

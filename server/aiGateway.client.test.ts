@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getAllowance = vi.fn(async () => ({ usedRequests: 0, updatedAt: null }));
 const claim = vi.fn(async () => ({ usedRequests: 1 }));
+const getModelAccess = vi.fn(async (): Promise<"free" | "plus" | "pro"> => "pro");
 
 vi.mock("./db", () => ({
   hasActiveAccessForUser: vi.fn(async () => true),
   hasProAccessForUser: vi.fn(async () => true),
+  getModelAccessForUser: getModelAccess,
   claimDailyCreditForUser: vi.fn(async () => ({ usedCredits: 1, allocatedCredits: 500 })),
   settleDailyCreditUsageForUser: vi.fn(async () => undefined),
   getActiveCustomModelForUser: vi.fn(async () => null),
@@ -30,6 +32,8 @@ const MIRROR_URL = "https://token-harbor-mirror.example.com/v1";
 const API_KEY = "sk-pollinations_" + "k".repeat(40);
 const COARENA_BASE_URL = "https://coarena.ai/api/v1";
 const COARENA_KEY = "ca-" + "c".repeat(40);
+const APINEX_BASE_URL = "https://api.apinex.bond/v1";
+const APINEX_KEY = "sk-apx-" + "a".repeat(32);
 
 /** The chat-completion model ids sent across every fetch call, in order. */
 function postedModels() {
@@ -44,6 +48,7 @@ describe("AI gateway client", () => {
   const originalUrl = process.env.POLLINATIONS_GATEWAY_URL;
   const originalFallback = process.env.POLLINATIONS_FALLBACK_MODEL;
   const originalCoarenaKey = process.env.COARENA_API_KEY;
+  const originalApinexKey = process.env.APINEX_API_KEY;
 
   beforeEach(() => {
     delete process.env.POLLINATIONS_API_KEY;
@@ -52,6 +57,8 @@ describe("AI gateway client", () => {
     process.env.POLLINATIONS_API_KEY = API_KEY;
     process.env.POLLINATIONS_GATEWAY_URL = MIRROR_URL;
     process.env.COARENA_API_KEY = COARENA_KEY;
+    process.env.APINEX_API_KEY = APINEX_KEY;
+    getModelAccess.mockResolvedValue("pro");
     getAllowance.mockResolvedValue({ usedRequests: 0, updatedAt: null });
     claim.mockResolvedValue({ usedRequests: 1 });
     resetAiGatewayHealthCache();
@@ -64,6 +71,7 @@ describe("AI gateway client", () => {
     if (originalUrl === undefined) delete process.env.POLLINATIONS_GATEWAY_URL; else process.env.POLLINATIONS_GATEWAY_URL = originalUrl;
     if (originalFallback === undefined) delete process.env.POLLINATIONS_FALLBACK_MODEL; else process.env.POLLINATIONS_FALLBACK_MODEL = originalFallback;
     if (originalCoarenaKey === undefined) delete process.env.COARENA_API_KEY; else process.env.COARENA_API_KEY = originalCoarenaKey;
+    if (originalApinexKey === undefined) delete process.env.APINEX_API_KEY; else process.env.APINEX_API_KEY = originalApinexKey;
   });
 
   it("targets Pollinations' base URL by default", async () => {
@@ -270,6 +278,79 @@ describe("AI gateway client", () => {
     ).rejects.toMatchObject({ kind: "configuration" });
     // Only the Pollinations health probe ever left the process.
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("routes the Gemini 4 Hydrogen slot to APInex under its free-record id", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "hydrogen reply" } }], model: "free/gemini-4-hydrogen" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-4-hydrogen" });
+    expect(result).toMatchObject({ text: "hydrogen reply" });
+    // The health probe stays on Pollinations; the chat hop goes to APInex.
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(1, `${MIRROR_URL}/models`, expect.anything());
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${APINEX_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${APINEX_KEY}` }) }));
+    // The catalogue id is sent on the wire as the provider's own id.
+    expect(postedModels()).toEqual(["free/gemini-4-hydrogen"]);
+  });
+
+  it("sends APInex no reasoning field its catalogue has not documented", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }));
+
+    await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-4-hydrogen", effort: "max" });
+    const body = JSON.parse(String((globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[1][1].body));
+    expect(body).toEqual({ model: "free/gemini-4-hydrogen", messages: [{ role: "user", content: "hi" }] });
+  });
+
+  it("falls back to Pollinations behind a failed APInex hop", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "busy" } }), { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "fallback reply" } }], model: POLLINATIONS_CHAT_MODEL }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-4-hydrogen" });
+    expect(result).toMatchObject({ text: "fallback reply" });
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${APINEX_BASE_URL}/chat/completions`, expect.anything());
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(3, `${MIRROR_URL}/chat/completions`, expect.anything());
+  });
+
+  it("refuses an APInex model when no APInex credential is configured", async () => {
+    delete process.env.APINEX_API_KEY;
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+
+    await expect(
+      chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-4-hydrogen" })
+    ).rejects.toMatchObject({ kind: "configuration" });
+    // Only the Pollinations health probe ever left the process.
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the Plus model open on a Plus plan", async () => {
+    getModelAccess.mockResolvedValueOnce("plus");
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "plus reply" } }] }), { status: 200 }));
+
+    await expect(
+      chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-4-hydrogen" })
+    ).resolves.toMatchObject({ text: "plus reply" });
+    expect(getModelAccess).toHaveBeenCalledWith(7);
+  });
+
+  it("refuses the Plus model on free and a Pro model on Plus before any provider call", async () => {
+    globalThis.fetch = vi.fn();
+    getModelAccess.mockResolvedValueOnce("free");
+    await expect(
+      chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-4-hydrogen" })
+    ).rejects.toMatchObject({ kind: "client_error" });
+
+    getModelAccess.mockResolvedValueOnce("plus");
+    await expect(
+      chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "nova-ultra" })
+    ).rejects.toMatchObject({ kind: "client_error" });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it("answers public questions without claiming a workspace allowance", async () => {

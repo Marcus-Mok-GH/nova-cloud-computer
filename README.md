@@ -132,6 +132,7 @@ Key configuration (see `server/_core/env.ts`). Set these as Vercel Production va
 | `E2B_API_KEY`                | Server-only E2B Sandbox API key; never expose it to the browser                 |
 | `E2B_MAX_SANDBOX_CREATIONS`  | Optional server-only no-card safety cap for sandbox creations; defaults to `50` |
 | `POLLINATIONS_API_KEY`       | Server-only Pollinations key powering the built-in AI gateway (also used by transcription, speech, and the free-usage coder) |
+| `APINEX_API_KEY`             | Server-only APInex key (`sk-apx…`) for the Plus/Pro Gemini 4 Hydrogen slot, served from APInex's free category as `free/gemini-4-hydrogen` |
 | `POLLINATIONS_GATEWAY_URL`   | Optional HTTPS override for the Pollinations base URL (defaults to `https://gen.pollinations.ai/v1`) |
 | `POLLINATIONS_MAX_REQUESTS_PER_WORKSPACE` | Optional per-workspace gateway request cap; unset means no cap        |
 | `POLLINATIONS_FALLBACK_MODEL` | Optional override for the built-in gateway fallback model (defaults to `z-ai/glm-5.3-flash`); set to `none`/`disabled` to disable |

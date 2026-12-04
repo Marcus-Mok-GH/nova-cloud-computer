@@ -5,6 +5,7 @@ const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }));
 vi.mock("./db", () => ({
   hasActiveAccessForUser: vi.fn(async () => true),
   hasProAccessForUser: vi.fn(async () => true),
+  getModelAccessForUser: vi.fn(async () => "pro"),
   getInferenceAllowanceForUser: vi.fn(async () => ({ usedRequests: 0, updatedAt: null })),
   claimInferenceRequestForUser: vi.fn(async () => ({ usedRequests: 1 })),
 }));

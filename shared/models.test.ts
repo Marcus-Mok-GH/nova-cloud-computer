@@ -6,6 +6,7 @@ import {
   effortOptionsForModelId,
   getChatModelById,
   getChatModels,
+  modelIsUnlocked,
   FREE_CHAT_MODEL_ID,
 } from "./models";
 
@@ -24,15 +25,31 @@ describe("shared model catalogue - effort options", () => {
     expect(ultra.upstreamModel).toBe("minimax/minimax-m3.1-flash");
   });
 
+  it("adds Gemini 4 Hydrogen as a Plus-tier APInex free-record model", () => {
+    const model = getChatModelById("gemini-4-hydrogen")!;
+    expect(model.tier).toBe("plus");
+    expect(model.upstreamModel).toBe("free/gemini-4-hydrogen");
+  });
+
+  it("unlocks each tier only from its own plan level", () => {
+    expect(modelIsUnlocked("free", "free")).toBe(true);
+    expect(modelIsUnlocked("plus", "free")).toBe(false);
+    expect(modelIsUnlocked("plus", "plus")).toBe(true);
+    expect(modelIsUnlocked("plus", "pro")).toBe(true);
+    expect(modelIsUnlocked("pro", "plus")).toBe(false);
+    expect(modelIsUnlocked("pro", "pro")).toBe(true);
+  });
+
   it("pins Nova Lite to its own Pollinations model", () => {
     const lite = getChatModelById(FREE_CHAT_MODEL_ID)!;
     expect(lite.tier).toBe("free");
     expect(lite.upstreamModel).toBe("community/scriptsnsenses-sys/gpt-6-luna:free");
   });
 
-  it("offers every effort mode on every model", () => {
+  it("offers every effort mode on every reasoning-capable model", () => {
     const models = getChatModels();
     for (const model of models) {
+      if (model.id === "gemini-4-hydrogen") continue;
       expect(effortOptionsForModelId(model.id, models)).toEqual([
         "auto",
         "low",
@@ -41,6 +58,14 @@ describe("shared model catalogue - effort options", () => {
         "max",
       ]);
     }
+  });
+
+  it("offers auto alone on Gemini 4 Hydrogen, which takes no reasoning field", () => {
+    const models = getChatModels();
+    const hydrogen = getChatModelById("gemini-4-hydrogen", models)!;
+    // APInex is sent no reasoning_effort, so deeper levels would do nothing.
+    expect(hydrogen.efforts).toEqual(["auto"]);
+    expect(effortOptionsForModelId("gemini-4-hydrogen", models)).toEqual(["auto"]);
   });
 
   it("always includes auto in a model's effort options", () => {

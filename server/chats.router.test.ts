@@ -17,6 +17,10 @@ const getSubscriptionForUser = vi.fn(async () => ({ plan: "free" }));
 const listChatMessagesForUser = vi.fn(async () => []);
 /** The Pro-entitlement gate (paid subscription OR console-operator role). */
 const hasProAccessForUser = vi.fn(async () => false);
+/** The plan level that gates the model catalogue (free / plus / pro). */
+const getModelAccessForUser = vi.fn(
+  async (): Promise<"free" | "plus" | "pro"> => "free"
+);
 
 vi.mock("./db", () => ({
   hasActiveAccessForUser: vi.fn(async () => true),
@@ -24,6 +28,7 @@ vi.mock("./db", () => ({
   getChatForUser,
   getSubscriptionForUser,
   hasProAccessForUser,
+  getModelAccessForUser,
   listChatMessagesForUser,
 }));
 
@@ -69,6 +74,7 @@ describe("chats model + effort router", () => {
     vi.clearAllMocks();
     getSubscriptionForUser.mockResolvedValue({ plan: "free" });
     hasProAccessForUser.mockResolvedValue(false);
+    getModelAccessForUser.mockResolvedValue("free");
     createChatForUser.mockResolvedValue({ id: "c1", model: null, effort: null });
   });
 
@@ -88,14 +94,40 @@ describe("chats model + effort router", () => {
   });
 
   it("stores a premium model + supported effort on a Pro-access account", async () => {
-    hasProAccessForUser.mockResolvedValue(true);
+    getModelAccessForUser.mockResolvedValue("pro");
     const caller = appRouter.createCaller(contextFor(userRow(2)));
     await caller.chats.create({ title: "Task", model: "nova-ultra", effort: "high" });
     expect(createChatForUser).toHaveBeenCalledWith(2, "Task", "nova-ultra", "high");
   });
 
+  it("stores a Plus model on an active Plus plan", async () => {
+    getModelAccessForUser.mockResolvedValue("plus");
+    const caller = appRouter.createCaller(contextFor(userRow(7)));
+    await caller.chats.create({ title: "Task", model: "gemini-4-hydrogen" });
+    expect(createChatForUser).toHaveBeenCalledWith(
+      7,
+      "Task",
+      "gemini-4-hydrogen",
+      null
+    );
+  });
+
+  it("refuses a Plus model on free and a Pro model on Plus", async () => {
+    const freeCaller = appRouter.createCaller(contextFor(userRow(8)));
+    await expect(
+      freeCaller.chats.create({ title: "Task", model: "gemini-4-hydrogen" })
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    getModelAccessForUser.mockResolvedValue("plus");
+    const plusCaller = appRouter.createCaller(contextFor(userRow(9)));
+    await expect(
+      plusCaller.chats.create({ title: "Task", model: "nova-ultra" })
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(createChatForUser).not.toHaveBeenCalled();
+  });
+
   it("stores an explicit effort on an external premium model (all levels offered)", async () => {
-    hasProAccessForUser.mockResolvedValue(true);
+    getModelAccessForUser.mockResolvedValue("pro");
     const caller = appRouter.createCaller(contextFor(userRow(3)));
     // Every model offers the full range now, so deepseek keeps "max".
     await caller.chats.create({
@@ -112,7 +144,7 @@ describe("chats model + effort router", () => {
   });
 
   it("downgrades an effort level that does not exist to auto (null)", async () => {
-    hasProAccessForUser.mockResolvedValue(true);
+    getModelAccessForUser.mockResolvedValue("pro");
     const caller = appRouter.createCaller(contextFor(userRow(5)));
     // Unknown levels can still never be smuggled in at create time.
     await caller.chats.create({
@@ -124,6 +156,24 @@ describe("chats model + effort router", () => {
       5,
       "Task",
       "deepseek-v4.1-flash",
+      null
+    );
+  });
+
+  it("drops a deeper effort on an auto-only model", async () => {
+    getModelAccessForUser.mockResolvedValue("plus");
+    const caller = appRouter.createCaller(contextFor(userRow(6)));
+    // Gemini 4 Hydrogen takes no reasoning field upstream, so only auto is
+    // offered and any deeper level stores as auto (null).
+    await caller.chats.create({
+      title: "Task",
+      model: "gemini-4-hydrogen",
+      effort: "high",
+    });
+    expect(createChatForUser).toHaveBeenCalledWith(
+      6,
+      "Task",
+      "gemini-4-hydrogen",
       null
     );
   });
@@ -154,11 +204,22 @@ describe("chats model + effort router", () => {
       model: "nova-ultra",
       effort: null,
     });
-    hasProAccessForUser.mockResolvedValueOnce(true);
-    getSubscriptionForUser.mockResolvedValueOnce({ plan: "free" });
+    getModelAccessForUser.mockResolvedValueOnce("pro");
     const caller = appRouter.createCaller(contextFor(userRow(6)));
     const result = await caller.chats.models({ chatId: "c1" });
     expect(result.plan).toBe("paid");
+  });
+
+  it("reports the effective plan in chats.models: an active Plus plan reads plus", async () => {
+    getChatForUser.mockResolvedValueOnce({
+      id: "c1",
+      model: "gemini-4-hydrogen",
+      effort: null,
+    });
+    getModelAccessForUser.mockResolvedValueOnce("plus");
+    const caller = appRouter.createCaller(contextFor(userRow(10)));
+    const result = await caller.chats.models({ chatId: "c1" });
+    expect(result.plan).toBe("plus");
   });
 });
 

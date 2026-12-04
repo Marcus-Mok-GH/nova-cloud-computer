@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { dailyCredits, inferenceAllowances, userSubscriptions, users, whopWebhookEvents } from "../../drizzle/schema";
 import { CREDIT_VALUE_CENTS, DEFAULT_CREDIT_REGION, DEFAULT_DAILY_CREDITS, FREE_TRIAL_DAYS, dailyCreditClaimAllowed, getCreditDay, getDailyCreditPolicyForAccount, type InferenceTokenUsage, type PlanTier } from "../credits";
 import { isDisposableEmail } from "@shared/disposableEmail";
+import type { ModelAccessTier } from "@shared/models";
 import { requireDb } from "./core";
 import { getOrCreateWorkspace } from "./workspace";
 import { getUserEmailForUser, getUserRole } from "./users";
@@ -176,6 +177,19 @@ export async function hasProAccessForUser(ownerId: number) {
   const role = await getUserRole(ownerId);
   if (role === "admin" || role === "developer") return true;
   return (await getSubscriptionForUser(ownerId)).plan === "paid";
+}
+
+/**
+ * The plan level that gates the model catalogue: Pro for an active paid plan
+ * or a console-operator role, Plus for an active Plus plan, free otherwise.
+ * `hasProAccessForUser` stays the Pro-feature gate; this one lets a Plus
+ * account unlock the Plus models without unlocking the Pro ones.
+ */
+export async function getModelAccessForUser(ownerId: number): Promise<ModelAccessTier> {
+  const role = await getUserRole(ownerId);
+  if (role === "admin" || role === "developer") return "pro";
+  const plan = (await getSubscriptionForUser(ownerId)).plan;
+  return plan === "paid" ? "pro" : plan === "plus" ? "plus" : "free";
 }
 
 const DAY_MS = 86_400_000;

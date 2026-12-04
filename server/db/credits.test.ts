@@ -29,6 +29,7 @@ vi.mock("./core", () => ({ requireDb: async () => fakeDb }));
 vi.mock("./users", () => ({ getUserRole }));
 
 const {
+  getModelAccessForUser,
   getSubscriptionForUser,
   hasActiveAccessForUser,
   hasProAccessForUser,
@@ -82,6 +83,46 @@ describe("hasProAccessForUser", () => {
       },
     ];
     await expect(hasProAccessForUser(6)).resolves.toBe(false);
+  });
+});
+
+describe("getModelAccessForUser", () => {
+  it("reads Pro for a console-operator role", async () => {
+    getUserRole.mockResolvedValue("admin");
+    subscriptionRows = [];
+    await expect(getModelAccessForUser(1)).resolves.toBe("pro");
+  });
+
+  it("reads Pro for a paid plan and Plus for a Plus plan", async () => {
+    getUserRole.mockResolvedValue("user");
+    subscriptionRows = [
+      {
+        plan: "paid",
+        status: "active",
+        provider: "whop",
+        currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000),
+        cancelAtPeriodEnd: false,
+        whopCheckoutConfigId: null,
+      },
+    ];
+    await expect(getModelAccessForUser(2)).resolves.toBe("pro");
+    subscriptionRows = [
+      {
+        plan: "plus",
+        status: "active",
+        provider: "whop",
+        currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000),
+        cancelAtPeriodEnd: false,
+        whopCheckoutConfigId: null,
+      },
+    ];
+    await expect(getModelAccessForUser(3)).resolves.toBe("plus");
+  });
+
+  it("reads free without an active subscription", async () => {
+    getUserRole.mockResolvedValue("user");
+    subscriptionRows = [];
+    await expect(getModelAccessForUser(4)).resolves.toBe("free");
   });
 });
 

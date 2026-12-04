@@ -21,6 +21,7 @@ const getInferenceAllowanceForUser = vi.fn(async () => ({ usedRequests: 0 }));
 
 vi.mock("./db", () => ({
   hasActiveAccessForUser: vi.fn(async () => true),
+  getModelAccessForUser: vi.fn(async () => "pro"),
   claimDailyCreditForUser,
   claimPurchasedCreditForUser,
   claimSavingsCreditForUser,

@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { trpc } from "@/lib/trpc";
-import type { ChatModel } from "@shared/models";
+import { modelIsUnlocked, type ChatModel, type ModelAccessTier } from "@shared/models";
 import { ModelNameDisclaimer } from "@/components/ModelNameDisclaimer";
 
 function modelLabel(models: ChatModel[], id: string | undefined) {
@@ -36,11 +36,16 @@ export function ModelSelector({ chatId }: { chatId: string }) {
 
   const models = catalogue.data?.models ?? [];
   const current = catalogue.data?.current;
-  const isPaid = catalogue.data?.plan === "paid";
+  const access: ModelAccessTier =
+    catalogue.data?.plan === "paid"
+      ? "pro"
+      : catalogue.data?.plan === "plus"
+        ? "plus"
+        : "free";
   const busy = setModel.isPending;
 
   const choose = (model: ChatModel) => {
-    if (model.tier === "pro" && !isPaid) return;
+    if (!modelIsUnlocked(model.tier, access)) return;
     if (model.id === current) return;
     setModel.mutate({ chatId, model: model.id });
   };
@@ -56,7 +61,7 @@ export function ModelSelector({ chatId }: { chatId: string }) {
           <Loader2 className="size-3.5 animate-spin" />
         ) : (
           <>
-            {isPaid && current !== "nova-pro" && (
+            {access !== "free" && current !== "nova-pro" && (
               <Crown className="size-3.5 text-amber-500" />
             )}
             <span className="max-w-[9rem] truncate">
@@ -68,10 +73,14 @@ export function ModelSelector({ chatId }: { chatId: string }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="w-72">
         <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-          {isPaid ? "Nova Pro subscription active" : "Models"}
+          {access === "pro"
+            ? "Nova Pro subscription active"
+            : access === "plus"
+              ? "Nova Plus subscription active"
+              : "Models"}
         </DropdownMenuLabel>
         {models.map(model => {
-          const locked = model.tier === "pro" && !isPaid;
+          const locked = !modelIsUnlocked(model.tier, access);
           const selected = model.id === current;
           return (
             <DropdownMenuItem
@@ -93,9 +102,9 @@ export function ModelSelector({ chatId }: { chatId: string }) {
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
                   {model.label}
-                  {model.tier === "pro" && (
+                  {model.tier !== "free" && (
                     <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">
-                      Pro
+                      {model.tier === "plus" ? "Plus" : "Pro"}
                     </span>
                   )}
                 </span>
@@ -108,7 +117,7 @@ export function ModelSelector({ chatId }: { chatId: string }) {
         })}
         <DropdownMenuSeparator />
         <ModelNameDisclaimer />
-        {!isPaid && (
+        {access !== "pro" && (
           <>
             <DropdownMenuSeparator />
             <div className="px-2 py-2">

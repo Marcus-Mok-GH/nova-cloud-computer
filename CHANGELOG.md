@@ -1,3 +1,22 @@
+2026-12-04 - feat(models): add Gemini 4 Hydrogen on APInex's free record
+
+The chat catalogue gains a Plus-and-Pro slot, `gemini-4-hydrogen` (label
+"Gemini 4 Hydrogen"), upstreamed to APInex's OpenAI-compatible endpoint
+(https://api.apinex.bond/v1, `APINEX_API_KEY`) as `free/gemini-4-hydrogen` -
+their free-category record with 1M context, vision and tool calling. It is the
+first model that is neither free nor Pro-only, so `shared/models.ts` grows a
+`plus` tier plus a `modelIsUnlocked` / `modelUpgradeMessage` pair: the routers,
+the gateway send path and both model pickers now gate a Plus model on
+Plus-or-better while Pro models still need Pro. A new
+`getModelAccessForUser` resolves the effective level (operator and paid read
+Pro, Plus reads Plus). APInex receives no `reasoning_effort` field - their
+free catalogue publishes no supported-parameters list, and a rejected field is
+a permanent 400 that never falls back. Because of that, its effort selector
+offers `auto` alone - the trigger shows a fixed effort rather than a Low..Max
+menu of levels that would be stripped before the request left Nova, and the
+router stores auto for any deeper level posted against it. A transient APInex failure still
+degrades to the Pollinations primary under the same allowance claim.
+
 2026-12-02 - feat(landing): show the work a visitor would actually hand over
 
 The landing page argued that Nova is useful but never showed what to give it, so

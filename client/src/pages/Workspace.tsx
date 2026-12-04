@@ -1293,9 +1293,13 @@ export default function Workspace() {
             <PromptModelControls
               models={chatModels}
               // The effective plan drives the model lock: Pro access (a paid
-              // plan or a console-operator role) reads paid; Plus buys credits
-              // only, so it reads free here and never unlocks premium models.
-              plan={subscription.data?.proAccess ? "paid" : "free"}
+              // plan or a console-operator role) reads paid, an active Plus
+              // plan reads plus (it unlocks the Plus-tier models only).
+              plan={
+                subscription.data?.proAccess
+                  ? "paid"
+                  : (subscription.data?.plan ?? "free")
+              }
               selectedModelId={selectedModelId}
               selectedEffortId={selectedEffortId}
               onModelChange={handlePromptModelChange}

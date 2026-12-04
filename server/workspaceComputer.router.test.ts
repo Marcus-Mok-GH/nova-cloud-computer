@@ -12,6 +12,9 @@ vi.mock("./db", async () => {
   return {
   getDailyCreditStatusForUser: vi.fn(async () => ({ region: "global", creditDay: "2026-09-24", dailyCredits: 500, usedCredits: 0, remainingCredits: 500, creditValueCents: 1 })),
   getActiveCustomModelForUser: vi.fn(async () => null),
+  // chats.create resolves the model gate for every conversation, including
+  // the free default; this account holds no plan.
+  getModelAccessForUser: vi.fn(async () => "free"),
   createWorkspaceFolderForUser: vi.fn(async (ownerId: number, input: { name: string }) => { const item = { id: nextId++, ownerId, name: input.name }; folders.set(item.id, item); return item; }),
   updateWorkspaceFolderForUser: vi.fn(async (ownerId: number, id: number, input: { name?: string }) => { const item = folders.get(id); if (!item || item.ownerId !== ownerId) return undefined; const updated = { ...item, name: input.name ?? item.name }; folders.set(id, updated); return updated; }),
   deleteWorkspaceFolderForUser: vi.fn(async (ownerId: number, id: number) => folders.get(id)?.ownerId === ownerId && folders.delete(id)),

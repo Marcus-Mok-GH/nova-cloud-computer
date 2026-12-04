@@ -22,6 +22,8 @@ import {
   type EffortId,
   effortOptionsForModelId,
   FREE_CHAT_MODEL_ID,
+  modelIsUnlocked,
+  type ModelAccessTier,
 } from "@shared/models";
 import { ModelNameDisclaimer } from "@/components/ModelNameDisclaimer";
 
@@ -40,7 +42,7 @@ const TRIGGER_CLASS =
 type PromptModelControlsProps = {
   models: ChatModel[];
   /** The caller's plan; undefined while the subscription query is loading. */
-  plan?: "free" | "paid";
+  plan?: "free" | "plus" | "paid";
   selectedModelId: string;
   selectedEffortId: EffortId;
   onModelChange: (modelId: string) => void;
@@ -58,12 +60,16 @@ export function PromptModelControls({
   onEffortChange,
   disabled,
 }: PromptModelControlsProps) {
-  const isPaid = plan === "paid";
+  const access: ModelAccessTier =
+    plan === "paid" ? "pro" : plan === "plus" ? "plus" : "free";
   const selectedModel =
     models.find(model => model.id === selectedModelId) ??
     models.find(model => model.id === FREE_CHAT_MODEL_ID) ??
     models[0];
   const effortOptions = effortOptionsForModelId(selectedModelId);
+  // A model that takes no reasoning field offers auto alone; the trigger then
+  // shows the fixed depth instead of a menu of levels that never reach it.
+  const effortIsFixed = effortOptions.length <= 1;
 
   return (
     <div className="flex min-w-0 items-center gap-2">
@@ -74,7 +80,7 @@ export function PromptModelControls({
           aria-label="Choose model"
           className={TRIGGER_CLASS}
         >
-          {isPaid && selectedModel?.id !== FREE_CHAT_MODEL_ID && (
+          {access !== "free" && selectedModel?.id !== FREE_CHAT_MODEL_ID && (
             <Crown className="size-3.5 text-amber-500" />
           )}
           <span className="max-w-[8rem] min-w-0 truncate">
@@ -84,10 +90,14 @@ export function PromptModelControls({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="w-72">
           <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            {isPaid ? "Nova Pro subscription active" : "Models"}
+            {access === "pro"
+              ? "Nova Pro subscription active"
+              : access === "plus"
+                ? "Nova Plus subscription active"
+                : "Models"}
           </DropdownMenuLabel>
           {models.map(model => {
-            const locked = model.tier === "pro" && !isPaid;
+            const locked = !modelIsUnlocked(model.tier, access);
             const selected = model.id === selectedModel.id;
             return (
               <DropdownMenuItem
@@ -109,9 +119,9 @@ export function PromptModelControls({
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
                     {model.label}
-                    {model.tier === "pro" && (
+                    {model.tier !== "free" && (
                       <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">
-                        Pro
+                        {model.tier === "plus" ? "Plus" : "Pro"}
                       </span>
                     )}
                   </span>
@@ -124,7 +134,7 @@ export function PromptModelControls({
           })}
           <DropdownMenuSeparator />
           <ModelNameDisclaimer />
-          {!isPaid && (
+          {access !== "pro" && (
             <>
               <DropdownMenuSeparator />
               <div className="px-2 py-2">
@@ -149,45 +159,56 @@ export function PromptModelControls({
       </DropdownMenu>
 
       {/* Effort selector - the deep-thinking level for the chosen model */}
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          disabled={disabled}
-          aria-label="Choose effort"
-          className={TRIGGER_CLASS}
+      {effortIsFixed ? (
+        <span
+          aria-label="Effort fixed"
+          title={`${selectedModel?.label ?? "This model"} has no deep-thinking effort setting.`}
+          className={`${TRIGGER_CLASS} cursor-default hover:bg-transparent dark:hover:bg-transparent`}
         >
           <Gauge className="size-4 text-muted-foreground" />
           <span>{EFFORT_LABELS[selectedEffortId] ?? "Auto"}</span>
-          <ChevronDown className="size-3.5 opacity-60" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="top" className="w-44">
-          <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Effort - {selectedModel?.label ?? "model"}
-          </DropdownMenuLabel>
-          {effortOptions.map(option => {
-            const selected = option === selectedEffortId;
-            return (
-              <DropdownMenuItem
-                key={option}
-                disabled={disabled}
-                onSelect={event => {
-                  event.preventDefault();
-                  onEffortChange(option);
-                }}
-                className="flex items-center gap-2 py-1.5"
-              >
-                <span className="grid size-4 shrink-0 place-items-center">
-                  {selected ? (
-                    <Check className="size-4 text-primary" />
-                  ) : null}
-                </span>
-                <span className="text-sm font-medium text-foreground">
-                  {EFFORT_LABELS[option]}
-                </span>
-              </DropdownMenuItem>
-            );
-          })}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </span>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            disabled={disabled}
+            aria-label="Choose effort"
+            className={TRIGGER_CLASS}
+          >
+            <Gauge className="size-4 text-muted-foreground" />
+            <span>{EFFORT_LABELS[selectedEffortId] ?? "Auto"}</span>
+            <ChevronDown className="size-3.5 opacity-60" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" side="top" className="w-44">
+            <DropdownMenuLabel className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+              Effort - {selectedModel?.label ?? "model"}
+            </DropdownMenuLabel>
+            {effortOptions.map(option => {
+              const selected = option === selectedEffortId;
+              return (
+                <DropdownMenuItem
+                  key={option}
+                  disabled={disabled}
+                  onSelect={event => {
+                    event.preventDefault();
+                    onEffortChange(option);
+                  }}
+                  className="flex items-center gap-2 py-1.5"
+                >
+                  <span className="grid size-4 shrink-0 place-items-center">
+                    {selected ? (
+                      <Check className="size-4 text-primary" />
+                    ) : null}
+                  </span>
+                  <span className="text-sm font-medium text-foreground">
+                    {EFFORT_LABELS[option]}
+                  </span>
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }

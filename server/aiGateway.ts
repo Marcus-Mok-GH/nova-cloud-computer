@@ -4,15 +4,15 @@ import {
   claimPurchasedCreditForUser,
   claimSavingsCreditForUser,
   getInferenceAllowanceForUser,
+  getModelAccessForUser,
   hasActiveAccessForUser,
-  hasProAccessForUser,
   settleDailyCreditUsageForUser,
   settleSavingsUsageForUser,
 } from "./db";
 import { calculateInferenceCredits } from "./credits";
 import { createSseLineFramer, sseDataPayload } from "./sse";
 import { classifyRequestEffort, lastUserText } from "./requestEffort";
-import { getChatModelById } from "@shared/models";
+import { getChatModelById, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
 
 const MAX_CONFIGURED_REQUESTS = 1000;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -127,6 +127,15 @@ const POLLINATIONS_API_BASE_URL = "https://gen.pollinations.ai/v1";
  */
 const COARENA_API_BASE_URL = "https://coarena.ai/api/v1";
 const COARENA_MODELS = new Set(["gemini-3-8-flash", "gpt-6-luna"]);
+/**
+ * APInex's OpenAI-compatible endpoint: the upstream for the Plus-and-Pro
+ * Gemini 4 Hydrogen slot (see shared/models.ts). Like Coarena, only the model
+ * ids named here leave the Pollinations gateway; routing reads each request's
+ * own body, so a Pollinations fallback hop behind an APInex model crosses back
+ * automatically.
+ */
+const APINEX_API_BASE_URL = "https://api.apinex.bond/v1";
+const APINEX_MODELS = new Set(["free/gemini-4-hydrogen"]);
 
 /** The primary model Nova's built-in gateway serves. */
 export const POLLINATIONS_CHAT_MODEL = "openai/gpt-6-luna";
@@ -207,6 +216,12 @@ function coarenaToken() {
   return token && token.length >= 16 ? token : undefined;
 }
 
+/** The APInex credential (`sk-apx…`); shorter values are placeholders. */
+function apinexToken() {
+  const token = process.env.APINEX_API_KEY?.trim();
+  return token && token.length >= 16 ? token : undefined;
+}
+
 /** Validates an https base URL, returning it without a trailing slash (or undefined). */
 function httpsBaseUrl(raw: string) {
   try {
@@ -254,6 +269,15 @@ function providerEndpointFor(model: string | undefined) {
         "configuration"
       );
     return { baseUrl: COARENA_API_BASE_URL, token };
+  }
+  if (model && APINEX_MODELS.has(model)) {
+    const token = apinexToken();
+    if (!token)
+      throw new AiGatewayClientError(
+        "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
+        "configuration"
+      );
+    return { baseUrl: APINEX_API_BASE_URL, token };
   }
   const baseUrl = configuredGatewayUrl();
   const token = configuredGatewayToken();
@@ -552,6 +576,10 @@ export function reasoningParamsForModel(
 ): Record<string, unknown> {
   const selected = (effort ?? "").trim().toLowerCase();
   const isAuto = !selected || selected === "auto";
+  // APInex's free catalogue publishes no supported-parameters list, and a
+  // rejected field is a permanent 400 that never falls back, so its models
+  // get the bare OpenAI-compatible body until the provider documents one.
+  if (APINEX_MODELS.has(modelId.trim())) return {};
   // The id may carry a provider prefix on the wire (the built-in fallback
   // is sent as "z-ai/glm-5.3-flash"), so match the family after it.
   const match = /^(?:[a-z0-9._-]+\/)?glm-(\d+)(?:\.(\d+))?/i.exec(modelId.trim());
@@ -1288,16 +1316,18 @@ export async function chatWithAiGateway(
   } = {}
 ): Promise<GatewayChatResult> {
   await assertActiveAccess(ownerId);
-  // Premium models are a Pro feature, and this check runs on the send path
-  // so a model id can never be smuggled past the composer's own gate. Pro
-  // access means a paid plan or a console-operator role; the free model (or
-  // an id the catalogue does not know) falls through to the built-in chain,
-  // which is exactly what `nova-pro` means.
+  // Premium models are a paid-tier feature, and this check runs on the send
+  // path so a model id can never be smuggled past the composer's own gate.
+  // The tier decides what to ask for: a Plus model needs Plus or Pro, a Pro
+  // model needs Pro (a paid plan or a console-operator role). The free model
+  // (or an id the catalogue does not know) falls through to the built-in
+  // chain, which is exactly what `nova-pro` means.
   const selectedModel = getChatModelById(options.model);
-  if (selectedModel && selectedModel.tier === "pro") {
-    if (!(await hasProAccessForUser(ownerId))) {
+  if (selectedModel && selectedModel.tier !== "free") {
+    const access = await getModelAccessForUser(ownerId);
+    if (!modelIsUnlocked(selectedModel.tier, access)) {
       throw new AiGatewayClientError(
-        "Premium models require Nova Pro access. Upgrade to switch models, or keep using the free Nova Lite model.",
+        `${modelUpgradeMessage(selectedModel.tier)} Or keep using the free Nova Lite model.`,
         "client_error"
       );
     }

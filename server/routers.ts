@@ -66,6 +66,7 @@ import {
   getSubscriptionForUser,
   getFreeTrialEndsAtForUser,
   hasProAccessForUser,
+  getModelAccessForUser,
   hasActiveAccessForUser,
   getCreditTopUpBalanceForUser,
   getCreditSavingsOverviewForUser,
@@ -74,7 +75,7 @@ import {
   setWhopCheckoutConfigIdForUser,
   activatePriorityWindowForUser } from "./db";
 import { PROCESS_STALE_AFTER_MS } from "./runningProcesses";
-import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";import { CHAT_EFFORT_OPTIONS, EffortId, FREE_CHAT_MODEL_ID, getChatModelById, getChatModels, effortOptionsForModelId } from "@shared/models";
+import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";import { CHAT_EFFORT_OPTIONS, EffortId, FREE_CHAT_MODEL_ID, getChatModelById, getChatModels, effortOptionsForModelId, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
 import { PAID_PLAN_CURRENCY, PAID_PLAN_PRICE_CENTS } from "./credits";
 import {
   CREDIT_TOPUP_CURRENCY,
@@ -161,11 +162,13 @@ async function resolveChatModelAndEffort(
   if (!catalogueEntry) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "That model is not available." });
   }
-  if (catalogueEntry.tier === "pro") {
-    // Pro models need Pro access: a paid plan or a console-operator role.
-    if (!(await hasProAccessForUser(ownerId))) {
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Upgrade to Nova Pro to use this model." });
-    }
+  // Paid tiers are not all alike: a Plus model needs Plus or Pro access, a
+  // Pro model needs Pro (a paid plan or a console-operator role).
+  if (!modelIsUnlocked(catalogueEntry.tier, await getModelAccessForUser(ownerId))) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: modelUpgradeMessage(catalogueEntry.tier),
+    });
   }
   // The effort must be a gateway-known level the chosen model actually offers;
   // anything else (or a deeper level on an auto-only model) falls back to auto.
@@ -973,9 +976,15 @@ export const appRouter = router({
       if (!chat) throwIfNotFound(chat, "conversation");
       // The effective plan, not the raw subscription: a console operator
       // reads "paid" through the Admin tier, so the composer's lock always
-      // matches what the server will allow.
-      const proAccess = await hasProAccessForUser(ctx.user.id);
-      return { models: getChatModels(), current: chat.model ?? FREE_CHAT_MODEL_ID, effort: chat.effort ?? "auto", plan: proAccess ? "paid" : "free" };
+      // matches what the server will allow. A Plus account reads "plus" and
+      // unlocks only the Plus models.
+      const modelAccess = await getModelAccessForUser(ctx.user.id);
+      return {
+        models: getChatModels(),
+        current: chat.model ?? FREE_CHAT_MODEL_ID,
+        effort: chat.effort ?? "auto",
+        plan: modelAccess === "pro" ? ("paid" as const) : modelAccess,
+      };
     }),
     /**
      * Sets the chat's model. Premium ids are gated on Pro access here as
@@ -990,8 +999,11 @@ export const appRouter = router({
       if (!catalogueEntry) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "That model is not available." });
       }
-      if (catalogueEntry.tier === "pro" && !(await hasProAccessForUser(ctx.user.id))) {
-        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Upgrade to Nova Pro to use this model." });
+      if (!modelIsUnlocked(catalogueEntry.tier, await getModelAccessForUser(ctx.user.id))) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: modelUpgradeMessage(catalogueEntry.tier),
+        });
       }
       const stored = modelId === FREE_CHAT_MODEL_ID ? null : modelId;
       const updated = await setChatModelForUser(ctx.user.id, input.chatId, stored);

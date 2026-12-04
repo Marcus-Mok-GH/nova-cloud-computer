@@ -11,14 +11,23 @@
  * `DEFAULT_CHAT_MODELS`), so a deployment can match its gateway's catalogue
  * without a code change.
  */
-export type ChatModelTier = "free" | "pro";
+export type ChatModelTier = "free" | "plus" | "pro";
+
+/**
+ * The plan level an account holds, as far as model access goes. `plus` and
+ * `paid` both unlock Plus models; only `pro` (a paid plan or a
+ * console-operator role) unlocks Pro ones.
+ */
+export type ModelAccessTier = "free" | "plus" | "pro";
 
 /**
  * The deep-thinking effort levels a model can expose. `auto` is always
- * present: it resolves from the request text at send time. Every route Nova
- * sends to honours `reasoning_effort` (each Pollinations id lists it in
+ * present: it resolves from the request text at send time. Pollinations and
+ * Coarena honour `reasoning_effort` (each Pollinations id lists it in
  * supported_parameters; both Coarena entries probed live 2026-11-15), so a
- * picked level is sent rather than stripped.
+ * picked level is sent rather than stripped. A route that documents no
+ * reasoning field (APInex) offers `auto` only, so the picker never promises
+ * a depth that is stripped before the request leaves Nova.
  */
 export type EffortId = "auto" | "low" | "medium" | "high" | "max";
 
@@ -41,9 +50,9 @@ export type ChatModel = {
   upstreamModel?: string;
   /**
    * The effort levels this model's selector offers, dynamically per model.
-   * Always includes `"auto"`. Every model carries the full depth range - the
-   * gateway sends an explicit level to the route serving the model, mapped
-   * to that route's own value name, so no mode is stripped on the way out.
+   * Always includes `"auto"`. A route that honours `reasoning_effort` carries
+   * the full depth range, mapped to that route's own value name on the way
+   * out; a route that takes no reasoning field carries `auto` alone.
    */
   efforts: EffortId[];
 };
@@ -57,8 +66,15 @@ export const FREE_CHAT_MODEL_ID = "nova-pro";
 export const NOVA_MODEL_NAME_DISCLAIMER =
   "Nova Lite and Nova Ultra are Nova Cloud Computer model names; they have no association with Amazon's Nova foundation models.";
 
-/** The full depth range every model exposes. */
+/** The full depth range a reasoning-capable route exposes. */
 const NOVA_EFFORTS: EffortId[] = ["auto", "low", "medium", "high", "max"];
+/**
+ * The only effort a route with no reasoning field can advertise. APInex's
+ * free catalogue publishes no supported-parameters list and a rejected field
+ * is a permanent 400, so the gateway sends those models none (see
+ * `reasoningParamsForModel`) - offering low..max would do nothing.
+ */
+const AUTO_ONLY_EFFORTS: EffortId[] = ["auto"];
 
 /** Module-level so normalising a catalogue allocates one Set, not one per model. */
 const KNOWN_EFFORTS: ReadonlySet<string> = new Set(CHAT_EFFORT_OPTIONS);
@@ -99,6 +115,16 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     efforts: NOVA_EFFORTS,
   },
   {
+    id: "gemini-4-hydrogen",
+    label: "Gemini 4 Hydrogen",
+    description:
+      "Google's Gemini 4 Hydrogen - a 1M-token context with vision and tool calling, free on APInex.",
+    tier: "plus",
+    upstreamModel: "free/gemini-4-hydrogen",
+    // APInex receives no reasoning field, so no deeper level can take effect.
+    efforts: AUTO_ONLY_EFFORTS,
+  },
+  {
     id: "gpt-6-luna",
     label: "GPT-6 Luna",
     description: "OpenAI's GPT-6 Luna - fast, strong coding and reasoning.",
@@ -117,7 +143,7 @@ function isChatModel(value: unknown): value is ChatModel {
     candidate.id.length <= 64 &&
     typeof candidate.label === "string" &&
     typeof candidate.description === "string" &&
-    (candidate.tier === "free" || candidate.tier === "pro") &&
+    (candidate.tier === "free" || candidate.tier === "plus" || candidate.tier === "pro") &&
     (candidate.upstreamModel === undefined ||
       (typeof candidate.upstreamModel === "string" && candidate.upstreamModel.length > 0))
   );
@@ -233,4 +259,22 @@ export function effortOptionsForModelId(modelId: string | null | undefined, mode
 /** The catalogue's default selection: the free built-in model. */
 export function getDefaultChatModel(models: ChatModel[] = getChatModels()) {
   return models.find(model => model.id === FREE_CHAT_MODEL_ID) ?? models[0];
+}
+
+/**
+ * Whether an account at `access` may use a model of this tier. Free models
+ * are open to everyone, Plus models need an active Plus or paid plan, and
+ * Pro models need Pro access (a paid plan or a console-operator role).
+ */
+export function modelIsUnlocked(tier: ChatModelTier, access: ModelAccessTier): boolean {
+  if (tier === "free") return true;
+  if (tier === "plus") return access === "plus" || access === "pro";
+  return access === "pro";
+}
+
+/** The upgrade a locked model asks for, named for the plan that unlocks it. */
+export function modelUpgradeMessage(tier: ChatModelTier): string {
+  return tier === "plus"
+    ? "Upgrade to Nova Plus or Pro to use this model."
+    : "Upgrade to Nova Pro to use this model.";
 }

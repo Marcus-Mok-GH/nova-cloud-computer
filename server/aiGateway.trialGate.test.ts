@@ -18,6 +18,7 @@ vi.mock("./db", () => ({
   getInferenceAllowanceForUser: vi.fn(async () => ({ usedRequests: 0 })),
   claimInferenceRequestForUser: vi.fn(async () => ({ usedRequests: 1 })),
   hasProAccessForUser: vi.fn(async () => false),
+  getModelAccessForUser: vi.fn(async () => "pro"),
   hasActiveAccessForUser,
 }));
 

@@ -23,6 +23,30 @@ function renderControls() {
 }
 
 describe("PromptModelControls", () => {
+  it("shows a fixed effort instead of a menu on an auto-only model", () => {
+    const html = renderToStaticMarkup(
+      <PromptModelControls
+        models={
+          [
+            {
+              id: "gemini-4-hydrogen",
+              label: "Gemini 4 Hydrogen",
+              tier: "plus",
+            },
+          ] as unknown as ChatModel[]
+        }
+        plan="plus"
+        selectedModelId="gemini-4-hydrogen"
+        selectedEffortId="auto"
+        onModelChange={() => {}}
+        onEffortChange={() => {}}
+      />
+    );
+    // No dropdown promises Low..Max on a model that never receives an effort.
+    expect(html).not.toContain('aria-label="Choose effort"');
+    expect(html).toContain('aria-label="Effort fixed"');
+  });
+
   it("caps a long model label with truncation instead of letting it stretch", () => {
     const html = renderControls();
     // The label span: growth capped at 8rem, shrinkable, ellipsized.

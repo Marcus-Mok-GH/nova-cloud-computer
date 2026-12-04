@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./db", () => ({
   hasActiveAccessForUser: vi.fn(async () => true),
+  getModelAccessForUser: vi.fn(async () => "pro"),
   claimDailyCreditForUser: vi.fn(async () => ({ usedCredits: 1, allocatedCredits: 500 })),
   settleDailyCreditUsageForUser: vi.fn(async () => undefined),
   getActiveCustomModelForUser: vi.fn(async () => null),
@@ -533,6 +534,9 @@ describe("AI gateway chat stream handling", () => {
     expect(reasoningParamsForModel("gpt-6-luna", "max")).toEqual({
       reasoning_effort: "xhigh",
     });
+    // APInex's free record publishes no reasoning parameters, so nothing is
+    // sent; an undocumented field would be a permanent 400 there.
+    expect(reasoningParamsForModel("free/gemini-4-hydrogen", "max")).toEqual({});
   });
 
   it("abandons a wedged streamed primary after the header timeout and falls back", async () => {

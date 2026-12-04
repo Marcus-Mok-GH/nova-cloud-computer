@@ -170,13 +170,12 @@ export async function getSubscriptionForUser(ownerId: number): Promise<Subscript
 /**
  * Whether the owner may use every Nova Pro feature right now: an active
  * paid plan, or a console-operator role. Operators hold the Admin tier, so
- * Pro features unlock for them regardless of their subscription. This is
- * the feature gate; Plus deliberately does not count - it buys credits only.
+ * Pro features unlock for them regardless of their subscription.
+ * `getModelAccessForUser` is the canonical tier resolver; this gate
+ * delegates to it for a single source of truth.
  */
 export async function hasProAccessForUser(ownerId: number) {
-  const role = await getUserRole(ownerId);
-  if (role === "admin" || role === "developer") return true;
-  return (await getSubscriptionForUser(ownerId)).plan === "paid";
+  return (await getModelAccessForUser(ownerId)) === "pro";
 }
 
 /**

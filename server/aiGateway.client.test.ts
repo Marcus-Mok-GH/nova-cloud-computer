@@ -344,12 +344,20 @@ describe("AI gateway client", () => {
     getModelAccess.mockResolvedValueOnce("free");
     await expect(
       chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-4-hydrogen" })
-    ).rejects.toMatchObject({ kind: "client_error" });
+    ).rejects.toMatchObject({
+      kind: "client_error",
+      // A Plus model asks for either plan.
+      message: expect.stringContaining("Upgrade to Nova Plus or Pro"),
+    });
 
     getModelAccess.mockResolvedValueOnce("plus");
     await expect(
       chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "nova-ultra" })
-    ).rejects.toMatchObject({ kind: "client_error" });
+    ).rejects.toMatchObject({
+      kind: "client_error",
+      // A Pro model must not suggest Plus, which would leave it locked.
+      message: expect.stringContaining("Upgrade to Nova Pro to use this model."),
+    });
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 

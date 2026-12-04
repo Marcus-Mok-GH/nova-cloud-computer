@@ -12,7 +12,7 @@ import {
 import { calculateInferenceCredits } from "./credits";
 import { createSseLineFramer, sseDataPayload } from "./sse";
 import { classifyRequestEffort, lastUserText } from "./requestEffort";
-import { getChatModelById, modelIsUnlocked } from "@shared/models";
+import { getChatModelById, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
 
 const MAX_CONFIGURED_REQUESTS = 1000;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -1316,17 +1316,18 @@ export async function chatWithAiGateway(
   } = {}
 ): Promise<GatewayChatResult> {
   await assertActiveAccess(ownerId);
-  // Premium models are a Pro feature, and this check runs on the send path
-  // so a model id can never be smuggled past the composer's own gate. Pro
-  // access means a paid plan or a console-operator role; the free model (or
-  // an id the catalogue does not know) falls through to the built-in chain,
-  // which is exactly what `nova-pro` means.
+  // Premium models are a paid-tier feature, and this check runs on the send
+  // path so a model id can never be smuggled past the composer's own gate.
+  // The tier decides what to ask for: a Plus model needs Plus or Pro, a Pro
+  // model needs Pro (a paid plan or a console-operator role). The free model
+  // (or an id the catalogue does not know) falls through to the built-in
+  // chain, which is exactly what `nova-pro` means.
   const selectedModel = getChatModelById(options.model);
   if (selectedModel && selectedModel.tier !== "free") {
     const access = await getModelAccessForUser(ownerId);
     if (!modelIsUnlocked(selectedModel.tier, access)) {
       throw new AiGatewayClientError(
-        "Premium models require Nova Plus or Pro access. Upgrade to switch models, or keep using the free Nova Lite model.",
+        `${modelUpgradeMessage(selectedModel.tier)} Or keep using the free Nova Lite model.`,
         "client_error"
       );
     }

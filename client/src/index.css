@@ -143,26 +143,32 @@
 
 /* Leafy palette — fresh green surfaces with leafy green accents. */
 [data-theme="leafy"] {
-  --background: oklch(0.97 0.018 145);
+  /* Recolor the brand accent tokens so the landing page's dark stage,
+     tabs, trust dots and footer follow the leafy palette. */
+  --nova-sunrise: oklch(0.62 0.16 145);
+  --nova-ember: oklch(0.5 0.15 145);
+  --nova-ember-strong: oklch(0.42 0.15 145);
+  --nova-glow: oklch(0.85 0.06 145);
+  --background: oklch(0.96 0.03 145);
   --foreground: oklch(0.24 0.04 145);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.24 0.04 145);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.24 0.04 145);
-  --primary: oklch(0.5 0.15 145);
+  --primary: oklch(0.48 0.17 145);
   --primary-foreground: oklch(0.98 0.01 145);
-  --secondary: oklch(0.94 0.025 145);
+  --secondary: oklch(0.93 0.04 145);
   --secondary-foreground: oklch(0.3 0.05 145);
-  --muted: oklch(0.94 0.025 145);
+  --muted: oklch(0.93 0.04 145);
   --muted-foreground: oklch(0.42 0.06 145);
-  --accent: oklch(0.9 0.04 145);
+  --accent: oklch(0.9 0.06 145);
   --accent-foreground: oklch(0.3 0.08 145);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.88 0.03 145);
+  --border: oklch(0.87 0.045 145);
   --input: oklch(0.85 0.035 145);
   --ring: oklch(0.5 0.15 145);
-  --surface: oklch(0.94 0.025 145);
+  --surface: oklch(0.93 0.04 145);
   --nova-success-fg: oklch(0.5 0.15 145);
   --nova-warning-fg: oklch(0.64 0.1183 75.9);
   --nova-info-fg: oklch(0.571 0.0756 250.5);
@@ -310,6 +316,10 @@ a,
 [data-theme="midnight"] .landing-shell {
   --landing-ink: var(--nova-sunrise);
   --landing-surface: var(--nova-night-card);
+}
+[data-theme="leafy"] .landing-shell {
+  --landing-ink: oklch(0.42 0.15 145);
+  --landing-surface: oklch(0.94 0.03 145);
 }
 .landing-shell h1,
 .landing-shell h2 {
@@ -1231,6 +1241,9 @@ html.reveals-ready .is-revealed {
 .dark .ios-accent,
 [data-theme="midnight"] .ios-accent {
   color: var(--nova-sunrise);
+}
+[data-theme="leafy"] .ios-accent {
+  color: oklch(0.48 0.17 145);
 }
 .ios-fill {
   background: #e9e9eb;

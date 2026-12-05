@@ -141,7 +141,7 @@ Key configuration (see `server/_core/env.ts`). Set these as Vercel Production va
 | `WHOP_API_KEY`               | Server-only Whop company API key (`whop_...`); enables Pro subscription and priority checkout |
 | `WHOP_PLAN_ID`               | Whop plan/variant id Pro checkout is pinned to; unset disables self-serve upgrades |
 | `WHOP_PRIORITY_PLAN_ID`      | Whop one-time plan/variant id for S$4.99 priority checkout (`plan_…`); unset disables priority purchases |
-| _(usage tiers)_              | No extra env var. Plus (1.5x usage) and Pro (2x usage) reuse `WHOP_PLUS_PLAN_ID`/`WHOP_PLAN_ID`; prices are derived from the multiplier ladder in `server/credits.ts`. |
+| _(usage tiers)_              | No extra env var. Plus (1.5x usage) and Pro (2x usage) reuse `WHOP_PLUS_PLAN_ID`/`WHOP_PLAN_ID`; derived prices from `server/credits.ts` apply only to inline checkout when these are unset. Pinned plans charge their configured Whop price, so keep the pinned plan amount in sync with the ladder (S$9.98 for Pro). |
 | `WHOP_WEBHOOK_SECRET`        | Whop webhook signing secret (`ws_...`); required to verify payment and membership webhooks |
 | `WHOP_PORTAL_URL`            | Optional Whop customer portal URL surfaced in billing settings                  |
 | `NOVA_WEB_APP_URL`           | Public app URL used as checkout success/cancel target; defaults to `https://novacloud.computer` |

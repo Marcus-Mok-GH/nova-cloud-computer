@@ -64,6 +64,7 @@ import {
   getPriorityStatusForUser,
   getSubscriptionForUser,
   getFreeTrialEndsAtForUser,
+  getUserRole,
   hasProAccessForUser,
   getModelAccessForUser,
   hasActiveAccessForUser,
@@ -438,7 +439,19 @@ export const appRouter = router({
         getFreeTrialEndsAtForUser(ctx.user.id),
         hasActiveAccessForUser(ctx.user.id),
       ]);
-      const effectivePlan = proAccess && subscription.plan === "free" ? "paid" : subscription.plan;
+      // The usage tier follows the role-aware entitlement policy, not the
+      // raw subscription: an admin on the free plan gets the elevated 1.5x
+      // allowance, and a developer is unlimited. Model access (proAccess)
+      // stays a separate concern.
+      const role = await getUserRole(ctx.user.id);
+      const effectivePlan =
+        role === "developer"
+          ? (subscription.plan === "free" ? "paid" : subscription.plan)
+          : role === "admin" && subscription.plan === "free"
+            ? "plus"
+            : proAccess && subscription.plan === "free"
+              ? "paid"
+              : subscription.plan;
       return {
         plan: subscription.plan,
         /**

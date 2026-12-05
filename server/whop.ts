@@ -586,6 +586,21 @@ export async function handleWhopWebhook(
     return { handled: false, reason: `ignored-event:${event.type}` };
   }
 
+  // Legacy credit top-ups are retired: a membership event for one grants
+  // nothing. Acknowledge and log so Whop stops retrying without touching
+  // subscription state.
+  if (isLegacyCreditTopUp(event.data)) {
+    const membershipId =
+      typeof event.data.id === "string" ? event.data.id : null;
+    await recordWhopWebhookEvent(event.id, event.type, membershipId);
+    console.error(
+      "[Whop] Legacy credit top-up membership received after top-ups were retired",
+      event.type,
+      membershipId
+    );
+    return { handled: false, reason: "credit-topups-retired" };
+  }
+
   if (isPriorityProduct(event.data)) {
     // One-time priority memberships must never flip the Nova Pro subscription.
     if (

@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { dailyCredits, inferenceAllowances, userSubscriptions, users, whopWebhookEvents } from "../../drizzle/schema";
-import { CREDIT_VALUE_CENTS, DEFAULT_CREDIT_REGION, DEFAULT_DAILY_CREDITS, FREE_TRIAL_DAYS, USAGE_PLAN_MULTIPLIERS, dailyCreditClaimAllowed, getCreditDay, getDailyCreditPolicyForAccount, getUsageResetAt, type InferenceTokenUsage, type PlanTier } from "../credits";
+import { BASE_DAILY_USAGE_UNITS, CREDIT_VALUE_CENTS, DEFAULT_CREDIT_REGION, DEFAULT_DAILY_CREDITS, FREE_TRIAL_DAYS, USAGE_PLAN_MULTIPLIERS, dailyCreditClaimAllowed, getCreditDay, getDailyCreditPolicyForAccount, getUsageResetAt, type InferenceTokenUsage, type PlanTier } from "../credits";
 import { isDisposableEmail } from "@shared/disposableEmail";
 import type { ModelAccessTier } from "@shared/models";
 import { requireDb } from "./core";
@@ -43,7 +43,8 @@ export async function claimInferenceRequestForUser(ownerId: number, maxRequests:
 
 export async function getDailyCreditStatusForUser(ownerId: number) {
   const db = await requireDb();
-  const creditDay = getCreditDay();
+  const now = new Date();
+  const creditDay = getCreditDay(now);
   const [row] = await db.select().from(dailyCredits)
     .where(and(eq(dailyCredits.ownerId, ownerId), eq(dailyCredits.creditDay, creditDay)))
     .limit(1);
@@ -63,7 +64,7 @@ export async function getDailyCreditStatusForUser(ownerId: number) {
     region: policy.region,
     creditDay,
     plan,
-    multiplier: USAGE_PLAN_MULTIPLIERS[plan],
+    multiplier: policy.unlimited ? null : dailyCreditsTotal === null ? USAGE_PLAN_MULTIPLIERS[plan] : Math.round((dailyCreditsTotal / BASE_DAILY_USAGE_UNITS) * 10) / 10,
     unlimited: policy.unlimited,
     dailyCredits: dailyCreditsTotal,
     usedCredits,
@@ -72,7 +73,7 @@ export async function getDailyCreditStatusForUser(ownerId: number) {
     usageLimitUnits: dailyCreditsTotal,
     usageUsedUnits: usedCredits,
     usagePercent,
-    resetsAt: getUsageResetAt().toISOString(),
+    resetsAt: getUsageResetAt(now).toISOString(),
     inputTokens: Number(row?.inputTokens ?? 0),
     outputTokens: Number(row?.outputTokens ?? 0),
     remainingCredits: dailyCreditsTotal === null ? null : Math.max(0, dailyCreditsTotal - usedCredits),

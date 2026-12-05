@@ -126,6 +126,7 @@ function UsagePanel() {
   const usage = trpc.usage.status.useQuery(undefined, { retry: false });
   const data = usage.data;
   const percent = data?.usagePercent;
+  const isDisabled = data != null && data.usageLimitUnits === 0 && !data.unlimited;
   const resetTime = data?.resetsAt
     ? new Date(data.resetsAt).toLocaleTimeString(locale, {
         timeZone: "UTC",
@@ -139,7 +140,21 @@ function UsagePanel() {
       <p className="text-[10px] font-bold uppercase tracking-[.14em] text-muted-foreground">
         {t("billing.usage.title")}
       </p>
-      {data?.unlimited ? (
+      {usage.isError && !data ? (
+        <>
+          <p className="mt-2 text-xs text-muted-foreground">
+            {t("billing.usage.error")}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-3"
+            onClick={() => usage.refetch()}
+          >
+            {t("common.tryAgain")}
+          </Button>
+        </>
+      ) : data?.unlimited ? (
         <>
           <p className="mt-1 flex items-center gap-2 text-lg font-bold">
             <Activity className="size-4 text-primary" />
@@ -147,6 +162,16 @@ function UsagePanel() {
           </p>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
             {t("billing.usage.unlimitedBody")}
+          </p>
+        </>
+      ) : isDisabled ? (
+        <>
+          <p className="mt-1 flex items-center gap-2 text-lg font-bold">
+            <Activity className="size-4 text-primary" />
+            {t("billing.usage.disabled")}
+          </p>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            {t("billing.usage.disabledBody")}
           </p>
         </>
       ) : data ? (

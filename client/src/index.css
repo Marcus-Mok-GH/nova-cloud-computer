@@ -172,12 +172,6 @@
   --owner-vm: oklch(0.6 0.19 20);
 }
 
-/* Tint the brand mark to the leafy accent so the logo follows the theme. */
-[data-theme="leafy"] img[src*="logo-96.png"],
-[data-theme="leafy"] img[src*="logo-dark-96.png"] {
-  filter: hue-rotate(95deg) saturate(1.15);
-}
-
 /* Dark palette — warm charcoal, with the accent stepped up to sunrise
    because ember goes muddy on dark. */
 .dark,

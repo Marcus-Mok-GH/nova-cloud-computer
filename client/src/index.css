@@ -303,6 +303,17 @@ a,
   -webkit-overflow-scrolling: touch;
 }
 
+/* Leafy theme swaps the brand mark for a dedicated green asset. */
+.nova-logo-leafy {
+  display: none;
+}
+[data-theme="leafy"] .nova-logo-default {
+  display: none !important;
+}
+[data-theme="leafy"] .nova-logo-leafy {
+  display: inline-block;
+}
+
 /* ---------------- Landing page ----------------
    One editorial system: paper and ink, one ember accent, a dark product
    stage, and hairline rules instead of card stacks. Everything is theme-keyed

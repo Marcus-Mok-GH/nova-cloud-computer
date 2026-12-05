@@ -4,6 +4,7 @@ import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useTheme } from "@/contexts/ThemeContext";
 import { cn } from "@/lib/utils";
+import NovaLogo from "@/components/NovaLogo";
 import { NOVA_PUBLIC_APP_URL } from "@shared/const";
 
 const curlExample = [
@@ -274,7 +275,7 @@ export default function ApiDocs() {
       <header className="sticky top-0 z-40 border-b border-[var(--border)]/90 bg-[var(--card)]/95 backdrop-blur dark:border-white/10 dark:bg-[var(--background)]/95">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-5 sm:h-[70px] sm:gap-5 sm:px-8">
           <a href="/" className="flex items-center gap-2.5" aria-label="Nova home">
-            <><img src="/logo-96.png" alt="" width="27" height="27" className="rounded-[7px] dark:hidden" /><img src="/logo-dark-96.png" alt="" width="27" height="27" className="hidden rounded-[7px] dark:block" /></>
+            <NovaLogo size={27} className="rounded-[7px]" ariaHidden />
             <span className="text-[17px] font-bold tracking-[-0.02em]">Nova</span>
             <span className="hidden border-s border-[var(--border)] ps-2.5 text-[11px] font-medium text-[var(--muted-foreground)] sm:inline dark:border-white/15 dark:text-[var(--muted-foreground)]">API documentation</span>
           </a>

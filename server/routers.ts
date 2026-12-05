@@ -71,6 +71,7 @@ import {
   setChatModelForUser,
   setWhopCheckoutConfigIdForUser,
   activatePriorityWindowForUser } from "./db";
+import { getActiveBoostMultiplierForUser, getActiveBoostExpiryForUser } from "./db/usageBoosts";
 import { PROCESS_STALE_AFTER_MS } from "./runningProcesses";
 import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";import { CHAT_EFFORT_OPTIONS, EffortId, FREE_CHAT_MODEL_ID, getChatModelById, getChatModels, effortOptionsForModelId, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
 import {
@@ -83,6 +84,7 @@ import {
 } from "./credits";
 import {
   createWhopCheckout,
+  createWhopBoostCheckout,
   createWhopPriorityCheckout,
   getWhopPlanId,
   getWhopPlusPlanId,
@@ -423,6 +425,51 @@ export const appRouter = router({
             message: isWhopCheckoutDebug()
               ? `Nova could not open priority checkout just now - try again in a moment. [debug: ${detail}]`
               : "Nova could not open priority checkout just now - try again in a moment.",
+          });
+        }
+      }),
+    /**
+     * The account's active usage boost (if any): multiplier and expiry.
+     */
+    boostStatus: protectedProcedure.query(async ({ ctx }) => {
+      const [multiplier, expiresAt] = await Promise.all([
+        getActiveBoostMultiplierForUser(ctx.user.id),
+        getActiveBoostExpiryForUser(ctx.user.id),
+      ]);
+      return {
+        multiplier,
+        expiresAt: expiresAt ? expiresAt.toISOString() : null,
+      };
+    }),
+    /**
+     * Starts Whop checkout for a 30-day usage boost at the given multiplier.
+     */
+    purchaseBoost: protectedProcedure
+      .input(
+        z.object({
+          multiplier: z.number().refine(v => [1.5, 2, 3, 5].includes(v), "Invalid boost multiplier."),
+          redirectUrl: z.string().url().max(2000).optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        if (!isWhopConfigured()) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: whopConfigurationMessage() });
+        }
+        try {
+          const checkout = await createWhopBoostCheckout({
+            ownerId: ctx.user.id,
+            multiplier: input.multiplier,
+            redirectUrl: input.redirectUrl,
+          });
+          return { url: checkout.purchaseUrl };
+        } catch (error) {
+          const detail = error instanceof WhopNotConfiguredError && error.detail ? error.detail : error instanceof Error ? error.message : String(error);
+          console.error("[Billing] Whop boost checkout creation failed", detail);
+          throw new TRPCError({
+            code: "SERVICE_UNAVAILABLE",
+            message: isWhopCheckoutDebug()
+              ? `Nova could not open boost checkout just now - try again in a moment. [debug: ${detail}]`
+              : "Nova could not open boost checkout just now - try again in a moment.",
           });
         }
       }),

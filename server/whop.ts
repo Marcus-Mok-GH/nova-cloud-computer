@@ -13,7 +13,12 @@ import {
   PLUS_PLAN_PRICE_CENTS,
   type PlanTier,
 } from "./credits";
+import {
+  USAGE_BOOST_PRODUCT_MARKER,
+  USAGE_BOOST_MULTIPLIER_META_KEY,
+} from "@shared/usageBoosts";
 import { PRIORITY_CURRENCY, PRIORITY_PRICE_CENTS } from "./db/priority";
+import { grantUsageBoost } from "./db/usageBoosts";
 
 /**
  * Whop billing integration: checkout creation and signed payment/membership webhooks.
@@ -109,6 +114,12 @@ export function getWhopPlusPlanId(): string | undefined {
 /** Returns the one-time priority plan ID if set in env. */
 export function getWhopPriorityPlanId(): string | undefined {
   return process.env.WHOP_PRIORITY_PLAN_ID?.trim();
+}
+
+/** Returns the usage-boost plan ID for a multiplier if pinned by env. */
+export function getWhopBoostPlanId(multiplier: number): string | undefined {
+  const key = `WHOP_BOOST_${String(multiplier).replace(".", "_")}_PLAN_ID`;
+  return process.env[key]?.trim();
 }
 
 /** Which Nova tier a membership's Whop plan ID buys. Plus is pinned by env;
@@ -320,6 +331,79 @@ export async function createWhopPriorityCheckout(
   return { id: configuration.id, purchaseUrl };
 }
 
+/**
+ * Creates a Whop checkout configuration for a 30-day usage boost at the given
+ * multiplier (one-time payment). The boost is granted only when Whop's
+ * webhook confirms payment.
+ */
+export async function createWhopBoostCheckout(input: {
+  ownerId: number;
+  multiplier: number;
+  redirectUrl: string | undefined;
+}): Promise<CreateWhopCheckoutOutput> {
+  const apiKey = whopApiKey();
+  const accountId = whopAccountId();
+  if (!apiKey || !accountId)
+    throw new WhopNotConfiguredError(
+      "Nova's billing is not configured on this deployment yet.",
+      whopMissingConfigDetail()
+    );
+  const { ownerId, multiplier, redirectUrl } = input;
+  const priceCents = Math.round(499 * multiplier);
+  const price = priceCents / 100;
+  const planId = getWhopBoostPlanId(multiplier);
+  const body: Record<string, unknown> = {
+    account_id: accountId,
+    mode: "payment",
+    metadata: {
+      nova_user_id: String(ownerId),
+      nova_product: USAGE_BOOST_PRODUCT_MARKER,
+      [USAGE_BOOST_MULTIPLIER_META_KEY]: String(multiplier),
+    },
+    redirect_url: redirectUrl,
+  };
+  if (planId) {
+    body.variant_id = planId;
+  } else {
+    body.variant = {
+      billing_type: "one_time",
+      currency: PAID_PLAN_CURRENCY,
+      initial_price: price,
+      title: `Nova usage boost (${multiplier}x, 30 days)`,
+      description: `${multiplier}x Nova daily usage for 30 days.`,
+      payment_method_configuration: VARIANT_PAYMENT_METHOD_CONFIGURATION,
+    };
+  }
+  const response = await fetch(`${WHOP_API_BASE_URL}/checkout_configurations`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "Api-Version-Date": WHOP_API_VERSION_DATE,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 400);
+    console.error("[Whop] boost checkout configuration failed", response.status, detail);
+    throw new WhopNotConfiguredError(
+      "Nova could not open boost checkout just now - try again in a moment.",
+      `${response.status} ${detail}`
+    );
+  }
+  const configuration = (await response.json()) as WhopCheckoutConfiguration;
+  const purchaseUrl = configuration.purchase_url ?? null;
+  if (!configuration.id || !purchaseUrl) {
+    const detail = JSON.stringify(configuration).slice(0, 400);
+    console.error("[Whop] boost checkout response missing id/purchase_url", detail);
+    throw new WhopNotConfiguredError(
+      "Nova's billing provider returned an unusable boost checkout - please try again shortly.",
+      `missing id/purchase_url: ${detail}`
+    );
+  }
+  return { id: configuration.id, purchaseUrl };
+}
+
 /* ------------------------------------------------------------------------- */
 /* Webhook verification (Standard Webhooks spec, as Whop documents it)       */
 /* ------------------------------------------------------------------------- */
@@ -471,6 +555,7 @@ export type WhopWebhookOutcome =
       status: string;
     }
   | { handled: true; ownerId: number; product: "priority"; armed: boolean }
+  | { handled: true; ownerId: number; product: "usage-boost"; granted: boolean }
   | { handled: false; reason: string };
 
 function planIdFromPayload(data: Record<string, unknown>): string | null {
@@ -501,6 +586,34 @@ function isPriorityProduct(data: Record<string, unknown>): boolean {
   const product = asRecord(data.product);
   const productMeta = asRecord(product?.metadata);
   return productMeta?.product === "priority";
+}
+
+function isBoostProduct(data: Record<string, unknown>): boolean {
+  const metadata = asRecord(data.metadata);
+  if (metadata?.nova_product === USAGE_BOOST_PRODUCT_MARKER) return true;
+  if (typeof metadata?.[USAGE_BOOST_MULTIPLIER_META_KEY] === "string") return true;
+  const product = asRecord(data.product);
+  const productMeta = asRecord(product?.metadata);
+  if (productMeta?.nova_product === USAGE_BOOST_PRODUCT_MARKER) return true;
+  if (typeof productMeta?.[USAGE_BOOST_MULTIPLIER_META_KEY] === "string") return true;
+  return false;
+}
+
+function boostMultiplierFromPayload(data: Record<string, unknown>): number {
+  const metadata = asRecord(data.metadata);
+  const raw = metadata?.[USAGE_BOOST_MULTIPLIER_META_KEY];
+  if (typeof raw === "string") {
+    const n = Number(raw);
+    if (Number.isFinite(n)) return n;
+  }
+  const product = asRecord(data.product);
+  const productMeta = asRecord(product?.metadata);
+  const raw2 = productMeta?.[USAGE_BOOST_MULTIPLIER_META_KEY];
+  if (typeof raw2 === "string") {
+    const n = Number(raw2);
+    if (Number.isFinite(n)) return n;
+  }
+  return 1.5;
 }
 
 
@@ -567,6 +680,34 @@ export async function handleWhopWebhook(
   if (event.type === "payment.succeeded" && isPriorityProduct(event.data)) {
     const paymentId = typeof event.data.id === "string" ? event.data.id : null;
     return grantPriorityFromWebhook(event, paymentId);
+  }
+
+  if (event.type === "payment.succeeded" && isBoostProduct(event.data)) {
+    const paymentId = typeof event.data.id === "string" ? event.data.id : null;
+    const ownerId = ownerIdFromMetadata(event.data);
+    if (ownerId === null) {
+      if (paymentId) await recordWhopWebhookEvent(event.id, event.type, paymentId);
+      console.warn("[Whop] boost event with no resolvable Nova account", event.type, paymentId);
+      return { handled: false, reason: "unknown-owner" };
+    }
+    const firstDelivery = paymentId
+      ? await recordWhopWebhookEvent(event.id, event.type, paymentId)
+      : true;
+    if (!firstDelivery) return { handled: false, reason: "duplicate-delivery" };
+    const multiplier = boostMultiplierFromPayload(event.data);
+    const priceCents = Math.round(499 * multiplier);
+    const result = await grantUsageBoost({
+      ownerId,
+      providerPaymentId: paymentId ?? event.id,
+      productId: `boost-${String(multiplier).replace(".", "x")}`,
+      priceCents,
+      currency: PAID_PLAN_CURRENCY,
+      multiplier,
+    });
+    console.info(
+      `[Whop] ${event.type}: account ${ownerId} -> boost ${multiplier}x granted=${result.granted} expires=${result.expiresAt.toISOString()}`
+    );
+    return { handled: true, ownerId, product: "usage-boost", granted: result.granted };
   }
 
   // Credit top-ups are retired: a legacy credit payment grants nothing. The

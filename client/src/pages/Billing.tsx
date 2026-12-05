@@ -222,7 +222,8 @@ export default function Billing() {
   // added after them is skipped on the first render and React throws
   // "Rendered more hooks than during the previous render" once data arrives.
   const usage = trpc.usage.status.useQuery(undefined, { retry: false });
-  const [pending, setPending] = useState<"priority" | "portal" | null>(null);
+  const [pending, setPending] = useState<"priority" | "portal" | "boost" | null>(null);
+  const [pendingBoost, setPendingBoost] = useState<number | null>(null);
 
   const buyPriority = trpc.billing.purchasePriority.useMutation({
     onSuccess: ({ url }) => {
@@ -230,6 +231,18 @@ export default function Billing() {
     },
     onError: error => {
       setPending(null);
+      toast.error(error.message || t("settings.billing.buy.error"));
+    },
+  });
+
+  const boostStatus = trpc.billing.boostStatus.useQuery(undefined, { retry: false });
+  const buyBoost = trpc.billing.purchaseBoost.useMutation({
+    onSuccess: ({ url }) => {
+      window.location.href = url;
+    },
+    onError: error => {
+      setPending(null);
+      setPendingBoost(null);
       toast.error(error.message || t("settings.billing.buy.error"));
     },
   });
@@ -482,6 +495,68 @@ export default function Billing() {
               busy={pending === "priority" && buyPriority.isPending}
               disabled={!data?.configured}
             />
+          </div>
+        </div>
+
+        {/* Usage boosts (top-ups) */}
+        <div className="relative">
+          <h2 className="mb-2 text-lg font-bold tracking-tight">
+            {t("billing.boosts.title")}
+          </h2>
+          <p className="mb-4 text-xs leading-5 text-muted-foreground">
+            {t("billing.boosts.subtitle")}
+          </p>
+          {boostStatus.data?.multiplier != null && boostStatus.data?.expiresAt && (
+            <p className="mb-4 text-xs font-semibold text-primary">
+              {t("billing.boosts.active", {
+                multiplier: boostStatus.data.multiplier,
+                date: new Date(boostStatus.data.expiresAt).toLocaleDateString(locale, {
+                  year: "numeric",
+                  month: "long",
+                  day: "numeric",
+                }),
+              })}
+            </p>
+          )}
+          <div className="grid items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {[1.5, 2, 3, 5].map(mult => {
+              const priceCents = Math.round(499 * mult);
+              const busy = pending === "boost" && pendingBoost === mult && buyBoost.isPending;
+              return (
+                <section
+                  key={mult}
+                  className="rise-in flex flex-col rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-6"
+                >
+                  <p className="text-sm font-bold">
+                    {t("billing.boost.name", { multiplier: mult })}
+                  </p>
+                  <div className="mt-3 flex items-end gap-1.5">
+                    <span className="text-3xl font-extrabold tracking-tight">
+                      {formatPrice(priceCents)}
+                    </span>
+                    <span className="pb-1 text-xs text-muted-foreground">
+                      {t("billing.boost.period")}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                    {t("billing.boost.body", { multiplier: mult })}
+                  </p>
+                  <Button
+                    className="mt-5 w-full"
+                    variant="outline"
+                    onClick={() => {
+                      setPending("boost");
+                      setPendingBoost(mult);
+                      buyBoost.mutate({ multiplier: mult });
+                    }}
+                    disabled={!data?.configured || buyBoost.isPending}
+                  >
+                    {busy && <Loader2 size={15} className="animate-spin" />} {" "}
+                    {t("billing.boost.cta")}
+                  </Button>
+                </section>
+              );
+            })}
           </div>
         </div>
 

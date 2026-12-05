@@ -78,7 +78,9 @@ vi.mock("@/lib/trpc", () => ({
     billing: {
       subscription: { useQuery: () => state.subscription },
       status: { useQuery: () => state.priority },
+      boostStatus: { useQuery: () => ({ data: { multiplier: null, expiresAt: null }, isLoading: false, isError: false, refetch: vi.fn() }) },
       purchasePriority: { useMutation: () => mutation },
+      purchaseBoost: { useMutation: () => mutation },
       portal: { useMutation: () => mutation },
     },
     usage: {

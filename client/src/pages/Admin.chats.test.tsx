@@ -29,7 +29,7 @@ vi.mock("@/lib/trpc", () => ({
         useMutation: () => ({ isPending: false, mutate: vi.fn() }),
       },
     },
-    credits: {
+    usage: {
       status: { useQuery: () => ({ data: undefined, isLoading: false }) },
     },
     useUtils: () => ({

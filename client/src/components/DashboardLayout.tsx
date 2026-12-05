@@ -4,9 +4,8 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useTranslation } from "@/contexts/LanguageContext";
-import { formatCredits } from "@shared/money";
 import { useLocation, useSearch } from "wouter";
-import { ChevronsLeft, ChevronsRight, Check, ChevronDown, Coins, Lock, LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import { ChevronsLeft, ChevronsRight, Check, ChevronDown, Gauge, Lock, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { adminNavItem, navItems as nav, notificationsNavItem, NavItem } from "@/lib/nav";
 import NovaLogo from "./NovaLogo";
 import { UsernamePrompt } from "./UsernamePrompt";
@@ -64,7 +63,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // Refreshed on window focus and right after a run finalizes (see
   // useWorkspaceChat) instead of a background poll: an idle signed-in tab
   // should not keep waking the database every 30 seconds.
-  const credits = trpc.credits.status.useQuery(undefined, { enabled: Boolean(user) });
+  const usage = trpc.usage.status.useQuery(undefined, { enabled: Boolean(user) });
   // Starter questions for brand-new accounts. Shown once until the user
   // completes (or skips) onboarding; a skip leaves it open to ask again later.
   const onboarding = trpc.auth.onboarding.useQuery(undefined, { enabled: Boolean(user), retry: false });
@@ -80,7 +79,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // out of the way. The seen-flag is written by the flow itself on close.
   const [flowOpen, setFlowOpen] = useState(false);
   const { theme, toggleTheme } = useTheme();
-  const { t, locale } = useTranslation();
+  const { t } = useTranslation();
   const [location, setLocation] = useLocation();
   const search = useSearch();
   const hasChatId = new URLSearchParams(search).has("chatId");
@@ -271,7 +270,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <div className="ms-2 flex shrink-0 items-center gap-2">{isChatWorkspace && <span className="hidden items-center gap-2 rounded-full border border-border bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground sm:flex"><span className="size-1.5 rounded-full bg-emerald-500" />{t("layout.chatWorkspace")}</span>}{credits.data && <span className="flex items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 py-1.5 text-xs font-semibold text-muted-foreground" title={credits.data.unlimited ? t("layout.creditsTitle.unlimited") : t("layout.creditsTitle.remaining", { remaining: formatCredits(credits.data.remainingCredits ?? 0, locale), daily: formatCredits(credits.data.dailyCredits ?? 0, locale) })}><Coins className="size-3.5 text-primary" /><span>{credits.data.unlimited ? t("layout.credits.unlimited") : formatCredits(credits.data.remainingCredits ?? 0, locale)}</span><span className="hidden sm:inline">{t("layout.credits")}</span></span>}<DropdownMenu><DropdownMenuTrigger asChild><button className="rounded-full outline-none transition hover:scale-[1.02] focus-visible:ring-2 focus-visible:ring-ring" aria-label={t("layout.accountMenu")}><Avatar className="size-8 border border-border"><AvatarFallback className="bg-primary text-xs font-bold text-primary-foreground">{user.name?.charAt(0).toUpperCase() || "N"}</AvatarFallback></Avatar></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="w-[min(15rem,calc(100vw-1rem))] rounded-xl"><div className="border-b border-border px-3 py-3 text-xs text-muted-foreground">{user.email}</div><DropdownMenuItem onClick={toggleTheme} className="cursor-pointer rounded-lg py-2.5">{theme === "light" ? <Moon className="me-2 size-4" /> : <Sun className="me-2 size-4" />}{theme === "light" ? t("layout.theme.toDark") : t("layout.theme.toLight")}</DropdownMenuItem><DropdownMenuItem onClick={logout} className="cursor-pointer rounded-lg py-2.5 text-red-500 focus:text-red-500"><LogOut className="me-2 size-4" />{t("layout.signOut")}</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
+        <div className="ms-2 flex shrink-0 items-center gap-2">{isChatWorkspace && <span className="hidden items-center gap-2 rounded-full border border-border bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground sm:flex"><span className="size-1.5 rounded-full bg-emerald-500" />{t("layout.chatWorkspace")}</span>}{usage.data && <span className="flex items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 py-1.5 text-xs font-semibold text-muted-foreground" title={usage.data.unlimited ? t("layout.usageTitle.unlimited") : t("layout.usageTitle.remaining", { percent: usage.data.usagePercent ?? 0, limit: usage.data.usageLimitUnits ?? 0 })}><Gauge className="size-3.5 text-primary" /><span>{usage.data.unlimited ? t("layout.usage.unlimited") : t("layout.usage.used", { percent: usage.data.usagePercent ?? 0 })}</span></span>}<DropdownMenu><DropdownMenuTrigger asChild><button className="rounded-full outline-none transition hover:scale-[1.02] focus-visible:ring-2 focus-visible:ring-ring" aria-label={t("layout.accountMenu")}><Avatar className="size-8 border border-border"><AvatarFallback className="bg-primary text-xs font-bold text-primary-foreground">{user.name?.charAt(0).toUpperCase() || "N"}</AvatarFallback></Avatar></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="w-[min(15rem,calc(100vw-1rem))] rounded-xl"><div className="border-b border-border px-3 py-3 text-xs text-muted-foreground">{user.email}</div><DropdownMenuItem onClick={toggleTheme} className="cursor-pointer rounded-lg py-2.5">{theme === "light" ? <Moon className="me-2 size-4" /> : <Sun className="me-2 size-4" />}{theme === "light" ? t("layout.theme.toDark") : t("layout.theme.toLight")}</DropdownMenuItem><DropdownMenuItem onClick={logout} className="cursor-pointer rounded-lg py-2.5 text-red-500 focus:text-red-500"><LogOut className="me-2 size-4" />{t("layout.signOut")}</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
       </header>
 
       {/* Mobile drawer */}

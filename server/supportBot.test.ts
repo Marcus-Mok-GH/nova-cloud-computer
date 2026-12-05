@@ -9,7 +9,7 @@ const { chatMock, FakeAiGatewayClientError } = vi.hoisted(() => {
         | "unavailable"
         | "rate_limit"
         | "allowance_reached"
-        | "credits_exhausted"
+        | "usage_exhausted"
         | "invalid_response"
         | "client_error"
         | "stopped"
@@ -156,11 +156,11 @@ describe("answerSupportQuestion", () => {
     const [messages] = chatMock.mock.calls[0];
     const system = messages[0].content;
     expect(system).toContain("14-day trial");
-    expect(system).toContain("$4.99");
-    expect(system).toContain("$7.99");
-    expect(system).toContain("$5.00");
-    expect(system).toContain("$10.00");
-    expect(system).toContain("Top-ups start at $5");
+    expect(system).toContain("$7.49");
+    expect(system).toContain("$9.98");
+    expect(system).toContain("1.5x");
+    expect(system).toContain("2x");
+    expect(system).toContain("never topped up");
     // The bot must quote the brief's prices, not invent them.
     expect(system).toContain("Quote the brief's prices exactly");
   });

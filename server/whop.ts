@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import {
   getOwnerIdForWhopMembership,
-  grantCreditTopUp,
   purchasePriorityForUser,
   recordWhopWebhookEvent,
   setWhopCheckoutConfigIdForUser,
@@ -15,18 +14,12 @@ import {
   type PlanTier,
 } from "./credits";
 import { PRIORITY_CURRENCY, PRIORITY_PRICE_CENTS } from "./db/priority";
-import {
-  CREDIT_TOPUP_CURRENCY,
-  CREDIT_TOPUP_PRODUCT_MARKER,
-  getCreditTopUpProduct,
-  type CreditTopUpProduct,
-} from "@shared/creditTopUps";
-import { formatCredits } from "@shared/money";
 
 /**
  * Whop billing integration: checkout creation and signed payment/membership webhooks.
  *
- * Nova Pro (S$7.99/month) and one-hour priority (S$4.99 one-time) both live on
+ * Nova Pro (2x usage, S$9.98/month), Nova Plus (1.5x usage), and one-hour
+ * priority (S$4.99 one-time) all live on
  * the deployment's Whop business. Checkout configurations carry
  * `metadata.nova_user_id` (and `nova_product` for priority), which Whop copies
  * onto the payments and memberships it creates so webhooks can resolve the
@@ -49,13 +42,6 @@ import { formatCredits } from "@shared/money";
  * WHOP_PLAN_ID pins Pro checkout to an existing Whop plan (variant). Without it
  * checkout creates/reuses an inline S$7.99 / 30-day renewal variant instead.
  * WHOP_PRIORITY_PLAN_ID pins priority checkout to the S$4.99 one-time plan.
- * WHOP_CREDIT_PLAN_IDS pins the credit top-up ladder: a JSON object mapping a
- * catalog slug to its `plan_` id (`{"topup-10":"plan_..."}`). Pinned, the
- * credit checkout references the variant instead of creating one inline -
- * production company API keys are not authorized to create variants inline
- * (Whop answers 403 "not authorized"), so the rungs live in the Whop account
- * and the checkout just references them, exactly like Pro/Priority. Without
- * the map, the inline-variant fallback keeps dev environments working.
  */
 
 const WHOP_API_BASE_URL = "https://api.whop.com/api/v1";
@@ -125,56 +111,6 @@ export function getWhopPriorityPlanId(): string | undefined {
   return process.env.WHOP_PRIORITY_PLAN_ID?.trim();
 }
 
-/**
- * The pinned credit top-up variants: `WHOP_CREDIT_PLAN_IDS` is a JSON object
- * mapping a catalog slug to its `plan_` id, e.g.
- * `{"topup-10":"plan_..."}`. Returns undefined when the variable is unset or
- * unparseable, so those deployments keep the inline-variant fallback.
- */
-export function getWhopCreditPlanIds(): Record<string, string> | undefined {
-  const raw = process.env.WHOP_CREDIT_PLAN_IDS?.trim();
-  if (!raw) return undefined;
-  const candidates = [raw];
-  if (
-    (raw.startsWith('"') && raw.endsWith('"')) ||
-    (raw.startsWith("'") && raw.endsWith("'"))
-  ) {
-    candidates.push(raw.slice(1, -1).trim());
-  }
-  for (const candidate of [...candidates]) {
-    if (candidate.includes('\\"')) {
-      candidates.push(candidate.replace(/\\"/g, '"'));
-    }
-  }
-  let parsed: unknown;
-  let parsedOk = false;
-  for (const candidate of candidates) {
-    try {
-      const value = JSON.parse(candidate);
-      parsed = typeof value === "string" ? JSON.parse(value) : value;
-      parsedOk = true;
-      break;
-    } catch {
-      // try next candidate normalization
-    }
-  }
-  if (!parsedOk) {
-    console.warn(
-      "[Whop] WHOP_CREDIT_PLAN_IDS is set but could not be parsed as JSON"
-    );
-    return undefined;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-    return undefined;
-  const ids: Record<string, string> = {};
-  for (const [slug, value] of Object.entries(
-    parsed as Record<string, unknown>
-  )) {
-    if (typeof value === "string" && value.trim()) ids[slug] = value.trim();
-  }
-  return Object.keys(ids).length > 0 ? ids : undefined;
-}
-
 /** Which Nova tier a membership's Whop plan ID buys. Plus is pinned by env;
  * anything else is Pro (the pinned Pro variant, or an inline checkout). */
 function membershipPlanTier(data: Record<string, unknown>): PlanTier {
@@ -197,10 +133,6 @@ function whopMissingConfigDetail(): string {
 /** Human-readable message when priority checkout is not configured. */
 export function whopPriorityConfigurationMessage(): string {
   return "Priority purchases are not configured on this deployment yet. Contact the administrator to enable them.";
-}
-
-export function whopCreditTopUpConfigurationMessage(): string {
-  return "Credit top-ups are not available on this deployment yet. Contact the administrator to enable them.";
 }
 
 /** The monthly subscription price in whole major units, for the checkout body. */
@@ -271,8 +203,8 @@ export async function createWhopCheckout(
       renewal_price: planPrice,
       title: isPlus ? "Nova Plus (monthly)" : "Nova Pro (monthly)",
       description: isPlus
-        ? "$5.00 of Nova usage every day."
-        : "$10.00 of Nova usage every day - plus access to premium models.",
+        ? "1.5x Nova usage every day."
+        : "2x Nova usage every day - plus access to premium models.",
       payment_method_configuration: VARIANT_PAYMENT_METHOD_CONFIGURATION,
     };
   }
@@ -311,102 +243,6 @@ export async function createWhopCheckout(
     );
   }
   await setWhopCheckoutConfigIdForUser(ownerId, configuration.id);
-  return { id: configuration.id, purchaseUrl };
-}
-
-type CreateWhopCreditTopUpCheckoutInput = {
-  ownerId: number;
-  product: CreditTopUpProduct;
-  redirectUrl: string | undefined;
-};
-
-/**
- * Creates a Whop checkout for a one-time credit bundle.
- *
- * When the bundle's tier is pinned (`WHOP_CREDIT_PLAN_IDS` maps its catalog
- * slug to a `plan_` id) the checkout references that existing variant via
- * `variant_id` - the same shape Pro and Priority use. That path works with the
- * production company API key, which is authorized to reference a variant but
- * not to create one inline. Without a pinned id the checkout falls back to
- * building an inline one-time variant from the shared catalog (dev setups).
- *
- * The credit amount travels in the metadata either way and is re-validated
- * against the catalog when the webhook lands. Credits are granted only then -
- * never at checkout creation.
- */
-export async function createWhopCreditTopUpCheckout(
-  input: CreateWhopCreditTopUpCheckoutInput
-): Promise<CreateWhopCheckoutOutput> {
-  const apiKey = whopApiKey();
-  const accountId = whopAccountId();
-  if (!apiKey || !accountId)
-    throw new WhopNotConfiguredError(
-      whopCreditTopUpConfigurationMessage(),
-      whopMissingConfigDetail()
-    );
-  const { ownerId, product, redirectUrl } = input;
-  const price = (product.priceCents / 100).toFixed(2);
-  const body: Record<string, unknown> = {
-    account_id: accountId,
-    mode: "payment",
-    metadata: {
-      nova_user_id: String(ownerId),
-      nova_product: CREDIT_TOPUP_PRODUCT_MARKER,
-      nova_credit_product_id: product.id,
-      nova_credit_amount: String(product.credits),
-    },
-    redirect_url: redirectUrl,
-  };
-  const pinnedPlanId = getWhopCreditPlanIds()?.[product.id];
-  if (pinnedPlanId) {
-    // Reference the pinned variant instead of creating one inline: the
-    // production company key cannot create variants, so a new rung needs a
-    // pinned id rather than inline creation.
-    body.variant_id = pinnedPlanId;
-  } else {
-    body.variant = {
-      billing_type: "one_time",
-      currency: CREDIT_TOPUP_CURRENCY,
-      initial_price: Number(price),
-      title: `Nova balance (${formatCredits(product.credits, "en-US")})`,
-      description: `${formatCredits(product.credits, "en-US")} added to your balance.`,
-      payment_method_configuration: VARIANT_PAYMENT_METHOD_CONFIGURATION,
-    };
-  }
-  const response = await fetch(`${WHOP_API_BASE_URL}/checkout_configurations`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      "Api-Version-Date": WHOP_API_VERSION_DATE,
-    },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const detail = (await response.text()).slice(0, 400);
-    console.error(
-      "[Whop] credit top-up checkout configuration failed",
-      response.status,
-      detail
-    );
-    throw new WhopNotConfiguredError(
-      "Nova's billing provider could not create the checkout - please try again shortly.",
-      `${response.status} ${detail}`
-    );
-  }
-  const configuration = (await response.json()) as WhopCheckoutConfiguration;
-  const purchaseUrl = configuration.purchase_url ?? null;
-  if (!configuration.id || !purchaseUrl) {
-    const detail = JSON.stringify(configuration).slice(0, 400);
-    console.error(
-      "[Whop] credit top-up checkout response missing id/purchase_url",
-      detail
-    );
-    throw new WhopNotConfiguredError(
-      "Nova's billing provider returned an unusable checkout - please try again shortly.",
-      `missing id/purchase_url: ${detail}`
-    );
-  }
   return { id: configuration.id, purchaseUrl };
 }
 
@@ -635,13 +471,6 @@ export type WhopWebhookOutcome =
       status: string;
     }
   | { handled: true; ownerId: number; product: "priority"; armed: boolean }
-  | {
-      handled: true;
-      ownerId: number;
-      product: "credits";
-      credits: number;
-      granted: boolean;
-    }
   | { handled: false; reason: string };
 
 function planIdFromPayload(data: Record<string, unknown>): string | null {
@@ -674,103 +503,23 @@ function isPriorityProduct(data: Record<string, unknown>): boolean {
   return productMeta?.product === "priority";
 }
 
+
 /**
- * Whether a payload is marked as a credit top-up at all, regardless of whether
- * its bundle id resolves. This is what separates "not a credit payment" from
- * "a credit payment we cannot fulfil" - the latter means someone has paid and
- * received nothing, so it must be logged loudly rather than silently ignored.
+ * Whether a payload was a one-time credit top-up from before top-ups were
+ * retired. Those payments grant nothing now; they are acknowledged so Whop
+ * stops retrying and logged so support can see a customer paid for something
+ * the product no longer sells.
  */
-function isCreditTopUpMarked(data: Record<string, unknown>): boolean {
+function isLegacyCreditTopUp(data: Record<string, unknown>): boolean {
   const metadata = asRecord(data.metadata);
   const product = asRecord(data.product);
   const productMeta = asRecord(product?.metadata);
   return (
-    metadata?.nova_product === CREDIT_TOPUP_PRODUCT_MARKER ||
-    productMeta?.nova_product === CREDIT_TOPUP_PRODUCT_MARKER ||
-    productMeta?.product === CREDIT_TOPUP_PRODUCT_MARKER ||
+    metadata?.nova_product === "credits" ||
+    productMeta?.nova_product === "credits" ||
+    productMeta?.product === "credits" ||
     typeof metadata?.nova_credit_product_id === "string"
   );
-}
-
-/**
- * The credit bundle a payment refers to, resolved from OUR catalog.
- *
- * The payload's credit amount is deliberately NOT trusted: a webhook body is
- * attacker-influenceable in principle, and a tampered or stale value must not be
- * able to mint credits. The metadata only carries the product id, and the
- * granted amount is read from the shared ladder.
- */
-function creditTopUpProductFromPayload(
-  data: Record<string, unknown>
-): CreditTopUpProduct | undefined {
-  const metadata = asRecord(data.metadata);
-  const product = asRecord(data.product);
-  const productMeta = asRecord(product?.metadata);
-  const rawId =
-    metadata?.nova_credit_product_id ?? productMeta?.nova_credit_product_id;
-  const isMarked =
-    metadata?.nova_product === CREDIT_TOPUP_PRODUCT_MARKER ||
-    productMeta?.nova_product === CREDIT_TOPUP_PRODUCT_MARKER ||
-    productMeta?.product === CREDIT_TOPUP_PRODUCT_MARKER;
-  if (typeof rawId !== "string" || !rawId.trim()) return undefined;
-  if (!isMarked) return undefined;
-  return getCreditTopUpProduct(rawId.trim());
-}
-
-async function grantCreditTopUpFromWebhook(
-  event: VerifiedWhopEvent,
-  paymentOrMembershipId: string | null
-): Promise<WhopWebhookOutcome> {
-  const ownerId = ownerIdFromMetadata(event.data);
-  if (ownerId === null) {
-    await recordWhopWebhookEvent(event.id, event.type, paymentOrMembershipId);
-    console.warn(
-      "[Whop] credit top-up event with no resolvable Nova account",
-      event.type,
-      paymentOrMembershipId
-    );
-    return { handled: false, reason: "unknown-owner" };
-  }
-  const product = creditTopUpProductFromPayload(event.data);
-  if (!product) {
-    await recordWhopWebhookEvent(event.id, event.type, paymentOrMembershipId);
-    // Loud, distinct from a generic ignore: a marked credit payment whose
-    // bundle is not on the ladder means the customer has paid and received
-    // nothing, and support needs to see it.
-    console.error(
-      "[Whop] UNFULFILLED credit purchase - paid but the bundle id is not in the catalog",
-      event.type,
-      paymentOrMembershipId
-    );
-    return { handled: false, reason: "unknown-credit-product" };
-  }
-  const firstDelivery = await recordWhopWebhookEvent(
-    event.id,
-    event.type,
-    paymentOrMembershipId
-  );
-  if (!firstDelivery) return { handled: false, reason: "duplicate-delivery" };
-  // The provider payment id is the idempotency key: Whop retries until it gets
-  // a 2xx, and this insert conflicts on a replay rather than granting twice.
-  const paymentId = paymentOrMembershipId ?? `event:${event.id}`;
-  const { granted } = await grantCreditTopUp({
-    ownerId,
-    providerPaymentId: paymentId,
-    product,
-    currency: CREDIT_TOPUP_CURRENCY,
-  });
-  console.info(
-    granted
-      ? `[Whop] ${event.type}: account ${ownerId} granted ${product.credits} credits (${product.id})`
-      : `[Whop] ${event.type}: account ${ownerId} already had payment ${paymentId} - no double grant`
-  );
-  return {
-    handled: true,
-    ownerId,
-    product: "credits",
-    credits: product.credits,
-    granted,
-  };
 }
 
 async function grantPriorityFromWebhook(
@@ -820,31 +569,21 @@ export async function handleWhopWebhook(
     return grantPriorityFromWebhook(event, paymentId);
   }
 
-  // A credit bundle is a one-time payment. It is checked before the
-  // membership-only branch below, which would otherwise drop it.
-  if (event.type === "payment.succeeded" && isCreditTopUpMarked(event.data)) {
+  // Credit top-ups are retired: a legacy credit payment grants nothing. The
+  // delivery is acknowledged (so Whop stops retrying) and logged loudly.
+  if (event.type === "payment.succeeded" && isLegacyCreditTopUp(event.data)) {
     const paymentId = typeof event.data.id === "string" ? event.data.id : null;
-    return grantCreditTopUpFromWebhook(event, paymentId);
+    await recordWhopWebhookEvent(event.id, event.type, paymentId);
+    console.error(
+      "[Whop] Legacy credit top-up payment received after top-ups were retired",
+      event.type,
+      paymentId
+    );
+    return { handled: false, reason: "credit-topups-retired" };
   }
 
   if (!event.type.startsWith("membership.")) {
     return { handled: false, reason: `ignored-event:${event.type}` };
-  }
-
-  // A credit bundle can also arrive as a one-time membership (Whop models a
-  // one-time checkout as a membership that never renews). Grant it on
-  // activation, and never let it touch the Nova Pro subscription row.
-  if (isCreditTopUpMarked(event.data)) {
-    const membershipId =
-      typeof event.data.id === "string" ? event.data.id : null;
-    if (
-      event.type === "membership.activated" ||
-      event.type === "membership.went_valid"
-    ) {
-      return grantCreditTopUpFromWebhook(event, membershipId);
-    }
-    await recordWhopWebhookEvent(event.id, event.type, membershipId);
-    return { handled: false, reason: "credit-membership-ignored" };
   }
 
   if (isPriorityProduct(event.data)) {

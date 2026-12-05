@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { dailyCredits, inferenceAllowances, userSubscriptions, users, whopWebhookEvents } from "../../drizzle/schema";
-import { CREDIT_VALUE_CENTS, DEFAULT_CREDIT_REGION, DEFAULT_DAILY_CREDITS, FREE_TRIAL_DAYS, dailyCreditClaimAllowed, getCreditDay, getDailyCreditPolicyForAccount, type InferenceTokenUsage, type PlanTier } from "../credits";
+import { CREDIT_VALUE_CENTS, DEFAULT_CREDIT_REGION, DEFAULT_DAILY_CREDITS, FREE_TRIAL_DAYS, USAGE_PLAN_MULTIPLIERS, dailyCreditClaimAllowed, getCreditDay, getDailyCreditPolicyForAccount, getUsageResetAt, type InferenceTokenUsage, type PlanTier } from "../credits";
 import { isDisposableEmail } from "@shared/disposableEmail";
 import type { ModelAccessTier } from "@shared/models";
 import { requireDb } from "./core";
@@ -53,14 +53,26 @@ export async function getDailyCreditStatusForUser(ownerId: number) {
   const policy = getDailyCreditPolicyForAccount(role, plan, row?.region ?? DEFAULT_CREDIT_REGION, { disposableEmail });
   const dailyCreditsTotal = policy.unlimited ? null : policy.dailyCredits ?? Number(row?.allocatedCredits ?? DEFAULT_DAILY_CREDITS);
   const usedCredits = Number(row?.usedCredits ?? 0);
+  // The user-facing view is usage: how much of today's limit is spent. The
+  // internal ledger keeps its units and token pricing unchanged underneath.
+  const usagePercent =
+    dailyCreditsTotal === null || dailyCreditsTotal <= 0
+      ? null
+      : Math.min(100, Math.round((usedCredits / dailyCreditsTotal) * 100));
   return {
     region: policy.region,
     creditDay,
+    plan,
+    multiplier: USAGE_PLAN_MULTIPLIERS[plan],
     unlimited: policy.unlimited,
     dailyCredits: dailyCreditsTotal,
-    // Credits set aside into savings are counted here too: they were taken
-    // out of today's allowance, so they are no longer part of it.
     usedCredits,
+    // Usage is never held, banked, or set aside: it is spent against today's
+    // limit and resets at UTC midnight.
+    usageLimitUnits: dailyCreditsTotal,
+    usageUsedUnits: usedCredits,
+    usagePercent,
+    resetsAt: getUsageResetAt().toISOString(),
     inputTokens: Number(row?.inputTokens ?? 0),
     outputTokens: Number(row?.outputTokens ?? 0),
     remainingCredits: dailyCreditsTotal === null ? null : Math.max(0, dailyCreditsTotal - usedCredits),

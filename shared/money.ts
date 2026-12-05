@@ -1,14 +1,14 @@
-import { CREDITS_PER_CURRENCY_UNIT } from "./creditTopUps";
-
 /**
- * Dollar presentation for the credit ledger.
+ * Dollar presentation for internal ledgers that store integer units.
  *
- * The ledger still stores integer credits (1 credit = 1/1,000 of a currency
- * unit, the flat top-up rate in creditTopUps.ts), but every surface shows
- * plain dollars: $1 = 1,000 credits, so Free is $0.50/day, Plus $5.00/day,
- * Pro $10.00/day, and a $5 top-up adds $5.00. Never print raw credit counts
- * in user-facing copy - convert with these helpers instead.
+ * Account usage is shown as usage and tokens, never as a balance. These
+ * helpers remain for the internal ledgers that do store money-like units -
+ * notably an agent's wallet budget - where 1 unit is 1/1,000 of a currency
+ * unit and every surface shows plain dollars.
  */
+
+/** Internal ledger units per whole currency unit ($1 = 1,000 units). */
+export const CREDITS_PER_CURRENCY_UNIT = 1_000;
 
 /** Credits (1/1,000 currency units each) -> dollars. */
 export function creditsToDollars(credits: number): number {

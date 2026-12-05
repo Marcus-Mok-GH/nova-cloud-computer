@@ -36,8 +36,8 @@ vi.mock("@/lib/trpc", () => ({
         useQuery: () => ({ data: { chats: [], files: [] } }),
       },
     },
-    credits: {
-      status: { useQuery: () => ({ data: { remainingCredits: 500, dailyCredits: 500, creditValueCents: 1 } }) },
+    usage: {
+      status: { useQuery: () => ({ data: { unlimited: false, usagePercent: 12, usageLimitUnits: 5_000 } }) },
     },
     billing: { subscription: { useQuery: () => ({ data: { plan: "free", proAccess: false } }) } },
     admin: { apiErrorLogs: { useQuery: () => ({ data: [] }) } },

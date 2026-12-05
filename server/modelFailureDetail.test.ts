@@ -37,8 +37,8 @@ describe("modelFailureDetail", () => {
   });
 
   it("adds nothing when the lead already carries the same text", () => {
-    const detail = "Your daily Nova credits are used up. They reset tomorrow.";
-    const error = new AiGatewayClientError(detail, "credits_exhausted");
+    const detail = "You've reached today's usage limit. It resets at midnight UTC.";
+    const error = new AiGatewayClientError(detail, "usage_exhausted");
     expect(modelFailureDetail(error, `Lead. ${detail}`, "nova-pro")).toBe("");
   });
 

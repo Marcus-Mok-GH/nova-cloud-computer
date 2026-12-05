@@ -56,7 +56,7 @@ server/                 Express + tRPC v11 backend
   app.ts                Express app + route mounting
   index.ts              HTTP bootstrap + static SPA fallback (long-running / self-hosted)
   routers.ts            Main tRPC appRouter
-  db/                   Data-access layer split by domain (agentRuns, automations, chats, credits, …); core.ts wraps the pool in db/failover.ts when BACKUP_DATABASE_URL is set
+  db/                   Data-access layer split by domain (agentRuns, automations, chats, usage ledger, …); core.ts wraps the pool in db/failover.ts when BACKUP_DATABASE_URL is set
   workspace/            Agent execution against a workspace (workspaceAgent, tools, security, sync)
   workspaceTools/       Individual agent tools (browser, codec, files, folders, research, vm, …)
   agentVm.ts / e2b.ts   E2B sandbox orchestration
@@ -99,7 +99,7 @@ Client side: `lib/neonAuth.ts` prefers a JWT cached **in memory** (never `localS
 
 1. `hooks/useWorkspaceChat.ts` `sendMessage` does `fetch POST /api/chat/stream` with an `AbortController` — **not** `EventSource` — then reads `response.body.getReader()` and splits on `\n`, handling `data: ` lines with `[DONE]` as the terminator.
 2. Event shapes: `{type:"queued"}` / `{type:"priority"}` (peak-hours admission), `{type:"tool"}` (a `ToolActivity`), otherwise OpenAI-style `choices[0].delta.content`.
-3. The transcript is **polled as a fallback, not used for delivery**: `chats.runStatus` every 3s while active else 30s; `chats.messages` every 5s while a run is active or streaming else 30s. On stream close the hook refetches the ledger and invalidates `workspace.computer`, `workspace.chats`, and `credits.status`.
+3. The transcript is **polled as a fallback, not used for delivery**: `chats.runStatus` every 3s while active else 30s; `chats.messages` every 5s while a run is active or streaming else 30s. On stream close the hook refetches the ledger and invalidates `workspace.computer`, `workspace.chats`, and `usage.status`.
 4. The server persists internal bookkeeping as **ledger rows distinguished by a byte-for-byte prefix** declared in `shared/const.ts`: `__nova_tool_activity__:`, `__nova_specialist_acceptance__:`, `__nova_goal__:`, `__nova_agent_mode__:`, `__nova_follow_ups__:`. The client filters these out of the visible transcript. Changing a prefix breaks already-persisted rows, so they are effectively frozen. `INTERNAL_MESSAGE_PREFIXES` in the same file is the single list both the client's filter and the server's defence read: a row opening with one of these is taken to be state the server wrote, so **model-authored text is defused (a leading ZWSP) before it is persisted** — the loop acts on that state unattended, and a reply the model copied a marker into must not be able to forge it.
 
 ### The agent run
@@ -138,7 +138,7 @@ Exactly one item runs at a time, and that invariant is enforced in SQL rather th
 
 `server/aiGateway.ts` owns model selection and walks a fixed chain: `openai/gpt-6-luna` → `z-ai/glm-5.3-flash` → an optional `glm-5.3-flash` on a _different_ provider so it survives a Pollinations outage. A caller-supplied model id is **deliberately ignored** — the free-tier contract cannot be bypassed — so don't "fix" that by threading the id through. Read `docs/ai-gateway-contract.md` before touching this file.
 
-BYOK is a full bypass, not a hop: a workspace with an active custom model routes through `server/byokGateway.ts` from `workspace/workspaceRetry.ts` (`customModel ? chatWithCustomModel : chatWithAiGateway`), skipping gateway credits, the sanitized error copy, and admin error logging. `server/nim.ts` is a _separate_ client for the thinker and sandbox subagents and is not part of the fallback chain.
+BYOK is a full bypass, not a hop: a workspace with an active custom model routes through `server/byokGateway.ts` from `workspace/workspaceRetry.ts` (`customModel ? chatWithCustomModel : chatWithAiGateway`), skipping gateway usage accounting, the sanitized error copy, and admin error logging. `server/nim.ts` is a _separate_ client for the thinker and sandbox subagents and is not part of the fallback chain.
 
 ### E2B sandboxes
 

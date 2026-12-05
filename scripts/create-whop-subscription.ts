@@ -26,7 +26,7 @@ async function main() {
   console.log("1. Creating product...");
   const product = await whop.products.create({
     name: "Nova Cloud Computer Pro",
-    description: "Monthly subscription for Nova Cloud Computer - 10,000 credits/month with rollover, access to all premium models including Nova Pro",
+    description: "Monthly subscription for Nova Cloud Computer - 2x daily usage, access to all premium models including Nova Pro",
     is_marketplace_listed: false,
     is_public: false,
     metadata: {
@@ -36,15 +36,15 @@ async function main() {
   });
   console.log(`   Product created: ${product.id}`);
 
-  // 2. Create the Plan (S$7.99/month)
-  console.log("2. Creating plan (S$7.99/month)...");
+  // 2. Create the Plan (S$9.98/month)
+  console.log("2. Creating plan (S$9.98/month)...");
   const plan = await whop.plans.create({
     product_id: product.id,
     name: "Pro Monthly",
-    description: "10,000 credits per month (unused credits roll over), access to all premium models including Nova Pro",
+    description: "2x daily usage, access to all premium models including Nova Pro",
     pricing_type: "recurring",
     price: {
-      amount: 799, // S$7.99 in cents
+      amount: 998, // S$9.98 in cents
       currency: "SGD",
       interval: "month",
     },
@@ -53,7 +53,7 @@ async function main() {
     max_quantity: 1,
     is_archived: false,
     metadata: {
-      credits_per_month: "10000",
+      usage_multiplier: "2",
       includes_premium_models: "true",
       includes_nova_pro: "true",
     },
@@ -65,7 +65,7 @@ async function main() {
   const variant = await whop.variants.create({
     plan_id: plan.id,
     name: "Nova Pro Monthly",
-    description: "Monthly subscription - S$7.99/month",
+    description: "Monthly subscription - S$9.98/month",
     is_archived: false,
     sort_order: 0,
     metadata: {

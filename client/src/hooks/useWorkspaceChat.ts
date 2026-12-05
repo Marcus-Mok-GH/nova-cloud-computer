@@ -527,7 +527,7 @@ export function useWorkspaceChat({
               await Promise.all([
                 utils.workspace.computer.invalidate(),
                 utils.workspace.chats.invalidate(),
-                utils.credits.status.invalidate(),
+                utils.usage.status.invalidate(),
               ]);
               return true;
             }

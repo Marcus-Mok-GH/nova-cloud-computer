@@ -5,7 +5,6 @@ import {
   streamPublicAiGateway,
   type GatewayChatMessage,
 } from "./aiGateway";
-import { OUTAGE_COMPENSATION_CREDITS } from "../shared/outageCompensation";
 
 /**
  * The public Q&A assistant on the landing page and API docs. It answers
@@ -67,12 +66,11 @@ const SUPPORT_BOT_BRIEF = `
 - The public API documentation is at /docs/api.
 
 ## Pricing and models
-- Nova starts with a free 14-day trial: $0.50 a day, no card required.
-- Plus is $4.99 a month and raises the daily allowance to $5.00 a day.
-- Pro is $7.99 a month: $10.00 a day plus the premium models.
+- Nova starts with a free 14-day trial at 1x usage, no card required.
+- Plus is $7.49 a month for 1.5x usage.
+- Pro is $9.98 a month for 2x usage, plus the premium models.
 - Priority placement during peak hours is a one-time $4.99 for one hour.
-- Top-ups start at $5 and are one-time purchases; added funds never expire.
-- Built-in models use a daily dollar balance that resets every day. Users can connect their own OpenAI-compatible provider (BYOK); the key is stored encrypted and sent only to that provider.
+- Usage is not a balance: it is never topped up, never carried over, and never expires. Each day starts with a fresh usage limit, and plans scale that limit by 1x, 1.5x, or 2x. Users can connect their own OpenAI-compatible provider (BYOK); the key is stored encrypted and sent only to that provider.
 - API access is included: users create per-workspace keys in Settings.
 
 ## Public API
@@ -88,10 +86,9 @@ const SUPPORT_BOT_BRIEF = `
 - Connected model keys are encrypted and sent only to the provider the user chose.
 - Agent execution runs in isolated E2B sandboxes. Nova only reaches services the user connects.
 
-## The storage upgrade and the goodwill credits
-- Nova's storage limits were being upgraded, so the app was paused for a while. Every account that already existed is being credited ${OUTAGE_COMPENSATION_CREDITS.toLocaleString("en-US")} credits (that is $1.00) as an apology for the disruption, and those credits never expire.
-- If someone asks why their balance went up, or asks whether they were compensated for the outage, say so: existing accounts are getting the goodwill credits automatically. Do not invent a number other than ${OUTAGE_COMPENSATION_CREDITS.toLocaleString("en-US")} credits.
-- The pause is over and Nova is back. Do not describe the app as broken.
+## The storage upgrade
+- Nova's storage limits were being upgraded, so the app was paused for a while. The pause is over and Nova is back. Do not describe the app as broken.
+- Nova does not sell, hold, or grant credit balances, top-ups, or savings. Usage is spent against a daily limit and nothing is ever banked. If someone asks about compensation or a balance, say the app's Billing page shows their live usage and never invent an amount.
 
 ## Current boundaries
 - The public API is text-only.

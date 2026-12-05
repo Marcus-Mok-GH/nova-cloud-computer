@@ -1,7 +1,9 @@
 /**
- * Billing: the account's plan, credit allowance, and every buyable plan in
- * one place. This used to be a tab buried inside Settings; it is now its own
- * destination in the primary navigation.
+ * Billing: the account's plan and today's usage in one place.
+ *
+ * Nova sells usage, not credits. A plan is a usage MULTIPLIER (1x for the free
+ * trial, 1.5x for Plus, 2x for Pro), the price scales with the multiplier, and
+ * the page shows how much of today's limit has been spent - never a balance.
  *
  * Payments run through Whop's hosted checkout — Nova never sees card details.
  * Pro opens the shared payment-methods page (/checkout?product=pro), priority
@@ -12,20 +14,16 @@ import React, { useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import SupportCard from "@/components/SupportCard";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useTranslation } from "@/contexts/LanguageContext";
 import { trpc } from "@/lib/trpc";
-import { creditsToDollars, formatCredits, formatDollars } from "@shared/money";
 import { toast } from "sonner";
 import { useLocation } from "wouter";
 import {
+  Activity,
   Check,
-  Coins,
   CreditCard,
   Crown,
   Loader2,
-  PiggyBank,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -116,189 +114,99 @@ function PlanCard({
   );
 }
 
-type SavingsPanelProps = {
-  /** An unlimited ledger has no daily allowance to set aside. */
-  unlimited: boolean;
-};
-
 /**
- * The account's two savings balances.
+ * Today's usage.
  *
- * They are two cards on purpose: the daily pot rolls over past the midnight
- * reset and is then forfeited at 00:00 UTC, while the paid pot never
- * expires, so a single combined number would hide a difference the account
- * owner needs to see. Each card moves credits out of its own live balance and
- * into its own savings balance, so the account's total spendable credits
- * never change.
+ * One number - the percentage of the daily limit spent - plus the tokens behind
+ * it and when the limit resets. There is no balance to read, move, or spend
+ * later: usage is consumed and the limit is fresh each day.
  */
-function SavingsPanel({ unlimited }: SavingsPanelProps) {
+function UsagePanel() {
   const { t, locale } = useTranslation();
-  const utils = trpc.useUtils();
-  const savings = trpc.credits.savings.useQuery(undefined, { retry: false });
-  const [amounts, setAmounts] = useState<{ daily: string; paid: string }>({
-    daily: "",
-    paid: "",
-  });
-  const setAside = trpc.credits.setAside.useMutation({
-    onSuccess: (_balances, variables) => {
-      void utils.credits.savings.invalidate();
-      void utils.credits.status.invalidate();
-      setAmounts(current => ({ ...current, [variables.source]: "" }));
-      toast.success(
-        t("billing.savings.success", {
-          count: formatDollars(variables.dollars, locale),
-          which:
-            variables.source === "daily"
-              ? t("billing.savings.dailyTitle")
-              : t("billing.savings.paidTitle"),
-        })
-      );
-    },
-    onError: error => {
-      toast.error(error.message || t("billing.savings.error"));
-    },
-  });
-
-  const daily = savings.data?.daily;
-  const paid = savings.data?.paid;
-  const dailyAvailable = savings.data?.dailyAvailable ?? 0;
-  const paidAvailable = savings.data?.paidAvailable ?? 0;
-
-  const submit = (source: "daily" | "paid") => {
-    const dollars = Number(amounts[source]);
-    if (!Number.isFinite(dollars) || dollars <= 0) {
-      toast.error(t("billing.savings.error"));
-      return;
-    }
-    setAside.mutate({ source, dollars });
-  };
-
-  const card = (
-    source: "daily" | "paid",
-    title: string,
-    body: string,
-    balance: number | undefined,
-    available: number,
-    expiresAt?: Date | null,
-  ) => {
-    const amount = amounts[source];
-    const dollars = Number(amount);
-    const canSubmit =
-      Number.isFinite(dollars) &&
-      dollars > 0 &&
-      available > 0 &&
-      !setAside.isPending &&
-      dollars <= creditsToDollars(available);
-    return (
-      <section className="rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-6">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-[.14em] text-muted-foreground">
-              {title}
-            </p>
-            <p className="mt-1 flex items-center gap-2 text-lg font-bold">
-              <PiggyBank size={16} className="text-primary" />
-              {balance && balance > 0
-                ? t("billing.savings.balance", {
-                    count: formatCredits(balance, locale),
-                  })
-                : t("billing.savings.none")}
-            </p>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">{body}</p>
-            {expiresAt ? (
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                {t("billing.savings.expires", {
-                  // The deadline is a 00:00 UTC boundary, so it is rendered
-                  // in UTC: in another timezone the same instant could fall
-                  // on the previous day and read as the wrong expiry.
-                  date: expiresAt.toLocaleDateString(locale, {
-                    timeZone: "UTC",
-                    year: "numeric",
-                    month: "short",
-                    day: "numeric",
-                  }),
-                })}
-              </p>
-            ) : null}
-          </div>
-        </div>
-        {available > 0 ? (
-          <>
-            <p className="mt-3 text-[11px] text-muted-foreground">
-              {t("billing.savings.available", {
-                count: formatCredits(available, locale),
-              })}
-            </p>
-            <div className="mt-3 flex items-end gap-2">
-              <div className="flex-1 space-y-1.5">
-                <Label htmlFor={`savings-amount-${source}`} className="text-xs">
-                  {t("billing.savings.amount")}
-                </Label>
-                <Input
-                  id={`savings-amount-${source}`}
-                  type="number"
-                  inputMode="decimal"
-                  min="0"
-                  step="0.01"
-                  value={amount}
-                  onChange={event =>
-                    setAmounts(current => ({
-                      ...current,
-                      [source]: event.target.value,
-                    }))
-                  }
-                  placeholder="0.00"
-                />
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => submit(source)}
-                disabled={!canSubmit}
-              >
-                {setAside.isPending && (
-                  <Loader2 size={15} className="animate-spin" />
-                )}{" "}
-                {t("billing.savings.setAside")}
-              </Button>
-            </div>
-          </>
-        ) : (
-          <p className="mt-3 text-[11px] text-muted-foreground">
-            {source === "daily" && unlimited
-              ? t("billing.savings.unlimited")
-              : t("billing.savings.none")}
-          </p>
-        )}
-      </section>
-    );
-  };
+  const usage = trpc.usage.status.useQuery(undefined, { retry: false });
+  const data = usage.data;
+  const percent = data?.usagePercent;
+  const isDisabled = data != null && data.usageLimitUnits === 0 && !data.unlimited;
+  const resetTime = data?.resetsAt
+    ? new Date(data.resetsAt).toLocaleTimeString(locale, {
+        timeZone: "UTC",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "00:00";
 
   return (
     <section className="rise-in rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-6">
       <p className="text-[10px] font-bold uppercase tracking-[.14em] text-muted-foreground">
-        {t("billing.savings.title")}
+        {t("billing.usage.title")}
       </p>
-      <p className="mt-2 max-w-2xl text-xs leading-5 text-muted-foreground">
-        {t("billing.savings.body")}
-      </p>
-      <div className="mt-4 grid gap-4 md:grid-cols-2">
-        {card(
-          "daily",
-          t("billing.savings.dailyTitle"),
-          t("billing.savings.dailyBody"),
-          daily?.remainingCredits,
-          dailyAvailable,
-          daily?.expiresAt
-        )}
-        {card(
-          "paid",
-          t("billing.savings.paidTitle"),
-          t("billing.savings.paidBody"),
-          paid?.remainingCredits,
-          paidAvailable
-        )}
-      </div>
+      {usage.isError && !data ? (
+        <>
+          <p className="mt-2 text-xs text-muted-foreground">
+            {t("billing.usage.error")}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-3"
+            onClick={() => usage.refetch()}
+          >
+            {t("common.tryAgain")}
+          </Button>
+        </>
+      ) : data?.unlimited ? (
+        <>
+          <p className="mt-1 flex items-center gap-2 text-lg font-bold">
+            <Activity className="size-4 text-primary" />
+            {t("billing.usage.unlimited")}
+          </p>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            {t("billing.usage.unlimitedBody")}
+          </p>
+        </>
+      ) : isDisabled ? (
+        <>
+          <p className="mt-1 flex items-center gap-2 text-lg font-bold">
+            <Activity className="size-4 text-primary" />
+            {t("billing.usage.disabled")}
+          </p>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            {t("billing.usage.disabledBody")}
+          </p>
+        </>
+      ) : data ? (
+        <>
+          <p className="mt-1 flex items-center gap-2 text-lg font-bold">
+            <Activity className="size-4 text-primary" />
+            {t("billing.usage.percent", { percent: percent ?? 0 })}
+          </p>
+          <div
+            className="mt-3 h-2 w-full overflow-hidden rounded-full bg-muted"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent ?? 0}
+          >
+            <div
+              className="h-full rounded-full bg-primary transition-[width]"
+              style={{ width: `${Math.min(100, Math.max(0, percent ?? 0))}%` }}
+            />
+          </div>
+          <p className="mt-2 text-xs leading-5 text-muted-foreground">
+            {t("billing.usage.tokens", {
+              input: (data.inputTokens ?? 0).toLocaleString(locale),
+              output: (data.outputTokens ?? 0).toLocaleString(locale),
+            })}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {t("billing.usage.resets", { time: resetTime })}
+          </p>
+        </>
+      ) : (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {t("billing.usage.loading")}
+        </p>
+      )}
     </section>
   );
 }
@@ -313,8 +221,9 @@ export default function Billing() {
   // Every hook must run before the loading/error early returns below: a hook
   // added after them is skipped on the first render and React throws
   // "Rendered more hooks than during the previous render" once data arrives.
-  const daily = trpc.credits.status.useQuery(undefined, { retry: false });
-  const [pending, setPending] = useState<"priority" | "portal" | null>(null);
+  const usage = trpc.usage.status.useQuery(undefined, { retry: false });
+  const [pending, setPending] = useState<"priority" | "portal" | "boost" | null>(null);
+  const [pendingBoost, setPendingBoost] = useState<number | null>(null);
 
   const buyPriority = trpc.billing.purchasePriority.useMutation({
     onSuccess: ({ url }) => {
@@ -322,6 +231,18 @@ export default function Billing() {
     },
     onError: error => {
       setPending(null);
+      toast.error(error.message || t("settings.billing.buy.error"));
+    },
+  });
+
+  const boostStatus = trpc.billing.boostStatus.useQuery(undefined, { retry: false });
+  const buyBoost = trpc.billing.purchaseBoost.useMutation({
+    onSuccess: ({ url }) => {
+      window.location.href = url;
+    },
+    onError: error => {
+      setPending(null);
+      setPendingBoost(null);
       toast.error(error.message || t("settings.billing.buy.error"));
     },
   });
@@ -364,19 +285,11 @@ export default function Billing() {
   const hasSubscription = plan !== "free";
   // Pro access is the server's *effective* entitlement: a paid plan, or a
   // console-operator role. A role on its own leaves the subscription row
-  // "free", so the tier verdicts below read `proAccess` rather than `plan` -
-  // gating on `plan` alone made an operator's header badge read "Admin" while
-  // this page read "Free" and offered upgrades the account already holds.
+  // "free", so the tier verdicts below read `proAccess` rather than `plan`.
   const proAccess = data?.proAccess ?? false;
   const hasPaidAccess = hasSubscription || proAccess;
   // Pro access with no subscription behind it can only come from the role.
   const accessFromRole = proAccess && !hasSubscription;
-  const credits = daily.data;
-  const topUpProducts = data?.topUpProducts ?? [];
-  const boughtCredits = data?.creditTopUps?.remainingCredits ?? 0;
-  // Credits granted as goodwill rather than bought: reported apart so the
-  // balance change has a visible reason.
-  const compensationCredits = data?.creditTopUps?.compensationCredits ?? 0;
   const priorityActive = priority.data?.priority ?? false;
   const priorityArmed = priority.data?.armed ?? false;
   const periodEnd = data?.currentPeriodEnd
@@ -386,10 +299,16 @@ export default function Billing() {
         day: "numeric",
       })
     : null;
+  // Price formatting: the ladder is priced in SGD ($) and any other configured
+  // currency prints its own code instead of a dollar sign.
+  const formatPrice = (cents: number) =>
+    data?.currency && data.currency.toUpperCase() !== "SGD"
+      ? `${data.currency.toUpperCase()} ${(cents / 100).toFixed(2)}`
+      : `$${(cents / 100).toFixed(2)}`;
+  const plusPrice = formatPrice(data?.plusPriceCents ?? 749);
+  const proPrice = formatPrice(data?.priceCents ?? 998);
   // The current-plan card's headline and sub-line, resolved once so the JSX
-  // below stays readable. An operator's tier is the Admin tier, matching the
-  // header badge; the sub-line explains the grant instead of pitching an
-  // upgrade the account already owns.
+  // below stays readable.
   const planName = accessFromRole
     ? t("layout.plan.admin")
     : isPaid
@@ -412,28 +331,7 @@ export default function Billing() {
     : accessFromRole
       ? t("billing.current.operatorBody")
       : t("billing.current.freeBody");
-  // The credits card reads the effective entitlement too: a developer's
-  // ledger is unlimited, which the balance string cannot express.
-  const creditBalance =
-    credits && hasPaidAccess
-      ? credits.unlimited
-        ? t("layout.credits.unlimited")
-        : t("billing.credits.balance", {
-            count: formatCredits(credits.remainingCredits ?? 0, locale),
-          })
-      : t("billing.current.free");
-  const creditDetail =
-    credits && hasPaidAccess
-      ? credits.unlimited
-        ? t("billing.credits.unlimitedBody")
-        : t("billing.credits.daily", {
-            daily: credits.dailyCredits != null ? formatCredits(credits.dailyCredits, locale) : "unlimited",
-          })
-      : t("billing.credits.none");
-  const proPrice =
-    data?.currency && data.currency.toUpperCase() !== "SGD"
-      ? `${data.currency.toUpperCase()} ${(data.priceCents / 100).toFixed(2)}`
-      : "$7.99";
+  const currentMultiplier = usage.data?.multiplier;
 
   return (
     <DashboardLayout>
@@ -461,7 +359,7 @@ export default function Billing() {
           cta={t("billing.support.cta")}
         />
 
-        {/* Current plan + credits */}
+        {/* Current plan + today's usage */}
         <div className="relative grid gap-4 sm:grid-cols-2">
           <section className="rise-in rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-6">
             <div className="flex items-start justify-between gap-4">
@@ -476,6 +374,13 @@ export default function Billing() {
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">
                   {planDetail}
                 </p>
+                {currentMultiplier != null && (
+                  <p className="mt-2 text-[11px] font-semibold text-primary">
+                    {t("billing.current.usageTier", {
+                      multiplier: currentMultiplier,
+                    })}
+                  </p>
+                )}
               </div>
               <div className="grid size-11 shrink-0 place-items-center rounded-full bg-primary/10 text-primary ring-1 ring-primary/15">
                 <CreditCard size={20} />
@@ -499,81 +404,10 @@ export default function Billing() {
             )}
           </section>
 
-          <section className="rise-in rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-6">
-            <p className="text-[10px] font-bold uppercase tracking-[.14em] text-muted-foreground">
-              {t("billing.credits.title")}
-            </p>
-            <p className="mt-1 flex items-center gap-2 text-lg font-bold">
-              <Coins className="size-4 text-primary" />
-              {creditBalance}
-            </p>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              {creditDetail}
-            </p>
-          </section>
+          <UsagePanel />
         </div>
 
-        {/* Savings: one reserve per credit source */}
-        <SavingsPanel unlimited={credits?.unlimited === true} />
-
-        {/* Buy credits */}
-        {topUpProducts.length > 0 && (
-          <section className="rise-in rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-6">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-[.14em] text-muted-foreground">
-                  {t("billing.topUps.title")}
-                </p>
-                <p className="mt-2 max-w-xl text-xs leading-5 text-muted-foreground">
-                  {t("billing.topUps.body")}
-                </p>
-              </div>
-              {boughtCredits > 0 && (
-                <p className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Coins size={13.5} className="text-primary" />
-                  {t("billing.topUps.owned", {
-                    count: formatCredits(boughtCredits, locale),
-                  })}
-                </p>
-              )}
-              {compensationCredits > 0 && (
-                <p className="mt-2 max-w-xl text-xs leading-5 text-muted-foreground">
-                  {t("billing.topUps.compensation", {
-                    count: formatCredits(compensationCredits, locale),
-                  })}
-                </p>
-              )}
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              {topUpProducts.map(topUp => (
-                <button
-                  key={topUp.id}
-                  type="button"
-                  onClick={() => {
-                    setLocation(`/checkout?credits=${encodeURIComponent(topUp.id)}`);
-                  }}
-                  disabled={!data?.configured}
-                  className="group flex flex-col items-center gap-1 rounded-xl border bg-background px-3 py-4 text-center transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-[0_6px_18px_rgba(10,10,10,0.07)] disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:translate-y-0 disabled:hover:shadow-none"
-                >
-                  <span className="text-lg font-bold tracking-tight">{topUp.price}</span>
-                  <span className="text-[11px] font-semibold text-muted-foreground">
-                    {formatCredits(topUp.credits, locale)}
-                  </span>
-                  <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-primary">
-                    {t("billing.topUps.buy")}
-                  </span>
-                </button>
-              ))}
-            </div>
-            {!data?.configured && (
-              <p className="mt-3 text-[11px] text-muted-foreground">
-                {t("billing.topUps.notConfigured")}
-              </p>
-            )}
-          </section>
-        )}
-
-        {/* Buyable plans */}
+        {/* Buyable usage tiers */}
         <div className="relative">
           <h2 className="mb-4 text-lg font-bold tracking-tight">
             {t("billing.plans.title")}
@@ -602,7 +436,7 @@ export default function Billing() {
 
             <PlanCard
               name={t("billing.plan.plus.name")}
-              price={t("billing.plan.plus.price")}
+              price={plusPrice}
               period={t("billing.plan.plus.period")}
               body={t("billing.plan.plus.body")}
               features={[
@@ -661,6 +495,68 @@ export default function Billing() {
               busy={pending === "priority" && buyPriority.isPending}
               disabled={!data?.configured}
             />
+          </div>
+        </div>
+
+        {/* Usage boosts (top-ups) */}
+        <div className="relative">
+          <h2 className="mb-2 text-lg font-bold tracking-tight">
+            {t("billing.boosts.title")}
+          </h2>
+          <p className="mb-4 text-xs leading-5 text-muted-foreground">
+            {t("billing.boosts.subtitle")}
+          </p>
+          {boostStatus.data?.multiplier != null && boostStatus.data?.expiresAt && (
+            <p className="mb-4 text-xs font-semibold text-primary">
+              {t("billing.boosts.active", {
+                multiplier: boostStatus.data.multiplier,
+                date: new Date(boostStatus.data.expiresAt).toLocaleDateString(locale, {
+                  year: "numeric",
+                  month: "long",
+                  day: "numeric",
+                }),
+              })}
+            </p>
+          )}
+          <div className="grid items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {[1.5, 2, 3, 5].map(mult => {
+              const priceCents = Math.round(499 * mult);
+              const busy = pending === "boost" && pendingBoost === mult && buyBoost.isPending;
+              return (
+                <section
+                  key={mult}
+                  className="rise-in flex flex-col rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-6"
+                >
+                  <p className="text-sm font-bold">
+                    {t("billing.boost.name", { multiplier: mult })}
+                  </p>
+                  <div className="mt-3 flex items-end gap-1.5">
+                    <span className="text-3xl font-extrabold tracking-tight">
+                      {formatPrice(priceCents)}
+                    </span>
+                    <span className="pb-1 text-xs text-muted-foreground">
+                      {t("billing.boost.period")}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                    {t("billing.boost.body", { multiplier: mult })}
+                  </p>
+                  <Button
+                    className="mt-5 w-full"
+                    variant="outline"
+                    onClick={() => {
+                      setPending("boost");
+                      setPendingBoost(mult);
+                      buyBoost.mutate({ multiplier: mult });
+                    }}
+                    disabled={!data?.configured || buyBoost.isPending}
+                  >
+                    {busy && <Loader2 size={15} className="animate-spin" />} {" "}
+                    {t("billing.boost.cta")}
+                  </Button>
+                </section>
+              );
+            })}
           </div>
         </div>
 

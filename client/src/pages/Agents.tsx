@@ -263,7 +263,7 @@ function AgentDialog({
             <p className="text-xs leading-5 text-muted-foreground">
               Give an agent its own identity, wallet, memory, and chat. Nova
               Pro unlocks personal agents, agent teams, every premium model,
-              and $10.00 a day.
+              and $9.98/month.
             </p>
           </div>
         ) : (
@@ -330,7 +330,7 @@ function AgentDialog({
                 window.location.href = "/checkout?product=pro";
               }}
             >
-              <Crown className="size-4" /> Upgrade - $7.99/month
+              <Crown className="size-4" /> Upgrade - $9.98/month
             </Button>
           ) : (
           <Button
@@ -425,8 +425,7 @@ function TeamDialog({
             </div>
             <p className="text-xs leading-5 text-muted-foreground">
               Put several agents in one group chat with a shared goal. Nova
-              Pro unlocks agent teams, every premium model, and $10.00
-              a day.
+              Pro unlocks agent teams, every premium model, and $9.98/month.
             </p>
           </div>
         ) : (
@@ -497,7 +496,7 @@ function TeamDialog({
                 window.location.href = "/checkout?product=pro";
               }}
             >
-              <Crown className="size-4" /> Upgrade - $7.99/month
+              <Crown className="size-4" /> Upgrade - $9.98/month
             </Button>
           ) : (
             <Button
@@ -679,7 +678,7 @@ function StarterTeamGallery({
                   data-testid={`starter-team-lock-${team.name}`}
                   title="Agent teams are part of Nova Pro"
                 >
-                  <Crown className="size-3.5" /> Upgrade - $7.99/month
+                  <Crown className="size-3.5" /> Upgrade - $9.98/month
                 </Button>
               ) : (
                 <Button

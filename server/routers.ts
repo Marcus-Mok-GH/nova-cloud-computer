@@ -3,7 +3,6 @@ import { COOKIE_NAME } from "@shared/const";
 import { COUNTRY_CODES } from "@shared/countries";
 import { SKILL_BODY_MAX_LENGTH, SKILL_DESCRIPTION_MAX_LENGTH, SKILL_DESCRIPTION_MESSAGE, SKILL_NAME_MAX_LENGTH, SKILL_NAME_MESSAGE, SKILL_NAME_PATTERN } from "@shared/skills";
 import { z } from "zod";
-import { dollarsToCredits } from "@shared/money";
 import {
   createChatForUser,
   createProjectForUser,
@@ -65,27 +64,27 @@ import {
   getPriorityStatusForUser,
   getSubscriptionForUser,
   getFreeTrialEndsAtForUser,
+  getUserRole,
   hasProAccessForUser,
   getModelAccessForUser,
   hasActiveAccessForUser,
-  getCreditTopUpBalanceForUser,
-  getCreditSavingsOverviewForUser,
-  saveCreditsToSavings,
   setChatModelForUser,
   setWhopCheckoutConfigIdForUser,
   activatePriorityWindowForUser } from "./db";
+import { getActiveBoostMultiplierForUser, getActiveBoostExpiryForUser } from "./db/usageBoosts";
 import { PROCESS_STALE_AFTER_MS } from "./runningProcesses";
 import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";import { CHAT_EFFORT_OPTIONS, EffortId, FREE_CHAT_MODEL_ID, getChatModelById, getChatModels, effortOptionsForModelId, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
-import { PAID_PLAN_CURRENCY, PAID_PLAN_PRICE_CENTS } from "./credits";
 import {
-  CREDIT_TOPUP_CURRENCY,
-  CREDIT_TOPUP_PRODUCTS,
-  formatCreditTopUpPrice,
-  getCreditTopUpProduct,
-} from "@shared/creditTopUps";
+  PAID_PLAN_CURRENCY,
+  PAID_PLAN_PRICE_CENTS,
+  PLUS_PLAN_PRICE_CENTS,
+  USAGE_PLAN_MULTIPLIERS,
+  getDailyUsageLimitForPlan,
+  usagePlanCatalogue,
+} from "./credits";
 import {
   createWhopCheckout,
-  createWhopCreditTopUpCheckout,
+  createWhopBoostCheckout,
   createWhopPriorityCheckout,
   getWhopPlanId,
   getWhopPlusPlanId,
@@ -94,7 +93,6 @@ import {
   isWhopCheckoutDebug,
   WhopNotConfiguredError,
   whopConfigurationMessage,
-  whopCreditTopUpConfigurationMessage,
   whopPriorityConfigurationMessage,
 } from "./whop";
 import { kickPeakQueue } from "./peakQueueScheduler";
@@ -384,50 +382,13 @@ export const appRouter = router({
         }
       }),
   }),
-  credits: router({
+  /**
+   * The account's usage for today: how much of the daily limit is spent, the
+   * token counts behind it, and when it resets. There is no balance to read
+   * or move - usage is spent, never held.
+   */
+  usage: router({
     status: protectedProcedure.query(({ ctx }) => getDailyCreditStatusForUser(ctx.user.id)),
-    /**
-     * The account's two savings balances, one per credit source, plus what
-     * each could still take in. The two are reported separately on purpose:
-     * daily savings carry over past the midnight reset and are then forfeited
-     * at 00:00 UTC, paid savings never expire, and a blended number would
-     * hide that difference.
-     */
-    savings: protectedProcedure.query(({ ctx }) => getCreditSavingsOverviewForUser(ctx.user.id)),
-    /**
-     * Moves credits out of a live balance and into the matching savings
-     * balance. It never mints credits: the account's total spendable credits
-     * are unchanged by the move.
-     *
-     * The amount is in dollars, because that is what every surface shows;
-     * the ledger keeps integer credits (1 credit = 1/1,000 of a dollar).
-     */
-    setAside: protectedProcedure
-      .input(
-        z.object({
-          source: z.enum(["daily", "paid"]),
-          dollars: z.number().positive().max(1_000),
-        })
-      )
-      .mutation(async ({ ctx, input }) => {
-        const credits = dollarsToCredits(input.dollars);
-        if (credits <= 0) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "That amount is too small to set aside." });
-        }
-        const result = await saveCreditsToSavings(ctx.user.id, input.source, credits);
-        if (!result.ok) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              result.reason === "unlimited_allowance"
-                ? "This account has no daily allowance to set aside."
-                : result.reason === "savings_unavailable"
-                  ? "Savings are not available right now. Try again in a moment."
-                  : "There are not enough credits to set aside.",
-          });
-        }
-        return result.balances;
-      }),
   }),
   billing: router({
     status: protectedProcedure.query(({ ctx }) => getPriorityStatusForUser(ctx.user.id)),
@@ -468,18 +429,76 @@ export const appRouter = router({
         }
       }),
     /**
-     * The Nova Pro subscription as the account sees it: plan, Whop checkout
-     * availability, and the bought-credit balance. Every tier draws from the
-     * same daily ledger, so the allowance itself comes from `credits.status`.
+     * The account's active usage boost (if any): multiplier and expiry.
+     */
+    boostStatus: protectedProcedure.query(async ({ ctx }) => {
+      const [multiplier, expiresAt] = await Promise.all([
+        getActiveBoostMultiplierForUser(ctx.user.id),
+        getActiveBoostExpiryForUser(ctx.user.id),
+      ]);
+      return {
+        multiplier,
+        expiresAt: expiresAt ? expiresAt.toISOString() : null,
+      };
+    }),
+    /**
+     * Starts Whop checkout for a 30-day usage boost at the given multiplier.
+     */
+    purchaseBoost: protectedProcedure
+      .input(
+        z.object({
+          multiplier: z.number().refine(v => [1.5, 2, 3, 5].includes(v), "Invalid boost multiplier."),
+          redirectUrl: z.string().url().max(2000).optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        if (!isWhopConfigured()) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: whopConfigurationMessage() });
+        }
+        try {
+          const checkout = await createWhopBoostCheckout({
+            ownerId: ctx.user.id,
+            multiplier: input.multiplier,
+            redirectUrl: input.redirectUrl,
+          });
+          return { url: checkout.purchaseUrl };
+        } catch (error) {
+          const detail = error instanceof WhopNotConfiguredError && error.detail ? error.detail : error instanceof Error ? error.message : String(error);
+          console.error("[Billing] Whop boost checkout creation failed", detail);
+          throw new TRPCError({
+            code: "SERVICE_UNAVAILABLE",
+            message: isWhopCheckoutDebug()
+              ? `Nova could not open boost checkout just now - try again in a moment. [debug: ${detail}]`
+              : "Nova could not open boost checkout just now - try again in a moment.",
+          });
+        }
+      }),
+    /**
+     * The subscription as the account sees it: plan, Whop checkout
+     * availability, and the usage multiplier that plan grants. Every tier
+     * draws from the same daily ledger, so the live numbers come from
+     * `usage.status`.
      */
     subscription: protectedProcedure.query(async ({ ctx }) => {
-      const [subscription, creditTopUps, proAccess, trialEndsAt, accessActive] = await Promise.all([
+      const [subscription, proAccess, trialEndsAt, accessActive] = await Promise.all([
         getSubscriptionForUser(ctx.user.id),
-        getCreditTopUpBalanceForUser(ctx.user.id),
         hasProAccessForUser(ctx.user.id),
         getFreeTrialEndsAtForUser(ctx.user.id),
         hasActiveAccessForUser(ctx.user.id),
       ]);
+      // The usage tier follows the role-aware entitlement policy, not the
+      // raw subscription: an admin on the free plan gets the elevated 1.5x
+      // allowance, and a developer is unlimited. Model access (proAccess)
+      // stays a separate concern.
+      const role = await getUserRole(ctx.user.id);
+      const effectivePlan =
+        role === "developer"
+          ? (subscription.plan === "free" ? "paid" : subscription.plan)
+          : role === "admin" && subscription.plan === "free"
+            ? "plus"
+            : proAccess && subscription.plan === "free"
+              ? "paid"
+              : subscription.plan;
       return {
         plan: subscription.plan,
         /**
@@ -501,18 +520,17 @@ export const appRouter = router({
         cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
         configured: isWhopConfigured(),
         priceCents: PAID_PLAN_PRICE_CENTS,
+        plusPriceCents: PLUS_PLAN_PRICE_CENTS,
         currency: PAID_PLAN_CURRENCY,
-        creditTopUps,
+        /** The usage multiplier ladder every plan is sold from. */
+        usage: {
+          tier: effectivePlan,
+          multiplier: USAGE_PLAN_MULTIPLIERS[effectivePlan],
+          dailyLimitUnits: getDailyUsageLimitForPlan(effectivePlan),
+        },
+        plans: usagePlanCatalogue(),
         /** True when the signed-in address is a known throwaway mailbox. */
         disposableEmail: isDisposableEmail(ctx.user.email),
-        /** The purchasable bundles, priced from the shared catalog. */
-        topUpProducts: CREDIT_TOPUP_PRODUCTS.map(product => ({
-          id: product.id,
-          priceCents: product.priceCents,
-          credits: product.credits,
-          price: formatCreditTopUpPrice(product.priceCents),
-        })),
-        topUpCurrency: CREDIT_TOPUP_CURRENCY,
       };
     }),
     /**
@@ -555,42 +573,6 @@ export const appRouter = router({
           const detail = error instanceof WhopNotConfiguredError && error.detail ? error.detail : error instanceof Error ? error.message : String(error);
           console.error("[Billing] Whop checkout creation failed", detail);
           throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: isWhopCheckoutDebug() ? `Nova could not open checkout just now - try again in a moment. [debug: ${detail}]` : "Nova could not open checkout just now - try again in a moment." });
-        }
-      }),
-    /**
-     * Starts Whop checkout for a one-time credit bundle. Credits are granted
-     * only when the payment webhook arrives - never here - and the amount comes
-     * from the shared catalog, not from anything the client sends.
-     */
-    purchaseCredits: protectedProcedure
-      .input(z.object({
-        productId: z.string().min(1).max(40),
-        redirectUrl: z.string().url().max(2000).optional(),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        const product = getCreditTopUpProduct(input.productId);
-        if (!product) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "That top-up bundle does not exist." });
-        }
-        if (!isWhopConfigured()) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: whopCreditTopUpConfigurationMessage() });
-        }
-        try {
-          const checkout = await createWhopCreditTopUpCheckout({
-            ownerId: ctx.user.id,
-            product,
-            redirectUrl: input.redirectUrl,
-          });
-          return { url: checkout.purchaseUrl };
-        } catch (error) {
-          const detail = error instanceof WhopNotConfiguredError && error.detail ? error.detail : error instanceof Error ? error.message : String(error);
-          console.error("[Billing] Whop credit top-up checkout failed", detail);
-          throw new TRPCError({
-            code: "SERVICE_UNAVAILABLE",
-            message: isWhopCheckoutDebug()
-              ? `Nova could not open credit checkout just now - try again in a moment. [debug: ${detail}]`
-              : "Nova could not open credit checkout just now - try again in a moment.",
-          });
         }
       }),
     /** Whop's hosted page for managing (cancelling) the subscription. */
@@ -874,7 +856,7 @@ export const appRouter = router({
     sendTest: protectedProcedure.input(z.object({ text: z.string().trim().min(1).max(4096).default("Nova is connected to your Telegram bot.") })).mutation(async ({ ctx, input }) => { const credentials = await getTelegramCredentialsForUser(ctx.user.id); if (!credentials?.chatId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Send /start to your bot in Telegram, then discover its chat before sending a message." }); const sent = await sendTelegramMessage(credentials.token, credentials.chatId, input.text); return { success: true as const, messageId: sent.message_id }; }),
     remove: protectedProcedure.mutation(async ({ ctx }) => { const deleted = await deleteTelegramSettingsForUser(ctx.user.id); return { success: deleted } as const; }),
   }),
-  ai: router({ models: protectedProcedure.input(z.object({ forceRefresh: z.boolean().optional() }).optional()).query(async ({ input }) => { try { return await listGatewayModels(input?.forceRefresh); } catch (error) { if (error instanceof AiGatewayClientError) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: error.message }); throw error; } }), status: protectedProcedure.query(({ ctx }) => getAiGatewayStatus(ctx.user.id)), complete: protectedProcedure.input(gatewayCompletionInput).mutation(async ({ ctx, input }) => { try { return await completeWithAiGateway(ctx.user.id, input.prompt, input.modelId); } catch (error) { if (error instanceof AiGatewayClientError) { const code = error.kind === "configuration" || error.kind === "upgrade_required" ? "PRECONDITION_FAILED" : ["rate_limit", "allowance_reached", "credits_exhausted"].includes(error.kind) ? "TOO_MANY_REQUESTS" : error.kind === "client_error" ? "BAD_REQUEST" : "INTERNAL_SERVER_ERROR"; throw new TRPCError({ code, message: error.message }); } throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Nova's AI service is temporarily unavailable. Please retry shortly." }); } }) }),
+  ai: router({ models: protectedProcedure.input(z.object({ forceRefresh: z.boolean().optional() }).optional()).query(async ({ input }) => { try { return await listGatewayModels(input?.forceRefresh); } catch (error) { if (error instanceof AiGatewayClientError) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: error.message }); throw error; } }), status: protectedProcedure.query(({ ctx }) => getAiGatewayStatus(ctx.user.id)), complete: protectedProcedure.input(gatewayCompletionInput).mutation(async ({ ctx, input }) => { try { return await completeWithAiGateway(ctx.user.id, input.prompt, input.modelId); } catch (error) { if (error instanceof AiGatewayClientError) { const code = error.kind === "configuration" || error.kind === "upgrade_required" ? "PRECONDITION_FAILED" : ["rate_limit", "allowance_reached", "usage_exhausted"].includes(error.kind) ? "TOO_MANY_REQUESTS" : error.kind === "client_error" ? "BAD_REQUEST" : "INTERNAL_SERVER_ERROR"; throw new TRPCError({ code, message: error.message }); } throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Nova's AI service is temporarily unavailable. Please retry shortly." }); } }) }),
   /**
    * Public Q&A for the landing page and API docs. No session is required:
    * `server/supportBot.ts` validates the conversation and owns the anonymous

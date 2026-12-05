@@ -2025,9 +2025,9 @@ ${
     } else if (kind === "allowance_reached") {
       reply =
         "Nova's shared request allowance has been reached. New requests are blocked until an administrator raises the cap.";
-    } else if (kind === "credits_exhausted") {
+    } else if (kind === "usage_exhausted") {
       reply =
-        "Your daily Nova balance is used up. It resets tomorrow; everything so far is saved.";
+        "You've reached today's usage limit. It resets at midnight UTC; everything so far is saved.";
     } else if (kind === "rate_limit") {
       reply =
         "Too many requests right now. Everything so far is saved - please try again in a little while.";

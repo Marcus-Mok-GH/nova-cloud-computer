@@ -21,7 +21,7 @@ vi.mock("@/lib/trpc", () => ({
       setUsername: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
       onboarding: { useQuery: () => ({ data: { completed: true, source: null, useCase: null, experience: null } }) },
     },
-    credits: { status: { useQuery: () => ({ data: undefined, isLoading: false }) } },
+    usage: { status: { useQuery: () => ({ data: undefined, isLoading: false }) } },
     // The header's plan badge reads this; the layout renders on every page.
     billing: { subscription: { useQuery: () => ({ data: { plan: "free" } }) } },
     useUtils: () => ({

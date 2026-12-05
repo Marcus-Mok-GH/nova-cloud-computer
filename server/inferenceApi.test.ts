@@ -121,8 +121,8 @@ describe("resolveInferenceModel", () => {
 });
 
 describe("mapGatewayClientError", () => {
-  it("maps exhausted credits and allowances to 429s", () => {
-    expect(mapGatewayClientError(new AiGatewayClientError("out", "credits_exhausted"))).toEqual({ status: 429, type: "rate_limit_error", code: "insufficient_credits" });
+  it("maps exhausted usage and allowances to 429s", () => {
+    expect(mapGatewayClientError(new AiGatewayClientError("out", "usage_exhausted"))).toEqual({ status: 429, type: "rate_limit_error", code: "insufficient_quota" });
     expect(mapGatewayClientError(new AiGatewayClientError("capped", "allowance_reached"))).toEqual({ status: 429, type: "rate_limit_error", code: "allowance_reached" });
   });
 

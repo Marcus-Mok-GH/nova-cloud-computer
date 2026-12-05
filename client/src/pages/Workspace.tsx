@@ -108,7 +108,7 @@ function TrialEndedNotice() {
         className="mt-4 inline-flex items-center gap-2 rounded-full bg-foreground px-5 py-2.5 text-sm font-medium text-background transition hover:opacity-90 dark:bg-white dark:text-black"
       >
         <Crown className="size-4" />
-        Upgrade - $7.99/month
+        Upgrade - $9.98/month
       </button>
     </div>
   );
@@ -116,7 +116,7 @@ function TrialEndedNotice() {
 
 /**
  * Existing accounts on a throwaway mailbox stay signed in, but Nova-hosted
- * compute and the daily credit allowance are off. The only way forward is
+ * compute and the daily usage limit are off. The only way forward is
  * a lasting address or a machine they connect themselves.
  */
 function DisposableAccountNotice() {
@@ -129,7 +129,7 @@ function DisposableAccountNotice() {
         This account uses a temporary email address
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
-        Daily credits and hosted virtual machines are turned off. Connect your
+        Daily usage and hosted virtual machines are turned off. Connect your
         own machine over SSH from Settings → Connections, or use another
         connection there.
       </p>

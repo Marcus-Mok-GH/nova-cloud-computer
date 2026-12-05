@@ -45,7 +45,7 @@ vi.mock("@/lib/trpc", () => ({
         }),
       },
     },
-    credits: { status: { useQuery: () => ({ data: { remainingCredits: 500, dailyCredits: 500, creditValueCents: 1 } }) } },
+    usage: { status: { useQuery: () => ({ data: { unlimited: false, usagePercent: 12, usageLimitUnits: 5_000 } }) } },
     billing: { subscription: { useQuery: () => ({ data: mockSubscription }) } },
     admin: { apiErrorLogs: { useQuery: () => ({ data: mockErrorLogs }) } },
     useUtils: () => ({ workspace: { computer: { invalidate: vi.fn() } } }),

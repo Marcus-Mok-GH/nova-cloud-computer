@@ -17,9 +17,9 @@ import type { CustomModel } from "../drizzle/schema";
  * Each workspace exposes a fixed, one-or-two-choice model surface: Nova's
  * built-in model under the public name `nova-pro`, plus the workspace's own
  * BYOK model when one is selected in Settings. Requests against the built-in
- * model are charged against the owner's daily Nova credits and workspace
- * inference allowance, exactly like chat inside the app; BYOK requests run on
- * the user's own provider and claim no allowance.
+ * model draw from the owner's daily Nova usage limit and workspace inference
+ * allowance, exactly like chat inside the app; BYOK requests run on the user's
+ * own provider and claim no allowance.
  */
 
 export const MAX_INFERENCE_MESSAGES = 40;
@@ -193,8 +193,8 @@ export function mapGatewayClientError(error: AiGatewayClientError): { status: nu
   switch (error.kind) {
     case "client_error":
       return { status: 400, type: "invalid_request_error", code: "bad_request" };
-    case "credits_exhausted":
-      return { status: 429, type: "rate_limit_error", code: "insufficient_credits" };
+    case "usage_exhausted":
+      return { status: 429, type: "rate_limit_error", code: "insufficient_quota" };
     case "allowance_reached":
       return { status: 429, type: "rate_limit_error", code: "allowance_reached" };
     case "rate_limit":
@@ -260,8 +260,8 @@ inferenceApiRouter.get("/me", async (req: Request, res: Response) => {
   try {
     const ownerId = await requireApiOwner(req, res);
     if (ownerId === null) return;
-    const credits = await getDailyCreditStatusForUser(ownerId);
-    res.json({ authenticated: true, credits });
+    const usage = await getDailyCreditStatusForUser(ownerId);
+    res.json({ authenticated: true, usage });
   } catch (error) {
     handleInferenceError(res, error);
   }

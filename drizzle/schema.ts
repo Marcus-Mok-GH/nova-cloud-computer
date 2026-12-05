@@ -171,6 +171,40 @@ export const creditPurchases = pgTable("credit_purchases", {
 export type CreditPurchase = typeof creditPurchases.$inferSelect;
 
 /**
+ * A one-time purchase of a usage boost (top-up).
+ *
+ * A boost raises the account's daily usage limit to `multiplier` x the base
+ * allowance for `expiresAt` (30 days from purchase). One row per purchase,
+ * identified by the provider's payment id so a replayed webhook can never
+ * grant the same boost twice. Boosts are kept out of the subscription ledger:
+ * a lapsed subscription must not inherit a paid boost's allowance, and a boost
+ * never changes the plan or model access.
+ *
+ * `multiplier` is stored so the effective daily limit can be resolved without
+ * re-reading the product catalogue, and `expiresAt` is the instant the boost
+ * stops lifting the cap.
+ */
+export const usageBoosts = pgTable("usage_boosts", {
+  id: serial("id").primaryKey(),
+  ownerId: integer("ownerId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  /** Provider payment id - the idempotency key for webhook replays. */
+  providerPaymentId: varchar("providerPaymentId", { length: 120 }).notNull(),
+  /** Boost product slug, e.g. "boost-1.5x". */
+  productId: varchar("productId", { length: 40 }).notNull(),
+  priceCents: integer("priceCents").notNull(),
+  currency: varchar("currency", { length: 8 }).notNull(),
+  multiplier: integer("multiplierThousandths").notNull(),
+  /** When the boost stops lifting the daily cap. */
+  expiresAt: timestamp("expiresAt", { withTimezone: true }).notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true }).defaultNow().notNull(),
+}, table => [
+  uniqueIndex("usage_boosts_payment_unique").on(table.providerPaymentId),
+  index("usage_boosts_owner_idx").on(table.ownerId, table.createdAt),
+]);
+export type UsageBoost = typeof usageBoosts.$inferSelect;
+
+/**
  * Savings balances: credits the account set aside from its two credit
  * sources, kept apart from one another.
  *

@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { dailyCredits, inferenceAllowances, userSubscriptions, users, whopWebhookEvents } from "../../drizzle/schema";
-import { CREDIT_VALUE_CENTS, DEFAULT_CREDIT_REGION, DEFAULT_DAILY_CREDITS, FREE_TRIAL_DAYS, dailyCreditClaimAllowed, getCreditDay, getDailyCreditPolicyForAccount, type InferenceTokenUsage, type PlanTier } from "../credits";
+import { BASE_DAILY_USAGE_UNITS, CREDIT_VALUE_CENTS, DEFAULT_CREDIT_REGION, DEFAULT_DAILY_CREDITS, FREE_TRIAL_DAYS, USAGE_PLAN_MULTIPLIERS, dailyCreditClaimAllowed, getCreditDay, getDailyCreditPolicyForAccount, getUsageResetAt, type InferenceTokenUsage, type PlanTier } from "../credits";
+import { getActiveBoostMultiplierForUser } from "./usageBoosts";
 import { isDisposableEmail } from "@shared/disposableEmail";
 import type { ModelAccessTier } from "@shared/models";
 import { requireDb } from "./core";
@@ -43,7 +44,8 @@ export async function claimInferenceRequestForUser(ownerId: number, maxRequests:
 
 export async function getDailyCreditStatusForUser(ownerId: number) {
   const db = await requireDb();
-  const creditDay = getCreditDay();
+  const now = new Date();
+  const creditDay = getCreditDay(now);
   const [row] = await db.select().from(dailyCredits)
     .where(and(eq(dailyCredits.ownerId, ownerId), eq(dailyCredits.creditDay, creditDay)))
     .limit(1);
@@ -51,16 +53,36 @@ export async function getDailyCreditStatusForUser(ownerId: number) {
   const plan = (await getSubscriptionForUser(ownerId)).plan;
   const disposableEmail = isDisposableEmail(await getUserEmailForUser(ownerId));
   const policy = getDailyCreditPolicyForAccount(role, plan, row?.region ?? DEFAULT_CREDIT_REGION, { disposableEmail });
-  const dailyCreditsTotal = policy.unlimited ? null : policy.dailyCredits ?? Number(row?.allocatedCredits ?? DEFAULT_DAILY_CREDITS);
+  const boostMultiplier = await getActiveBoostMultiplierForUser(ownerId);
+  const planMultiplier = USAGE_PLAN_MULTIPLIERS[plan];
+  const effectiveMultiplier = boostMultiplier && boostMultiplier > planMultiplier ? boostMultiplier : planMultiplier;
+  const baseDaily = policy.unlimited ? null : policy.dailyCredits ?? Number(row?.allocatedCredits ?? DEFAULT_DAILY_CREDITS);
+  const dailyCreditsTotal = policy.unlimited
+    ? null
+    : baseDaily === null
+      ? null
+      : Math.max(baseDaily, Math.round(BASE_DAILY_USAGE_UNITS * effectiveMultiplier));
   const usedCredits = Number(row?.usedCredits ?? 0);
+  // The user-facing view is usage: how much of today's limit is spent. The
+  // internal ledger keeps its units and token pricing unchanged underneath.
+  const usagePercent =
+    dailyCreditsTotal === null || dailyCreditsTotal <= 0
+      ? null
+      : Math.min(100, Math.round((usedCredits / dailyCreditsTotal) * 100));
   return {
     region: policy.region,
     creditDay,
+    plan,
+    multiplier: policy.unlimited ? null : dailyCreditsTotal === null ? USAGE_PLAN_MULTIPLIERS[plan] : Math.round((dailyCreditsTotal / BASE_DAILY_USAGE_UNITS) * 10) / 10,
     unlimited: policy.unlimited,
     dailyCredits: dailyCreditsTotal,
-    // Credits set aside into savings are counted here too: they were taken
-    // out of today's allowance, so they are no longer part of it.
     usedCredits,
+    // Usage is never held, banked, or set aside: it is spent against today's
+    // limit and resets at UTC midnight.
+    usageLimitUnits: dailyCreditsTotal,
+    usageUsedUnits: usedCredits,
+    usagePercent,
+    resetsAt: getUsageResetAt(now).toISOString(),
     inputTokens: Number(row?.inputTokens ?? 0),
     outputTokens: Number(row?.outputTokens ?? 0),
     remainingCredits: dailyCreditsTotal === null ? null : Math.max(0, dailyCreditsTotal - usedCredits),
@@ -80,9 +102,13 @@ export async function claimDailyCreditForUser(ownerId: number) {
   const disposableEmail = isDisposableEmail(await getUserEmailForUser(ownerId));
   const policy = getDailyCreditPolicyForAccount(role, plan, DEFAULT_CREDIT_REGION, { disposableEmail });
   if (!dailyCreditClaimAllowed(policy)) return undefined;
-  // The stored allocation is only a record-keeping value for an unlimited
-  // developer, so keep it at the standard size in case the role changes later.
-  const storedAllocation = policy.unlimited ? DEFAULT_DAILY_CREDITS : policy.dailyCredits ?? DEFAULT_DAILY_CREDITS;
+  const boostMultiplier = await getActiveBoostMultiplierForUser(ownerId);
+  const planMultiplier = USAGE_PLAN_MULTIPLIERS[plan];
+  const effectiveMultiplier = boostMultiplier && boostMultiplier > planMultiplier ? boostMultiplier : planMultiplier;
+  const baseDaily = policy.unlimited ? DEFAULT_DAILY_CREDITS : policy.dailyCredits ?? DEFAULT_DAILY_CREDITS;
+  const storedAllocation = policy.unlimited
+    ? DEFAULT_DAILY_CREDITS
+    : Math.max(baseDaily, Math.round(BASE_DAILY_USAGE_UNITS * effectiveMultiplier));
   // The allocation is refreshed on every claim so a plan change (free -> plus
   // -> pro, or an elevation) takes effect the same day. A limited claim only
   // succeeds while usage is under that allowance; an unlimited claim has no cap.

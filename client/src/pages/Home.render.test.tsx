@@ -59,8 +59,10 @@ describe("landing and sign-in render", () => {
     expect(markup).not.toContain("canyon-tavern");
     expect(markup).toContain("Free trial");
     expect(markup).toContain("$4.99");
-    expect(markup).toContain("$7.99");
-    expect(markup).toContain("$10.00 a day");
+    expect(markup).toContain("$7.49");
+    expect(markup).toContain("$9.98");
+    expect(markup).toContain("1.5x usage");
+    expect(markup).toContain("2x usage");
     expect(markup).toContain("What exactly is Nova?");
     expect(markup).toContain('href="/docs/api"');
   });

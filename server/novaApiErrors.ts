@@ -30,8 +30,8 @@ function mapGatewayKind(kind: AiGatewayClientError["kind"]): { status: number; c
   switch (kind) {
     case "client_error":
       return { status: 400, code: "bad_request" };
-    case "credits_exhausted":
-      return { status: 429, code: "insufficient_credits" };
+    case "usage_exhausted":
+      return { status: 429, code: "insufficient_quota" };
     case "allowance_reached":
       return { status: 429, code: "allowance_reached" };
     case "rate_limit":

@@ -26,13 +26,14 @@ describe("Waitlist page", () => {
     expect(markup).toContain("One email when we’re back.");
   });
 
-  it("apologises for the disruption and names the goodwill credits", () => {
-    // The note has to be where the inconvenience is actually being felt, and
-    // it has to say what the account is being given.
+  it("apologises for the disruption without promising credits", () => {
+    // The note has to be where the inconvenience is actually being felt. Nova
+    // no longer sells or grants balances, so the apology must not promise one.
     const markup = renderToStaticMarkup(<Waitlist />);
     expect(markup).toContain("We’re sorry for the disruption.");
-    expect(markup).toContain("$1.00");
-    expect(markup).toContain("never expire");
+    expect(markup).toContain("keeps its workspace, plan, and daily usage limit");
+    expect(markup).not.toContain("$1.00");
+    expect(markup).not.toContain("never expire");
   });
 
   it("never offers a way into the product during the outage", () => {

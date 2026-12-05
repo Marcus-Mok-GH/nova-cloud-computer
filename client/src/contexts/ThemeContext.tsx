@@ -16,6 +16,7 @@ export interface ThemeOption {
 /** Every selectable palette. Keep in sync with the blocks in index.css. */
 export const themes: ThemeOption[] = [
   { id: "daylight", labelKey: "settings.theme.name.daylight", mode: "light", descriptionKey: "settings.theme.desc.daylight" },
+  { id: "leafy", labelKey: "settings.theme.name.leafy", mode: "light", descriptionKey: "settings.theme.desc.leafy" },
   { id: "midnight", labelKey: "settings.theme.name.midnight", mode: "dark", descriptionKey: "settings.theme.desc.midnight" },
 ];
 

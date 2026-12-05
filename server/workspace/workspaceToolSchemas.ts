@@ -899,10 +899,11 @@ export const WORKSPACE_TOOLS: GatewayToolDefinition[] = [
                 type: "string",
                 enum: [
                   "ink-classic", "indigo-porcelain", "forest-ink", "kraft-paper", "dune",
+                  "leafy-green",
                   "swiss-blue", "swiss-yellow", "swiss-green", "swiss-orange",
                 ],
                 description:
-                  "Required design system theme: magazine (ink-classic, indigo-porcelain, forest-ink, kraft-paper, dune) or Swiss (swiss-blue, swiss-yellow, swiss-green, swiss-orange).",
+                  "Required design system theme: magazine (ink-classic, indigo-porcelain, forest-ink, kraft-paper, dune, leafy-green) or Swiss (swiss-blue, swiss-yellow, swiss-green, swiss-orange).",
               },
               density: { type: "string", enum: ["airy", "balanced"], description: "Card spacing; balanced is the default." },
             },

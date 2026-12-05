@@ -45,6 +45,18 @@ export const THEMES = [
     monoFont: "Consolas",
   },
   {
+    name: "leafy-green",
+    style: "magazine",
+    ink: "#1B3A24",
+    paper: "#F0F5EE",
+    paperTint: "#E3ECE0",
+    inkTint: "#264A30",
+    accent: "#4CAF50",
+    titleFont: "Cambria",
+    bodyFont: "Calibri",
+    monoFont: "Consolas",
+  },
+  {
     name: "kraft-paper",
     style: "magazine",
     ink: "#2A1E13",

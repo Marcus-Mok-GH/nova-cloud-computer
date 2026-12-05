@@ -606,8 +606,8 @@ export const vi: Translations = {
   "landing.pricing.title": "Daily usage, or your own model.",
   "landing.pricing.body":
     "Built-in models draw from a daily usage limit that resets each day. Connect an OpenAI-compatible provider and Nova can use your key instead.",
-  "landing.pricing.credits.title": "Daily usage",
-  "landing.pricing.credits.body":
+  "landing.pricing.usage.title": "Daily usage",
+  "landing.pricing.usage.body":
     "Each day starts with a fresh usage limit for Nova's built-in models - a 14-day free trial at 1x usage, and no card is required.",
   "landing.pricing.byok.title": "Mang mô hình của riêng bạn",
   "landing.pricing.byok.body": "Kết nối một nhà cung cấp tương thích OpenAI và các cuộc trò chuyện, tự động hóa và công việc nền của bạn có thể chạy trên khóa của bạn. Khóa nhà cung cấp của bạn được lưu trữ mã hóa và chỉ gửi đến nhà cung cấp đó.",

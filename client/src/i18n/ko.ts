@@ -606,8 +606,8 @@ export const ko: Translations = {
   "landing.pricing.title": "Daily usage, or your own model.",
   "landing.pricing.body":
     "Built-in models draw from a daily usage limit that resets each day. Connect an OpenAI-compatible provider and Nova can use your key instead.",
-  "landing.pricing.credits.title": "Daily usage",
-  "landing.pricing.credits.body":
+  "landing.pricing.usage.title": "Daily usage",
+  "landing.pricing.usage.body":
     "Each day starts with a fresh usage limit for Nova's built-in models - a 14-day free trial at 1x usage, and no card is required.",
   "landing.pricing.byok.title": "자신의 모델 가져오기",
   "landing.pricing.byok.body": "OpenAI 호환 공급자를 연결하면 채팅, 자동화 및 백그라운드 작업이 해당 키에서 실행됩니다. 공급자 키는 암호화되어 저장되며 선택한 공급자에게만 전송됩니다.",

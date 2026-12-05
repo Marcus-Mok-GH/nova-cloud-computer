@@ -3,7 +3,7 @@ import { useTranslation } from "@/contexts/LanguageContext";
 import { CtaButton, useEnterNova } from "./shared";
 
 const plans = ["free", "plus", "pro"] as const;
-const topics = ["credits", "byok", "api"] as const;
+const topics = ["usage", "byok", "api"] as const;
 
 export default function Pricing() {
   const { t } = useTranslation();

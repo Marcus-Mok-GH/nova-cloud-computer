@@ -606,8 +606,8 @@ export const zh: Translations = {
   "landing.pricing.title": "Daily usage, or your own model.",
   "landing.pricing.body":
     "Built-in models draw from a daily usage limit that resets each day. Connect an OpenAI-compatible provider and Nova can use your key instead.",
-  "landing.pricing.credits.title": "Daily usage",
-  "landing.pricing.credits.body":
+  "landing.pricing.usage.title": "Daily usage",
+  "landing.pricing.usage.body":
     "Each day starts with a fresh usage limit for Nova's built-in models - a 14-day free trial at 1x usage, and no card is required.",
   "landing.pricing.byok.title": "自带模型",
   "landing.pricing.byok.body": "连接一个兼容 OpenAI 的提供商，您的聊天、自动化和后台任务将使用您的密钥运行。您的提供商密钥已加密存储，仅发送给该提供商。",

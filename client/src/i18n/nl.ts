@@ -606,8 +606,8 @@ export const nl: Translations = {
   "landing.pricing.title": "Daily usage, or your own model.",
   "landing.pricing.body":
     "Built-in models draw from a daily usage limit that resets each day. Connect an OpenAI-compatible provider and Nova can use your key instead.",
-  "landing.pricing.credits.title": "Daily usage",
-  "landing.pricing.credits.body":
+  "landing.pricing.usage.title": "Daily usage",
+  "landing.pricing.usage.body":
     "Each day starts with a fresh usage limit for Nova's built-in models - a 14-day free trial at 1x usage, and no card is required.",
   "landing.pricing.byok.title": "Breng uw eigen model",
   "landing.pricing.byok.body": "Verbind een OpenAI‑compatibele provider en uw chats, automatiseringen en achtergrondtaken kunnen draaien op uw sleutel. Uw provider‑sleutel wordt versleuteld opgeslagen en alleen naar die provider gestuurd.",

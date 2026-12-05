@@ -377,7 +377,7 @@ describe("Workspace rendered browser states", () => {
     };
     const markup = renderWorkspace();
     expect(markup).toContain("Your 14-day free trial has ended");
-    expect(markup).toContain("Upgrade - $7.99/month");
+    expect(markup).toContain("Upgrade - $9.98/month");
     expect(markup).toMatch(/type="submit" disabled/);
   });
 
@@ -391,7 +391,7 @@ describe("Workspace rendered browser states", () => {
     // Restore the location so later tests render the task prompt again.
     globalThis.window = { location: { search: "" } } as unknown as Window & typeof globalThis;
     expect(markup).toContain("Your 14-day free trial has ended");
-    expect(markup).toContain("Upgrade - $7.99/month");
+    expect(markup).toContain("Upgrade - $9.98/month");
   });
 
   it("flags a throwaway mailbox and points to SSH connections on the task prompt", () => {

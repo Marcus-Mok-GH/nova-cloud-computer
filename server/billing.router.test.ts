@@ -23,6 +23,7 @@ const getWhopPlusPlanId = vi.fn(() => "plan_plus");
 const hasProAccessForUser = vi.fn(async () => false);
 /** The usage gate: Pro access OR a still-open 14-day free trial. */
 const hasActiveAccessForUser = vi.fn(async () => true);
+const getUserRole = vi.fn(async () => "user" as const);
 /** When the account's free trial ends (createdAt + 14 days); null = unknown. */
 const getFreeTrialEndsAtForUser = vi.fn(async () => null);
 /** The account's subscription row as billing sees it (free / plus / paid). */
@@ -65,6 +66,7 @@ vi.mock("./db", () => ({
   hasActiveAccessForUser,
   getFreeTrialEndsAtForUser,
   getDailyCreditStatusForUser,
+  getUserRole,
   getActiveCustomModelForUser: vi.fn(async () => null),
   getPriorityStatusForUser,
   hasProAccessForUser,

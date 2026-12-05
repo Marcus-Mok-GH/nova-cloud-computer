@@ -144,7 +144,7 @@ describe("answerSupportQuestion", () => {
 
   it("carries the real plan prices in the server-owned brief", async () => {
     chatMock.mockResolvedValue({
-      text: "Free 14-day trial, Plus S$4.99/mo, Pro S$7.99/mo.",
+      text: "Free 14-day trial, Plus S$4.99/mo, Pro S$9.98/mo.",
       model: "test",
     });
 

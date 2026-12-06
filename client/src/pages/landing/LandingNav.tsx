@@ -4,6 +4,7 @@ import { useTranslation } from "@/contexts/LanguageContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { cn } from "@/lib/utils";
 import { CtaButton, landingAnchors, useEnterNova } from "./shared";
+import NovaLogo from "@/components/NovaLogo";
 
 const navLinkClasses =
   "whitespace-nowrap rounded-full px-2 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -141,14 +142,7 @@ export default function LandingNav() {
           className="flex min-h-11 items-center gap-2.5"
           aria-label="Nova"
         >
-          <img
-            src="/logo-96.png"
-            alt=""
-            width="27"
-            height="27"
-            className="rounded-[7px]"
-            loading="eager"
-          />
+          <NovaLogo size={27} className="rounded-[7px]" ariaHidden />
           <span className="text-[17px] font-bold tracking-[-0.02em] text-foreground">
             Nova
           </span>

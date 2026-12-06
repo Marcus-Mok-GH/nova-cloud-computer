@@ -179,7 +179,7 @@ export default function Terminal() {
       <div className="flex flex-col gap-4 p-4 md:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="flex items-center gap-2 text-xl font-semibold"><SquareTerminal className="size-5 text-orange-500" aria-hidden /> Terminal</h1>
+            <h1 className="flex items-center gap-2 text-xl font-semibold"><SquareTerminal className="size-5 text-primary" aria-hidden /> Terminal</h1>
             <p className="text-sm text-muted-foreground">A live shell in your agent VM - the same sandbox Nova works in.</p>
           </div>
           <div className="flex items-center gap-2">

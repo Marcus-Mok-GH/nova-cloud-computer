@@ -33,12 +33,18 @@ export default function NovaLogo({
       <img
         {...shared}
         src="/logo-96.png"
-        className={`${className} dark:hidden`.trim()}
+        className={`${className} dark:hidden nova-logo-default`.trim()}
       />
       <img
         {...shared}
         src="/logo-dark-96.png"
-        className={`${className} hidden dark:block`.trim()}
+        className={`${className} hidden dark:block nova-logo-default`.trim()}
+      />
+      <img
+        {...shared}
+        src="/logo-leafy-96.png"
+        loading="lazy"
+        className={`${className} nova-logo-leafy`.trim()}
       />
     </>
   );

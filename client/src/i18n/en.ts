@@ -118,8 +118,10 @@ export const en = {
   "settings.theme.light": "Light",
   "settings.theme.dark": "Dark",
   "settings.theme.name.daylight": "Daylight",
+  "settings.theme.name.leafy": "Leafy",
   "settings.theme.name.midnight": "Midnight",
   "settings.theme.desc.daylight": "Warm neutral with orange accents",
+  "settings.theme.desc.leafy": "Fresh green with leafy accents",
   "settings.theme.desc.midnight": "Neutral black with orange accents",
 
   // Settings: personalisation

@@ -34,18 +34,18 @@ const LEAFY = {
 
 const LOOP_MS = 3000;
 
-const rgba = (rgb: number[], alpha: number) =>
+const rgba = (rgb: readonly number[], alpha: number) =>
   `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
 
-const mix = (a: number[], b: number[], t: number): number[] =>
+const mix = (a: readonly number[], b: readonly number[], t: number): number[] =>
   a.map((v, i) => Math.round(v * (1 - t) + b[i] * t));
 
 export interface WorkingBlobColors {
-  MID: number[];
-  EMBER_STRONG: number[];
-  GLOW: number[];
-  CORE: number[];
-  SUNRISE: number[];
+  MID: readonly number[];
+  EMBER_STRONG: readonly number[];
+  GLOW: readonly number[];
+  CORE: readonly number[];
+  SUNRISE: readonly number[];
 }
 
 export interface WorkingBlobFrame {

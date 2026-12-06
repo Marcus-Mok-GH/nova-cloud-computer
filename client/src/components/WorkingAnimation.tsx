@@ -23,6 +23,15 @@ const CORE = [255, 246, 230];
 /** --nova-sunrise: the halo. */
 const SUNRISE = [240, 138, 60];
 
+/** Leafy-theme green palette (mirrors the oklch leafy tokens). */
+const LEAFY = {
+  MID: [60, 149, 68],
+  EMBER_STRONG: [0, 96, 9],
+  GLOW: [181, 216, 181],
+  CORE: [240, 250, 235],
+  SUNRISE: [59, 157, 69],
+} as const;
+
 const LOOP_MS = 3000;
 
 const rgba = (rgb: number[], alpha: number) =>
@@ -31,19 +40,36 @@ const rgba = (rgb: number[], alpha: number) =>
 const mix = (a: number[], b: number[], t: number): number[] =>
   a.map((v, i) => Math.round(v * (1 - t) + b[i] * t));
 
+export interface WorkingBlobColors {
+  MID: number[];
+  EMBER_STRONG: number[];
+  GLOW: number[];
+  CORE: number[];
+  SUNRISE: number[];
+}
+
 export interface WorkingBlobFrame {
   /** Loop phase in [0, 1). */
   phase: number;
   /** Motion multiplier; tiny canvases exaggerate so the breath stays visible. */
   amplitude?: number;
+  /** Override the brand colour set (defaults to the ember palette). */
+  colors?: WorkingBlobColors;
 }
 
 /** Draw one frame of the working blob into a `size` x `size` CSS-pixel box. */
 export function drawWorkingBlob(
   ctx: CanvasRenderingContext2D,
   size: number,
-  { phase, amplitude = 1 }: WorkingBlobFrame
+  { phase, amplitude = 1, colors }: WorkingBlobFrame
 ): void {
+  const C = colors ?? {
+    MID: MID,
+    EMBER_STRONG: EMBER_STRONG,
+    GLOW: GLOW,
+    CORE: CORE,
+    SUNRISE: SUNRISE,
+  };
   const p = ((phase % 1) + 1) % 1;
   const ang = 2 * Math.PI * p;
   const cx = size / 2 + 0.006 * size * Math.sin(ang) * amplitude;
@@ -58,8 +84,8 @@ export function drawWorkingBlob(
 
   // sunrise halo
   const halo = ctx.createRadialGradient(cx, cy, r * 0.5, cx, cy, r * 1.95);
-  halo.addColorStop(0, rgba(SUNRISE, 0.15 + 0.05 * Math.sin(ang)));
-  halo.addColorStop(1, rgba(SUNRISE, 0));
+  halo.addColorStop(0, rgba(C.SUNRISE, 0.15 + 0.05 * Math.sin(ang)));
+  halo.addColorStop(1, rgba(C.SUNRISE, 0));
   ctx.fillStyle = halo;
   ctx.fillRect(0, 0, size, size);
 
@@ -81,15 +107,15 @@ export function drawWorkingBlob(
   }
   ctx.closePath();
   const body = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 1.08);
-  body.addColorStop(0, rgba(MID, 1));
-  body.addColorStop(0.7, rgba(mix(MID, EMBER_STRONG, 0.55), 1));
-  body.addColorStop(1, rgba(EMBER_STRONG, 1));
+  body.addColorStop(0, rgba(C.MID, 1));
+  body.addColorStop(0.7, rgba(mix(C.MID, C.EMBER_STRONG, 0.55), 1));
+  body.addColorStop(1, rgba(C.EMBER_STRONG, 1));
   ctx.fillStyle = body;
   ctx.fill();
 
   // white-gold core light
   const coreR = r * 0.62;
-  const coreColor = mix(GLOW, CORE, 0.6 * ignite);
+  const coreColor = mix(C.GLOW, C.CORE, 0.6 * ignite);
   const coreAlpha = 0.78 + 0.22 * ignite;
   const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
   core.addColorStop(0, rgba(coreColor, coreAlpha));
@@ -126,11 +152,15 @@ export function WorkingAnimation({
     canvas.height = Math.round(size * dpr);
     ctx.scale(dpr, dpr);
     const amplitude = size < 76 ? 1.8 : 1;
-    const reduced =
+    const colors = () =>
+    document.documentElement.getAttribute("data-theme") === "leafy"
+      ? LEAFY
+      : { MID, EMBER_STRONG, GLOW, CORE, SUNRISE };
+  const reduced =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) {
-      drawWorkingBlob(ctx, size, { phase: 0, amplitude });
+      drawWorkingBlob(ctx, size, { phase: 0, amplitude, colors: colors() });
       return;
     }
     const start = performance.now();
@@ -139,6 +169,7 @@ export function WorkingAnimation({
       drawWorkingBlob(ctx, size, {
         phase: ((now - start) % LOOP_MS) / LOOP_MS,
         amplitude,
+        colors: colors(),
       });
       raf = requestAnimationFrame(tick);
     };

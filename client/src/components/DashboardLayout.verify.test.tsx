@@ -64,7 +64,20 @@ vi.mock("wouter", () => ({ useLocation: () => [mockPath, vi.fn()], useSearch: ()
 
 vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem: () => {} }, innerWidth: 1200, addEventListener: () => {} });
 
-import DashboardLayout, { planRows } from "./DashboardLayout";
+import DashboardLayout, { planMenuDevRow, planRows } from "./DashboardLayout";
+
+describe("planMenuDevRow", () => {
+  it("offers the Dev shortcut to the developer rank only", () => {
+    expect(planMenuDevRow("developer")).toEqual({
+      labelKey: "layout.dev.menuLabel",
+      path: "/app/admin/database",
+    });
+    // The row is filtered out, never locked - other ranks must not see it.
+    expect(planMenuDevRow("admin")).toBeNull();
+    expect(planMenuDevRow("user")).toBeNull();
+    expect(planMenuDevRow(undefined)).toBeNull();
+  });
+});
 
 describe("planRows", () => {
   it("lists every tier for a free account, with Plus and Pro locked", () => {

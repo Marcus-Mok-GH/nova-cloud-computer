@@ -38,14 +38,20 @@ vi.mock("./core", () => ({
 }));
 
 const executeRows = vi.fn();
-
-vi.mock("../db", () => ({
-  getDb: async () => ({
-    execute: async () => ({ rows: executeRows() }),
-  }),
+/** Last query handed to the pool, so a test can pin WHAT gets asked. */
+let executedQuery: unknown;
+const getDbMock = vi.fn(async () => ({
+  execute: async (query: unknown) => {
+    executedQuery = query;
+    return { rows: executeRows() };
+  },
 }));
 
-const { getDatabaseStatus, hostOf } = await import("./status");
+vi.mock("../db", () => ({
+  getDb: () => getDbMock(),
+}));
+
+const { getDatabaseStatus, getReplicationStatus, hostOf } = await import("./status");
 
 const PRIMARY_URL = "postgresql://user:secret@primary.example.neon.tech:5432/neondb";
 const BACKUP_URL = "postgresql://user:secret@backup.example.neon.tech:5432/neondb";
@@ -211,6 +217,52 @@ describe("getDatabaseStatus", () => {
     process.env.NOVA_DB_RECONCILE = "true";
     const status = await getDatabaseStatus();
     expect(status.reconciliation.enabled).toBe(false);
+  });
+});
+
+describe("getReplicationStatus", () => {
+  it("maps slot rows into streams and asks only about real slots", async () => {
+    executeRows.mockReturnValue([
+      { slot: "nova_neon_slot", applicationName: "nova_neon_sub", state: "streaming", active: true, lag: "00:00:00.123456" },
+      { slot: "nova_backup2_slot", applicationName: null, state: null, active: false, lag: null },
+    ]);
+
+    const status = await getReplicationStatus();
+
+    expect(status.readError).toBeNull();
+    expect(status.streams).toEqual([
+      { slot: "nova_neon_slot", applicationName: "nova_neon_sub", state: "streaming", active: true, lag: "00:00:00.123456" },
+      { slot: "nova_backup2_slot", applicationName: null, state: null, active: false, lag: null },
+    ]);
+    // Neon's provider slots must stay filtered out - they are not our streams.
+    // A drizzle `sql` object nests its text under queryChunks[].value, so the
+    // query text is only reachable through a serialization, not String().
+    const asked = JSON.stringify(executedQuery);
+    expect(asked).toContain("pg_replication_slots");
+    expect(asked).toContain("wal_proposer_slot");
+
+    executeRows.mockReturnValue([]);
+  });
+
+  it("turns a failed catalog read into readError instead of throwing", async () => {
+    executeRows.mockImplementation(() => {
+      throw new Error("permission denied for table pg_replication_slots");
+    });
+
+    const status = await getReplicationStatus();
+
+    expect(status.streams).toEqual([]);
+    expect(status.readError).toContain("permission denied");
+
+    executeRows.mockReturnValue([]);
+  });
+
+  it("says so when no database is configured", async () => {
+    getDbMock.mockResolvedValueOnce(null);
+
+    const status = await getReplicationStatus();
+
+    expect(status).toEqual({ streams: [], readError: "No database configured." });
   });
 });
 

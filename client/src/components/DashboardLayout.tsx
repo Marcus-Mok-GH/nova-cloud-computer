@@ -57,6 +57,19 @@ export function planRows(proAccess: boolean, isAdmin: boolean, plan: "free" | "p
   })).filter(row => row.id !== "admin" || isAdmin);
 }
 
+/**
+ * The plan menu's Dev row: a developer-only shortcut to the admin console's
+ * database tab, where the ops-status card lives. Other ranks get no row at
+ * all - filtered out, never locked (same rule as the Admin tier).
+ */
+export function planMenuDevRow(
+  role: string | undefined
+): { labelKey: TranslationKey; path: string } | null {
+  return role === "developer"
+    ? { labelKey: "layout.dev.menuLabel", path: "/app/admin/database" }
+    : null;
+}
+
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { loading, user, logout } = useAuth();
@@ -171,6 +184,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // (the same gate that owns the Admin and Notifications entries) hold it.
   const rows = subscription.data ? planRows(proAccess, isConsoleOperator, subscription.data.plan) : undefined;
   const topPlan = rows?.find(row => row.current);
+  const devRow = planMenuDevRow(user?.role);
 
   if (loading) return <DashboardLayoutSkeleton />;
   if (!user) return <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-6"><div className="w-full max-w-sm rounded-3xl border border-border bg-card p-6 text-center shadow-[0_24px_80px_rgba(0,0,0,0.12)] sm:p-8"><NovaLogo size={34} className="mx-auto" /><h1 className="mt-5 text-2xl font-extrabold tracking-tight text-foreground">{t("layout.signInTitle")}</h1><p className="mt-2 text-sm leading-6 text-muted-foreground">{t("layout.signInBody")}</p><button onClick={() => window.location.assign("/sign-in")} className="pill-btn pill-btn-primary mt-6 w-full">{t("layout.signIn")}</button></div></div>;
@@ -258,6 +272,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 );
               })}
               <DropdownMenuSeparator />
+              {devRow && (
+                <DropdownMenuItem
+                  aria-label={t("layout.dev.aria")}
+                  onSelect={event => {
+                    event.preventDefault();
+                    go(devRow.path);
+                  }}
+                  className="cursor-pointer rounded-lg py-2.5 text-xs font-semibold text-muted-foreground"
+                >
+                  {t(devRow.labelKey)}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 onSelect={event => {
                   event.preventDefault();

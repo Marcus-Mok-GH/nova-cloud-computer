@@ -68,6 +68,19 @@ export const en = {
   "layout.plan.locked": "Locked",
   "layout.plan.manage": "Manage your plan",
 
+  // Developer status menu (plan-menu Dev row + admin database card)
+  "layout.dev.aria": "Developer status menu",
+  "layout.dev.menuLabel": "Dev",
+  "layout.dev.serving": "Serving",
+  "layout.dev.health": "Health",
+  "layout.dev.replication": "Replication",
+  "layout.dev.up": "Up",
+  "layout.dev.down": "Down",
+  "layout.dev.off": "Off",
+  "layout.dev.loading": "Loading status…",
+  "layout.dev.error": "Could not load status.",
+  "layout.dev.noStreams": "No replication streams",
+
   // More page
   "more.title": "More",
   "more.subtitle": "Everything in your Nova workspace.",

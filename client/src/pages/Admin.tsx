@@ -12,6 +12,7 @@ import {
   MessageSquareText,
   RotateCcw,
   ShieldCheck,
+  Terminal,
   Trash2,
   Users as UsersIcon,
   Zap,
@@ -21,6 +22,7 @@ import { toast } from "sonner";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
+import { DevStatusPanel } from "@/components/DevStatusPanel";
 import { MarkdownText } from "@/lib/markdown";
 import { formatFileSize } from "@/lib/formatFileSize";
 import { pluralize } from "@shared/text";
@@ -565,6 +567,35 @@ export function AdminDatabaseStatus() {
   );
 }
 
+/**
+ * The Dev ops card: serving, per-hop health, and the logical-replication
+ * streams - the facts the plan menu's developer-only Dev row jumps here for.
+ * Shares `databaseStatus`'s cache key with the Database card above (one
+ * request, two observers) and refetches on the same 60s cadence.
+ */
+function DevStatusCard() {
+  const status = trpc.admin.databaseStatus.useQuery(
+    { probe: false },
+    { retry: false, refetchInterval: 60_000 }
+  );
+  const replication = trpc.admin.replicationStatus.useQuery(undefined, {
+    retry: false,
+    refetchInterval: 60_000,
+  });
+  return (
+    <div className="mt-4 overflow-hidden rounded-2xl border border-border bg-card dark:border-white/10 dark:bg-card">
+      <div className="border-b border-border px-5 py-4 dark:border-white/5">
+        <h2 className="flex items-center gap-2 text-sm font-bold">
+          <Terminal className="size-4" /> Dev status
+        </h2>
+      </div>
+      <div className="px-5 pb-5 pt-4">
+        <DevStatusPanel status={status} replication={replication} />
+      </div>
+    </div>
+  );
+}
+
 export default function Admin() {
   const { loading, user } = useAuth();
   const utils = trpc.useUtils();
@@ -795,6 +826,7 @@ export default function Admin() {
         ) : activeTab === "database" ? (
           <div role="tabpanel" className="mt-4">
             <AdminDatabaseStatus />
+            <DevStatusCard />
           </div>
         ) : (
           <>

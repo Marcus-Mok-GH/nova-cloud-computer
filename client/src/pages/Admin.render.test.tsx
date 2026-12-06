@@ -54,6 +54,19 @@ vi.mock("@/lib/trpc", () => ({
           refetch: vi.fn(),
         }),
       },
+      replicationStatus: {
+        useQuery: () => ({
+          data: {
+            streams: [
+              { slot: "nova_neon_slot", applicationName: "nova_neon_sub", state: "streaming", active: true, lag: "00:00:00.001" },
+              { slot: "nova_backup2_slot", applicationName: "nova_backup2_sub", state: "streaming", active: true, lag: "00:00:00.002" },
+            ],
+            readError: null,
+          },
+          isLoading: false,
+          isError: false,
+        }),
+      },
     },
   },
 }));
@@ -127,6 +140,11 @@ describe("Admin console page", () => {
     expect(markup).toContain("serving");
     // Reconciliation is off and says why that matters.
     expect(markup).toContain("Reconciliation is off");
+    // The Dev ops card rides along on the database tab.
+    expect(markup).toContain("Dev status");
+    expect(markup).toContain('data-testid="dev-serving"');
+    expect(markup).toContain("nova_neon_sub");
+    expect(markup).toContain("streaming");
 
     databaseStatusData = undefined;
   });

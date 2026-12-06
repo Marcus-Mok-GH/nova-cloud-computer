@@ -40,36 +40,25 @@ const rgba = (rgb: readonly number[], alpha: number) =>
 const mix = (a: readonly number[], b: readonly number[], t: number): number[] =>
   a.map((v, i) => Math.round(v * (1 - t) + b[i] * t));
 
-export interface WorkingBlobColors {
-  MID: readonly number[];
-  EMBER_STRONG: readonly number[];
-  GLOW: readonly number[];
-  CORE: readonly number[];
-  SUNRISE: readonly number[];
-}
-
 export interface WorkingBlobFrame {
   /** Loop phase in [0, 1). */
   phase: number;
   /** Motion multiplier; tiny canvases exaggerate so the breath stays visible. */
   amplitude?: number;
-  /** Override the brand colour set (defaults to the ember palette). */
-  colors?: WorkingBlobColors;
 }
 
 /** Draw one frame of the working blob into a `size` x `size` CSS-pixel box. */
 export function drawWorkingBlob(
   ctx: CanvasRenderingContext2D,
   size: number,
-  { phase, amplitude = 1, colors }: WorkingBlobFrame
+  { phase, amplitude = 1 }: WorkingBlobFrame
 ): void {
-  const C = colors ?? {
-    MID: MID,
-    EMBER_STRONG: EMBER_STRONG,
-    GLOW: GLOW,
-    CORE: CORE,
-    SUNRISE: SUNRISE,
-  };
+  const isLeafy =
+    typeof document !== "undefined" &&
+    document.documentElement.getAttribute("data-theme") === "leafy";
+  const C = isLeafy
+    ? LEAFY
+    : { MID, EMBER_STRONG, GLOW, CORE, SUNRISE };
   const p = ((phase % 1) + 1) % 1;
   const ang = 2 * Math.PI * p;
   const cx = size / 2 + 0.006 * size * Math.sin(ang) * amplitude;
@@ -152,15 +141,11 @@ export function WorkingAnimation({
     canvas.height = Math.round(size * dpr);
     ctx.scale(dpr, dpr);
     const amplitude = size < 76 ? 1.8 : 1;
-    const colors = () =>
-    document.documentElement.getAttribute("data-theme") === "leafy"
-      ? LEAFY
-      : { MID, EMBER_STRONG, GLOW, CORE, SUNRISE };
-  const reduced =
+    const reduced =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) {
-      drawWorkingBlob(ctx, size, { phase: 0, amplitude, colors: colors() });
+      drawWorkingBlob(ctx, size, { phase: 0, amplitude });
       return;
     }
     const start = performance.now();
@@ -169,7 +154,6 @@ export function WorkingAnimation({
       drawWorkingBlob(ctx, size, {
         phase: ((now - start) % LOOP_MS) / LOOP_MS,
         amplitude,
-        colors: colors(),
       });
       raf = requestAnimationFrame(tick);
     };

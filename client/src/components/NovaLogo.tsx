@@ -43,6 +43,7 @@ export default function NovaLogo({
       <img
         {...shared}
         src="/logo-leafy-96.png"
+        loading="lazy"
         className={`${className} nova-logo-leafy`.trim()}
       />
     </>

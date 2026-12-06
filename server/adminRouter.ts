@@ -3,7 +3,7 @@ import { z } from "zod";
 import { adminProcedure, router } from "./_core/trpc";
 import { countOtherActiveAdmins, deleteUserForAdmin, getAdminOverview, getUserChatsForAdmin, getUserFileContentForAdmin, getUserFilesForAdmin, getUserRoleForAdmin, listUsersForAdmin, setUserBannedForAdmin, setUserRoleForAdmin } from "./admin";
 import { clearNovaApiErrorLogs, listNovaApiErrorLogs } from "./novaApiErrors";
-import { getDatabaseStatus } from "./db/status";
+import { getDatabaseStatus, getReplicationStatus } from "./db/status";
 
 const managedRole = z.enum(["user", "admin"]);
 
@@ -116,4 +116,12 @@ export const adminRouter = router({
       z.object({ probe: z.boolean().optional() }).optional()
     )
     .query(({ input }) => getDatabaseStatus({ probe: input?.probe === true })),
+
+  /**
+   * Logical-replication streams on the active database: which standby slots
+   * exist, whether each is live, and its replay lag. Feeds the developer-only
+   * Dev menu in the top bar; `adminProcedure` because the slot names describe
+   * the infrastructure.
+   */
+  replicationStatus: adminProcedure.query(() => getReplicationStatus()),
 });

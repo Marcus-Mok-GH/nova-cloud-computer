@@ -1,3 +1,23 @@
+2026-12-06 - feat(dev): add a developer-only Dev row to the plan menu
+
+The plan dropdown beside the wordmark gains a "Dev" row for `role ===
+"developer"` accounts (filtered out for everyone else, never locked), which
+jumps to the admin console's database tab. That tab gains a "Dev status"
+card carrying the three ops facts that otherwise need the routing view:
+which database is serving, how each configured failover hop is doing, and
+whether the main-to-standby logical-replication streams are live
+(subscription, slot, walsender state, replay lag). Both reads are new
+`adminProcedure` procs: `databaseStatus` with `probe: false` (the in-memory
+routing view, so rendering the card never dials a hop or wakes a suspended
+Neon compute - it shares the Database card's cache key, so the tab issues
+one request for both) and `replicationStatus`, a `pg_replication_slots` join
+to `pg_stat_replication` added to `server/db/status.ts` that filters Neon's
+own `wal_proposer_slot` and `wal_retention_slot` out and reports a failed
+catalog read as `readError` rather than throwing. The card refetches on the
+same 60s cadence as the Database card, the panel shows neutral loading and
+error rows instead of guessed defaults, and the copy rides `layout.dev.*`
+in i18n.
+
 2026-12-04 - feat(models): add Gemini 4 Hydrogen on APInex's free record
 
 The chat catalogue gains a Plus-and-Pro slot, `gemini-4-hydrogen` (label

@@ -190,3 +190,79 @@ export async function getDatabaseStatus(
     reconciliation: await readReconciliation(),
   };
 }
+
+export type ReplicationStream = {
+  /** Slot name, e.g. `nova_neon_slot`. */
+  slot: string;
+  /** The subscription's `application_name`; null when nothing is attached. */
+  applicationName: string | null;
+  /** walsender state (`streaming`, `idle`, `catchup`, ...); null when the slot is inactive. */
+  state: string | null;
+  /** Whether a walsender is currently attached to the slot. */
+  active: boolean;
+  /** `pg_stat_replication.replay_lag` as text; null when not streaming. */
+  lag: string | null;
+};
+
+export type ReplicationStatus = {
+  streams: ReplicationStream[];
+  readError: string | null;
+};
+
+/**
+ * Logical-replication streams visible from the ACTIVE database: which standbys
+ * are attached, their walsender state, and how far behind each one replays.
+ * This is what the developer-only Dev menu in the top bar reads.
+ *
+ * Neon's own slots (`wal_proposer_slot`, `wal_retention_slot`) are provider
+ * plumbing rather than our main-to-standby replication, so they are filtered
+ * out - otherwise every render would report two streams nobody created.
+ * Catalog reads only, but still lazily imported like `readReconciliation`
+ * so tests can stub `../db`.
+ */
+export async function getReplicationStatus(): Promise<ReplicationStatus> {
+  const { getDb } = await import("../db");
+  const db = await getDb().catch(() => null);
+  if (!db) {
+    return { streams: [], readError: "No database configured." };
+  }
+  try {
+    const { sql } = await import("drizzle-orm");
+    const result = (await db.execute(sql`
+      select s.slot_name as slot,
+             s.active as active,
+             r.application_name as "applicationName",
+             r.state as state,
+             r.replay_lag::text as lag
+      from pg_replication_slots s
+      left join pg_stat_replication r on r.pid = s.active_pid
+      where s.slot_name not in ('wal_proposer_slot', 'wal_retention_slot')
+      order by s.slot_name
+    `)) as unknown as {
+      rows?: Array<{
+        slot: string;
+        active: boolean;
+        applicationName: string | null;
+        state: string | null;
+        lag: string | null;
+      }>;
+    };
+    return {
+      streams: (result.rows ?? []).map(row => ({
+        slot: row.slot,
+        applicationName: row.applicationName ?? null,
+        state: row.state ?? null,
+        active: Boolean(row.active),
+        lag: row.lag ?? null,
+      })),
+      readError: null,
+    };
+  } catch (error) {
+    // A permission or relation failure is reported as data, matching
+    // `readReconciliation`: the menu should say WHY it is empty, not throw.
+    return {
+      streams: [],
+      readError: error instanceof Error ? error.message : String(error),
+    };
+  }
+}

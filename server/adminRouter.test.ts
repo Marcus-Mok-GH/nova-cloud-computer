@@ -45,7 +45,18 @@ const databaseStatusSpy = vi.fn(async () => ({
   reconciliation: { enabled: false, roles: [], readError: null },
 }));
 
-vi.mock("./db/status", () => ({ getDatabaseStatus: databaseStatusSpy }));
+const replicationStatusSpy = vi.fn(async () => ({
+  streams: [
+    { slot: "nova_neon_slot", applicationName: "nova_neon_sub", state: "streaming", active: true, lag: "00:00:00.001234" },
+    { slot: "nova_backup2_slot", applicationName: "nova_backup2_sub", state: "streaming", active: true, lag: "00:00:00.004567" },
+  ],
+  readError: null,
+}));
+
+vi.mock("./db/status", () => ({
+  getDatabaseStatus: databaseStatusSpy,
+  getReplicationStatus: replicationStatusSpy,
+}));
 
 vi.mock("./admin", () => ({
   getAdminOverview: overviewSpy,
@@ -96,6 +107,8 @@ describe("Nova admin console API", () => {
     await expect(anonymous.admin.overview()).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(anonymous.admin.databaseStatus({ probe: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(member.admin.databaseStatus()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(anonymous.admin.replicationStatus()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(member.admin.replicationStatus()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("reports the database chain to an admin and forwards the probe flag", async () => {
@@ -112,6 +125,19 @@ describe("Nova admin console API", () => {
     // The input is optional: opening the tab must not need a payload at all.
     await caller.admin.databaseStatus(undefined);
     expect(databaseStatusSpy).toHaveBeenLastCalledWith({ probe: false });
+  });
+
+  it("reports replication streams to admins and to the developer rank", async () => {
+    const admin = appRouter.createCaller(contextFor(userRow(1, "admin")));
+    const dev = appRouter.createCaller(contextFor(userRow(9, "developer")));
+
+    const fromAdmin = await admin.admin.replicationStatus();
+    expect(fromAdmin.streams.map(stream => stream.slot)).toEqual(["nova_neon_slot", "nova_backup2_slot"]);
+    expect(fromAdmin.readError).toBeNull();
+
+    // The developer rank supersedes admin, so the Dev menu works for it too.
+    await dev.admin.replicationStatus();
+    expect(replicationStatusSpy).toHaveBeenCalledTimes(2);
   });
 
   it("promotes and demotes accounts through an admin caller", async () => {

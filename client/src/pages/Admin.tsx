@@ -298,7 +298,7 @@ export function AdminApiErrorNotifications() {
 
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-card dark:border-white/10 dark:bg-card">
-      <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-4 dark:border-white/5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4 dark:border-white/5">
         <h2 className="flex items-center gap-2 text-sm font-bold">
           <Bell className="size-4" /> Notifications
           <span className="text-xs font-normal text-muted-foreground">
@@ -785,7 +785,7 @@ export default function Admin() {
           ))}
         </div>
 
-        <div role="tablist" aria-label="Admin sections" className="mt-8 flex gap-2">
+        <div role="tablist" aria-label="Admin sections" className="mt-8 flex flex-wrap gap-2">
           <button
             role="tab"
             aria-selected={activeTab === "accounts"}
@@ -857,27 +857,29 @@ export default function Admin() {
                     className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
                   >
                     <div className="min-w-0">
-                      <p className="flex items-center gap-2 truncate text-sm font-semibold">
-                        {account.email ??
-                          account.name ??
-                          `Account #${account.id}`}
+                      <p className="flex items-center gap-2 text-sm font-semibold">
+                        <span className="min-w-0 shrink truncate">
+                          {account.email ??
+                            account.name ??
+                            `Account #${account.id}`}
+                        </span>
                         {account.role === "admin" && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
                             admin
                           </span>
                         )}
                         {account.role === "developer" && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
                             developer
                           </span>
                         )}
                         {isSelf && (
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+                          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
                             you
                           </span>
                         )}
                         {account.bannedAt && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-red-700 dark:bg-red-500/10 dark:text-red-300">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-red-700 dark:bg-red-500/10 dark:text-red-300">
                             banned
                           </span>
                         )}
@@ -889,7 +891,7 @@ export default function Admin() {
                         {formatStamp(account.lastSignedIn)}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         onClick={() =>
                           setInspectingUserId(

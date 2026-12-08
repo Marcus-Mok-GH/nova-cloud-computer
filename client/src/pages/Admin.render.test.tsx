@@ -90,6 +90,25 @@ describe("Admin console page", () => {
     expect(markup).toContain("Inspect");
   });
 
+  it("keeps every dense row wrappable so no phone width overflows", () => {
+    // Measured at 390/360/320px: the tab strip needs 396px, the account
+    // action cluster 378px and the notifications header 349px - each wider
+    // than a phone card, so all three must wrap instead of clipping.
+    setAuth({ id: 1, role: "admin" });
+    mockPath = "/app/admin";
+    const markup = renderToStaticMarkup(<Admin />);
+    expect(markup).toMatch(/role="tablist"[^>]*flex flex-wrap/);
+    expect(markup).toContain("flex flex-wrap items-center gap-1.5");
+    // The email truncates inside its own span (a truncate on the flex
+    // container itself never ellipsizes) and the badges stay pinned.
+    expect(markup).toContain('<span class="min-w-0 shrink truncate">');
+    mockPath = "/app/admin/notifications";
+    const notif = renderToStaticMarkup(<Admin />);
+    expect(notif).toMatch(
+      /flex flex-wrap items-center justify-between gap-2 border-b/
+    );
+  });
+
   it("hides the console behind the 404 page for non-admins and signed-out visitors", () => {
     mockPath = "/app/admin";
     setAuth({ id: 2, role: "user" });

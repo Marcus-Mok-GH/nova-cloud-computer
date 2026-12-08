@@ -1,3 +1,18 @@
+2026-12-06 - fix(admin): make the admin console usable at phone width
+
+Measured at 390/360/320px, three rows of the admin console were wider than a
+phone screen: the tab strip needed 396px (Notifications ran off-screen at
+320), each account's action cluster needed 378px inside a 356px card (the
+Delete button hung past the card edge), and the Notifications card header
+needed 349px in a 326px box below 390. The account email also never
+ellipsized - `truncate` sat on the flex container, which does not apply
+text-overflow to its flex children, so long addresses hard-clipped. All
+three dense rows now wrap (`flex-wrap` on the tab strip, the action cluster
+and the card header), and the email truncates in its own `min-w-0 shrink
+truncate` span with the role/you/banned badges pinned beside it. Verified by
+DOM measurement at 390/360/320 across all three tabs: no horizontal overflow,
+every button group inside its card, tabs wrapping to two rows.
+
 2026-12-06 - feat(dev): add a developer-only Dev row to the plan menu
 
 The plan dropdown beside the wordmark gains a "Dev" row for `role ===

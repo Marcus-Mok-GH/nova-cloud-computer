@@ -13,6 +13,19 @@ truncate` span with the role/you/banned badges pinned beside it. Verified by
 DOM measurement at 390/360/320 across all three tabs: no horizontal overflow,
 every button group inside its card, tabs wrapping to two rows.
 
+2026-12-06 - feat(gating): close the terminal and lock chat follow-ups with the free trial
+
+The 14-day trial now covers the terminal as well as AI. The terminal
+router refuses start/read/write/resize with the same upgrade verdict the
+AI gateway uses (`status` and `stop` stay open, so a locked page can still
+report and close a session that predates the lock), and the Terminal page
+renders the trial-end upgrade notice instead of the shell - no connect
+button, no polling. The notice itself moved to a shared TrialEndedNotice
+component so the task prompt, chat composer, and terminal carry identical
+copy behind a single checkout CTA. On the chat side, follow-up chips are
+disabled once the trial closes (the send button and Enter-to-send were
+already locked, and the server rejects every AI path regardless).
+
 2026-12-06 - feat(chat): restyle the thread as an editorial transcript
 
 The chat page adopts the approved Concept A direction end to end: the

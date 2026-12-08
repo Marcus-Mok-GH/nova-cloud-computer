@@ -34,7 +34,6 @@ import {
   ArrowLeft,
   ArrowUp,
   CornerDownLeft,
-  Crown,
   History,
   ImagePlus,
   Loader2,
@@ -75,37 +74,9 @@ import {
   TurnTimestamp,
   WorkspaceError,
 } from "@/components/workspaceChat";
+import { TrialEndedNotice } from "@/components/TrialEndedNotice";
 
 export { teamPlanKickoff } from "@/hooks/useWorkspaceChat";
-
-/**
- * The free plan is a 14-day trial: once it closes and the account holds no Pro
- * entitlement, the composers lock and this notice is the only way forward.
- * The workspace itself stays readable - nothing the account built is hidden.
- */
-function TrialEndedNotice() {
-  return (
-    <div className="rise-in w-full max-w-2xl rounded-2xl border border-amber-500/30 bg-amber-500/[0.08] p-5 text-center dark:border-amber-400/25 dark:bg-amber-400/[0.08]">
-      <p className="font-medium text-foreground">
-        Your 14-day free trial has ended
-      </p>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Upgrade to Nova Pro to keep using Nova. Your workspace, files, and
-        agents stay exactly where you left them.
-      </p>
-      <button
-        type="button"
-        onClick={() => {
-          window.location.href = "/checkout?product=pro";
-        }}
-        className="mt-4 inline-flex items-center gap-2 rounded-full bg-foreground px-5 py-2.5 text-sm font-medium text-background transition hover:opacity-90 dark:bg-white dark:text-black"
-      >
-        <Crown className="size-4" />
-        Upgrade - $9.98/month
-      </button>
-    </div>
-  );
-}
 
 /**
  * Existing accounts on a throwaway mailbox stay signed in, but Nova-hosted
@@ -839,10 +810,11 @@ export default function Workspace() {
                                     <button
                                       key={suggestion}
                                       type="button"
+                                      disabled={!accessActive}
                                       onClick={() =>
                                         void sendMessage(chatId, suggestion)
                                       }
-                                      className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-start text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.15]"
+                                      className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-start text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary disabled:opacity-50 disabled:hover:border-foreground/[0.13] disabled:hover:text-foreground dark:border-white/[0.15]"
                                     >
                                       {suggestion}
                                     </button>

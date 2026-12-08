@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "./_core/context";
+import { hasActiveAccessForUser } from "./db";
 
 /**
  * Terminal router: owner-scoped wiring between the tRPC procedures and the
@@ -107,5 +108,40 @@ describe("Terminal protected router", () => {
     await expect(owner.terminal.start({ cols: 4, rows: 30 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(owner.terminal.write({ data: "" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(owner.terminal.write({ data: "x".repeat(9000) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("refuses shell access once the 14-day free trial closes", async () => {
+    // Each gated procedure consults the entitlement exactly once; status and
+    // stop never consult it, so four queued refusals cover the whole gate.
+    vi.mocked(hasActiveAccessForUser)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(false);
+    const owner = appRouter.createCaller(context(1));
+    const callsBefore = {
+      start: start.mock.calls.length,
+      read: read.mock.calls.length,
+      write: write.mock.calls.length,
+      resize: resize.mock.calls.length,
+    };
+
+    await expect(owner.terminal.start({ cols: 120, rows: 30 })).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: expect.stringContaining("14-day free trial"),
+    });
+    await expect(owner.terminal.read({ sinceSeq: 0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(owner.terminal.write({ data: "ls\n" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(owner.terminal.resize({ cols: 140, rows: 40 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    // The refusal happens before the session module is touched at all.
+    expect(start.mock.calls.length).toBe(callsBefore.start);
+    expect(read.mock.calls.length).toBe(callsBefore.read);
+    expect(write.mock.calls.length).toBe(callsBefore.write);
+    expect(resize.mock.calls.length).toBe(callsBefore.resize);
+
+    // The locked page can still see and close a session predating the lock.
+    expect(await owner.terminal.status()).toMatchObject({ active: true, ptyId: 421 });
+    await owner.terminal.stop();
+    expect(stop).toHaveBeenCalledWith(1);
   });
 });

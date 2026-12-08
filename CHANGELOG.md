@@ -13,7 +13,23 @@ truncate` span with the role/you/banned badges pinned beside it. Verified by
 DOM measurement at 390/360/320 across all three tabs: no horizontal overflow,
 every button group inside its card, tabs wrapping to two rows.
 
-2026-12-06 - refactor(chat): rebuild the chat thread's auto-follow scroll layer
+2026-12-06 - feat(chat): restyle the thread as an editorial transcript
+
+The chat page adopts the approved Concept A direction end to end: the
+header title sets in DM Serif Display and "New thread" becomes a hairline
+ghost button; user asks are paper cards with a 3px ember rule down their
+start edge under a quiet mono timestamp; assistant replies are bare prose
+at a 68ch measure (avatar squares removed, the "Nova" label kept as tracked
+mono); tool runs read as a hairline ledger with an ember tint while running
+instead of cards; the stats panel becomes a print-style marginalia column
+behind a hairline rule; follow-ups and prompt suggestions are hairline
+pills; and the composer is a rounded paper card with a mono top row and an
+ember circular send. Page geometry follows the mockup (1120px shell, 200px
+rail). The prompt screen question is now "What do you need done?". Verified
+in the browser in both themes at 1440px and 390px with no horizontal
+overflow; full suite green.
+
+2026-12-06 - refactor(chat): rebuild the thread's auto-follow scroll layer
 
 The viewport's "stay on the newest message" behaviour moved out of Workspace
 into one `useThreadScroll` hook, and the pin is now driven by a

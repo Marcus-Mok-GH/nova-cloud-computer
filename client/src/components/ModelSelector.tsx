@@ -55,7 +55,7 @@ export function ModelSelector({ chatId }: { chatId: string }) {
       <DropdownMenuTrigger
         disabled={catalogue.isLoading}
         aria-label="Choose model"
-        className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
+        className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-2.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
       >
         {catalogue.isLoading ? (
           <Loader2 className="size-3.5 animate-spin" />

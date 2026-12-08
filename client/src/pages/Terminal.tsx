@@ -1,5 +1,6 @@
 import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
+import { TrialEndedNotice } from "@/components/TrialEndedNotice";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { MonitorSmartphone, RefreshCw, SquareTerminal, XCircle } from "lucide-react";
@@ -14,14 +15,23 @@ import "@xterm/xterm/css/xterm.css";
  * persistent E2B sandbox; this tab attaches to it: typed keys are forwarded as
  * PTY input and new output is polled at a short interval. Closing the tab
  * keeps the session alive on the server so it can be reattached.
+ *
+ * The free plan is a 14-day trial: once it closes the page renders the
+ * upgrade notice instead of the shell, and the server rejects terminal
+ * access the same way it rejects AI (`assertTerminalAccess` in routers).
  */
 
 const READ_INTERVAL_MS = 250;
 
 export default function Terminal() {
   const computer = trpc.workspace.computer.useQuery(undefined, { retry: false });
+  const subscription = trpc.billing.subscription.useQuery(undefined, { retry: false });
+  // Matches the composers' verdict: an unresolved query reads active so the
+  // page never flashes a lock at an entitled account; the server rejects
+  // terminal access regardless while the query settles.
+  const accessActive = subscription.data?.accessActive ?? true;
   const utils = trpc.useUtils();
-  const status = trpc.terminal.status.useQuery(undefined, { retry: false, refetchInterval: 5000, refetchOnWindowFocus: false, refetchIntervalInBackground: false });
+  const status = trpc.terminal.status.useQuery(undefined, { retry: false, refetchInterval: 5000, refetchOnWindowFocus: false, refetchIntervalInBackground: false, enabled: accessActive });
   const startTerminal = trpc.terminal.start.useMutation({ onError: e => toast.error(e.message) });
   const writeTerminal = trpc.terminal.write.useMutation({ onError: e => toast.error(e.message) });
   const resizeTerminal = trpc.terminal.resize.useMutation();
@@ -112,9 +122,10 @@ export default function Terminal() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Poll for new PTY output while a session is attached.
+  // Poll for new PTY output while a session is attached. A closed trial stops
+  // the poll (and its server reads) for as long as the lock is up.
   useEffect(() => {
-    if (!attached) return;
+    if (!attached || !accessActive) return;
     aliveRef.current = true;
     let cancelled = false;
     // A single `active: false` is NOT proof the shell died. The session lives
@@ -149,14 +160,14 @@ export default function Terminal() {
     void tick();
     return () => { cancelled = true; aliveRef.current = false; clearInterval(interval); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attached]);
+  }, [attached, accessActive]);
 
   // Reattach automatically when the server reports a live session.
   useEffect(() => {
-    if (attached || startTerminal.isPending) return;
+    if (!accessActive || attached || startTerminal.isPending) return;
     if (status.data?.active) void start(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status.data?.active]);
+  }, [status.data?.active, accessActive]);
 
   const closeTerminal = () => {
     if (!window.confirm("Close the terminal session? Files created in this session are imported into your Files.")) return;
@@ -170,6 +181,18 @@ export default function Terminal() {
     return (
       <DashboardLayout>
         <div className="p-6"><p className="text-sm text-muted-foreground">Your Nova workspace could not be reached. Please refresh the page.</p></div>
+      </DashboardLayout>
+    );
+  }
+
+  // Trial closed: no shell, no connect button - the upgrade notice is the
+  // only thing on the page (the server refuses terminal access too).
+  if (!accessActive) {
+    return (
+      <DashboardLayout>
+        <div className="flex min-h-full flex-col items-center justify-center px-4 py-12">
+          <TrialEndedNotice />
+        </div>
       </DashboardLayout>
     );
   }

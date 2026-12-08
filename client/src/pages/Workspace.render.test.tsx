@@ -705,6 +705,37 @@ describe("Workspace rendered browser states", () => {
     expect(markup).not.toContain("__nova_follow_ups__");
   });
 
+  it("disables follow-up chips once the trial closes", () => {
+    state.chatMessages = [
+      { id: 1, role: "user", content: "Build my site" },
+      { id: 2, role: "assistant", content: "The site is built." },
+      {
+        id: 3,
+        role: "assistant",
+        content: `__nova_follow_ups__:${JSON.stringify([
+          "Deploy the site",
+          "Add a contact form",
+        ])}`,
+      },
+    ];
+    state.subscription = {
+      data: { plan: "free", proAccess: false, accessActive: false, disposableEmail: false },
+      isLoading: false,
+      isError: false,
+    };
+    const markup = renderChat();
+    // Restore the location so later tests render the task prompt again.
+    globalThis.window = { location: { search: "" } } as unknown as Window & typeof globalThis;
+    expect(markup).toContain("Your 14-day free trial has ended");
+    expect(markup).toContain('data-testid="follow-up-suggestions"');
+    // Every chip keeps its label (visible) but is non-interactive; matched
+    // from inside the chips wrapper so the disabled:opacity class cannot
+    // satisfy the assertion on its own.
+    const chips = markup.slice(markup.indexOf('data-testid="follow-up-suggestions"'));
+    expect(chips).toMatch(/<button type="button" disabled[="]/);
+    expect(chips).toContain("Deploy the site");
+  });
+
   it("renders follow-up chips when a tool run lands after the marker", () => {
     state.chatMessages = [
       { id: 1, role: "user", content: "Build my site" },

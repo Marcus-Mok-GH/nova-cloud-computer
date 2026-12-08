@@ -232,6 +232,19 @@ const terminalRouteError = (error: unknown, fallback: string) => {
   }
   return new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: fallback });
 };
+/**
+ * The 14-day free trial gates the shell exactly as it gates AI: once it
+ * closes with no Pro entitlement, terminal access is refused. `status` and
+ * `stop` stay open so a locked page can still report and close a session.
+ */
+const assertTerminalAccess = async (ownerId: number) => {
+  if (await hasActiveAccessForUser(ownerId)) return;
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message:
+      "Your 14-day free trial of Nova has ended. Upgrade to Nova Pro to keep using Nova.",
+  });
+};
 const gatewayCompletionInput = z.object({ prompt: z.string().trim().min(3, "Describe what you want Nova to help with.").max(12000), modelId: z.string().trim().min(1).max(240).optional() });
 /** Public Q&A widget input: bounded user/assistant turns; the server owns the system brief. */
 const supportChatInput = z.object({
@@ -889,10 +902,10 @@ export const appRouter = router({
   terminal: router({
     /** Direct shell access to the workspace's persistent agent VM. */
     status: protectedProcedure.query(({ ctx }) => getTerminalStatusForUser(ctx.user.id)),
-    start: protectedProcedure.input(terminalSizeInput).mutation(async ({ ctx, input }) => { try { return await startTerminalForUser(ctx.user.id, input); } catch (error) { throw terminalRouteError(error, "Nova could not open the terminal."); } }),
-    read: protectedProcedure.input(z.object({ sinceSeq: z.number().int().min(0).default(0) })).query(({ ctx, input }) => readTerminalForUser(ctx.user.id, input.sinceSeq)),
-    write: protectedProcedure.input(z.object({ data: z.string().min(1).max(8192) })).mutation(async ({ ctx, input }) => { try { await writeTerminalForUser(ctx.user.id, input.data); return { written: true as const }; } catch (error) { throw terminalRouteError(error, "Nova could not send that input."); } }),
-    resize: protectedProcedure.input(terminalSizeInput).mutation(async ({ ctx, input }) => { try { return await resizeTerminalForUser(ctx.user.id, input); } catch { throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Nova could not resize the terminal." }); } }),
+    start: protectedProcedure.input(terminalSizeInput).mutation(async ({ ctx, input }) => { await assertTerminalAccess(ctx.user.id); try { return await startTerminalForUser(ctx.user.id, input); } catch (error) { throw terminalRouteError(error, "Nova could not open the terminal."); } }),
+    read: protectedProcedure.input(z.object({ sinceSeq: z.number().int().min(0).default(0) })).query(async ({ ctx, input }) => { await assertTerminalAccess(ctx.user.id); return readTerminalForUser(ctx.user.id, input.sinceSeq); }),
+    write: protectedProcedure.input(z.object({ data: z.string().min(1).max(8192) })).mutation(async ({ ctx, input }) => { await assertTerminalAccess(ctx.user.id); try { await writeTerminalForUser(ctx.user.id, input.data); return { written: true as const }; } catch (error) { throw terminalRouteError(error, "Nova could not send that input."); } }),
+    resize: protectedProcedure.input(terminalSizeInput).mutation(async ({ ctx, input }) => { await assertTerminalAccess(ctx.user.id); try { return await resizeTerminalForUser(ctx.user.id, input); } catch { throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Nova could not resize the terminal." }); } }),
     stop: protectedProcedure.mutation(async ({ ctx }) => { try { return await stopTerminalForUser(ctx.user.id); } catch (error) { throw terminalRouteError(error, "Nova could not close the terminal."); } }),
   }),
   agentVm: router({

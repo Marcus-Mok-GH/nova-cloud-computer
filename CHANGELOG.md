@@ -13,6 +13,25 @@ truncate` span with the role/you/banned badges pinned beside it. Verified by
 DOM measurement at 390/360/320 across all three tabs: no horizontal overflow,
 every button group inside its card, tabs wrapping to two rows.
 
+2026-12-06 - refactor(chat): rebuild the chat thread's auto-follow scroll layer
+
+The viewport's "stay on the newest message" behaviour moved out of Workspace
+into one `useThreadScroll` hook, and the pin is now driven by a
+ResizeObserver on the thread's content box and on the viewport itself
+instead of a hand-listed set of render deps. Every height change now
+re-pins while the reader is following - streamed text, a ledger row
+landing, an image decoding, a font swap, a state swap that shrinks the
+thread and clamps the scroll - including height changes no dependency
+named, the class of miss that can leave the view sitting at the top of
+the conversation. The gesture gate is unchanged: only a wheel/touch/key
+gesture followed by a scroll more than 120px off the bottom counts as the
+reader leaving the run, and layout-driven scroll events never abandon
+following. The scroll-to-bottom button and the opt-in `?scrollDebug=1`
+overlay ship in the hook with their existing contracts, plus a new test
+pinning the clamp-and-recover path. Verified in a real browser at
+390x844 and 1440x900 across full streamed runs with ledger landings:
+zero departures from the bottom.
+
 2026-12-06 - feat(dev): add a developer-only Dev row to the plan menu
 
 The plan dropdown beside the wordmark gains a "Dev" row for `role ===

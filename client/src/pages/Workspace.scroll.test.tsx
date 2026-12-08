@@ -87,6 +87,32 @@ vi.mock("@/hooks/useWorkspaceChat", () => ({
   }),
 }));
 
+// jsdom has no layout, so the thread's ResizeObserver is stubbed: tests fire
+// it by hand to stand in for "the thread's height changed".
+class ResizeObserverStub {
+  static instances: ResizeObserverStub[] = [];
+  private elements = new Set<Element>();
+  constructor(private callback: ResizeObserverCallback) {
+    ResizeObserverStub.instances.push(this);
+  }
+  observe(element: Element) {
+    this.elements.add(element);
+  }
+  unobserve(element: Element) {
+    this.elements.delete(element);
+  }
+  disconnect() {
+    this.elements.clear();
+  }
+  fire() {
+    this.callback([], this as unknown as ResizeObserver);
+  }
+  static fireAll() {
+    [...ResizeObserverStub.instances].forEach(instance => instance.fire());
+  }
+}
+vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+
 let container: HTMLDivElement;
 let root: Root;
 let writes: Array<{ value: number; stack: string }> = [];
@@ -116,7 +142,14 @@ function instrument() {
   });
 }
 
+async function settle() {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 60));
+  });
+}
+
 beforeEach(() => {
+  ResizeObserverStub.instances = [];
   Object.defineProperty(window, "location", {
     configurable: true,
     value: { search: "?chatId=1", origin: "http://localhost", href: "http://localhost/app?chatId=1" },
@@ -145,9 +178,15 @@ describe("workspace chat scroll", () => {
     fixture.scrolledUp.current = false;
   });
 
-  it("pins the viewport to the bottom when a tool row arrives while working", () => {
+  it("watches the thread's own size and pins when its height changes", () => {
     act(() => root.render(<Workspace />));
     instrument();
+    // The viewport and its content box are both under observation...
+    expect(ResizeObserverStub.instances.length).toBeGreaterThan(0);
+    // ...so the initial observation pins the freshly loaded thread.
+    act(() => ResizeObserverStub.fireAll());
+    expect(writes.at(-1)?.value).toBe(3000);
+
     fixture.liveEvents = [
       ...fixture.liveEvents,
       { kind: "tool", activity: {
@@ -164,20 +203,15 @@ describe("workspace chat scroll", () => {
       },
     ];
     act(() => root.render(<Workspace />));
+    // A tool row arrived: the thread grew, the observer fired, the view re-pinned.
+    act(() => ResizeObserverStub.fireAll());
     expect(writes.at(-1)?.value).toBe(3000);
   });
 
   it("does not mistake its own pin for the user scrolling away", () => {
     act(() => root.render(<Workspace />));
     instrument();
-    fixture.liveEvents = [
-      ...fixture.liveEvents,
-      { kind: "tool", activity: {
-        id: "t3", name: "run_command", state: "running", args: { command: "date" },
-        detail: "Checking the clock", progressLog: ["Checking the clock"],
-      } },
-    ];
-    act(() => root.render(<Workspace />));
+    act(() => ResizeObserverStub.fireAll());
     act(() => {
       findViewport().dispatchEvent(new Event("scroll"));
     });
@@ -188,10 +222,9 @@ describe("workspace chat scroll", () => {
   it("offers a scroll-to-bottom button when the reader is up the thread", async () => {
     act(() => root.render(<Workspace />));
     instrument();
+    act(() => ResizeObserverStub.fireAll());
     // Let the mount pin finish so its own scroll event is ignored.
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 60));
-    });
+    await settle();
     const el = findViewport();
     (el as unknown as { __setScrollTop: (n: number) => void }).__setScrollTop(0);
     act(() => {
@@ -208,9 +241,8 @@ describe("workspace chat scroll", () => {
   it("only treats a gesture-driven scroll as the user leaving the run", async () => {
     act(() => root.render(<Workspace />));
     instrument();
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 60));
-    });
+    act(() => ResizeObserverStub.fireAll());
+    await settle();
     fixture.scrolledUp.current = false;
     const el = findViewport();
     (el as unknown as { __setScrollTop: (n: number) => void }).__setScrollTop(2400);
@@ -226,5 +258,24 @@ describe("workspace chat scroll", () => {
       el.dispatchEvent(new Event("scroll"));
     });
     expect(fixture.scrolledUp.current).toBe(true);
+  });
+
+  it("recovers the bottom after a shrink clamps the view, without a gesture", async () => {
+    act(() => root.render(<Workspace />));
+    instrument();
+    act(() => ResizeObserverStub.fireAll());
+    await settle();
+    // The thread shrank (a live block collapsed): the browser clamped the
+    // scroll to the top and no gesture was involved.
+    const el = findViewport();
+    (el as unknown as { __setScrollTop: (n: number) => void }).__setScrollTop(0);
+    act(() => {
+      el.dispatchEvent(new Event("scroll"));
+    });
+    // A passive scroll never abandons following...
+    expect(fixture.scrolledUp.current).toBe(false);
+    // ...so the regrown thread re-pins instead of sitting at the top.
+    act(() => ResizeObserverStub.fireAll());
+    expect(writes.at(-1)?.value).toBe(3000);
   });
 });

@@ -561,7 +561,7 @@ export default function Workspace() {
           <div className="chat-editorial-orbit pointer-events-none absolute -right-40 -top-48 size-[34rem] rounded-full border border-primary/[0.12] dark:border-primary/[0.16]" />
           <div className="chat-editorial-orbit pointer-events-none absolute -bottom-72 -left-56 size-[32rem] rounded-full border border-foreground/[0.06] dark:border-white/[0.07]" />
           <header className="relative z-10 shrink-0 border-b border-foreground/[0.10] bg-background/75 backdrop-blur-xl dark:border-white/[0.10]">
-            <div className="mx-auto flex min-h-[4.5rem] w-full max-w-[1240px] items-center gap-3 px-4 sm:px-7">
+            <div className="mx-auto flex min-h-[4.5rem] w-full max-w-[1120px] items-center gap-3 px-4 sm:px-7">
               <button
                 onClick={() => setLocation("/app/chats")}
                 className="grid size-9 shrink-0 place-items-center rounded-lg border border-foreground/[0.12] bg-card/70 text-muted-foreground transition hover:-translate-x-0.5 hover:border-primary/45 hover:text-foreground dark:border-white/[0.12]"
@@ -573,7 +573,7 @@ export default function Workspace() {
                 <NovaLogo size={18} className="shrink-0" />
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="block truncate text-[15px] font-bold tracking-[-0.02em] leading-tight">
+                    <span className="nova-display block truncate text-[24px] leading-tight sm:text-[26px]">
                       {currentChatTitle}
                     </span>
                     <span
@@ -605,7 +605,7 @@ export default function Workspace() {
               </div>
               <button
                 onClick={() => setLocation("/app")}
-                className="flex shrink-0 items-center gap-1.5 rounded-lg bg-foreground px-3.5 py-2 text-[11px] font-bold text-background shadow-sm transition hover:-translate-y-0.5 hover:shadow-md dark:bg-white dark:text-black"
+                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-foreground/[0.14] px-3.5 py-2 text-[12px] font-semibold text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.16]"
               >
                 <MessageSquareText className="size-3.5" />
                 New thread
@@ -624,7 +624,7 @@ export default function Workspace() {
           >
             <div
               ref={contentRef}
-              className={`mx-auto grid w-full max-w-[1240px] min-w-0 gap-10 lg:grid-cols-[minmax(0,1fr)_248px] lg:gap-14${
+              className={`mx-auto grid w-full max-w-[1120px] min-w-0 gap-10 lg:grid-cols-[minmax(0,1fr)_200px] lg:gap-10${
                 rows.length > 0 ? " mt-auto" : ""
               }`}
             >
@@ -652,7 +652,7 @@ export default function Workspace() {
                             onClick={() =>
                               setDraft("Summarize what's in my workspace files")
                             }
-                            className="border border-foreground/[0.13] bg-background/60 px-3.5 py-2 text-xs font-semibold text-foreground transition hover:-translate-y-0.5 hover:border-primary/50 hover:bg-primary/[0.06] dark:border-white/[0.12]"
+                            className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
                           >
                             Summarize my files
                           </button>
@@ -661,7 +661,7 @@ export default function Workspace() {
                             onClick={() =>
                               setDraft("Help me organize my files and folders")
                             }
-                            className="border border-foreground/[0.13] bg-background/60 px-3.5 py-2 text-xs font-semibold text-foreground transition hover:-translate-y-0.5 hover:border-primary/50 hover:bg-primary/[0.06] dark:border-white/[0.12]"
+                            className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
                           >
                             Organize my folders
                           </button>
@@ -670,14 +670,14 @@ export default function Workspace() {
                             onClick={() =>
                               setDraft("What can you do in this workspace?")
                             }
-                            className="border border-foreground/[0.13] bg-background/60 px-3.5 py-2 text-xs font-semibold text-foreground transition hover:-translate-y-0.5 hover:border-primary/50 hover:bg-primary/[0.06] dark:border-white/[0.12]"
+                            className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
                           >
                             What can you do?
                           </button>
                           <button
                             type="button"
                             onClick={() => setDraft("/ultraplan ")}
-                            className="border border-foreground/[0.13] bg-background/60 px-3.5 py-2 text-xs font-semibold text-foreground transition hover:-translate-y-0.5 hover:border-primary/50 hover:bg-primary/[0.06] dark:border-white/[0.12]"
+                            className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
                           >
                             Ultraplan a task
                           </button>
@@ -691,10 +691,10 @@ export default function Workspace() {
                         return row.live ? (
                           <div
                             key={row.key}
-                            className="chat-in flex w-full shrink-0 flex-col ps-0 sm:ps-12"
+                            className="chat-in flex w-full shrink-0 flex-col"
                           >
                             {novaLeadsRow(index) && (
-                              <p className="mb-1 ms-1 text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                              <p className="mb-1 ms-1 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                                 Nova
                               </p>
                             )}
@@ -706,7 +706,7 @@ export default function Workspace() {
                         ) : (
                           <div
                             key={row.key}
-                            className="chat-in flex w-full shrink-0 ps-0 sm:ps-12"
+                            className="chat-in flex w-full shrink-0"
                           >
                             <ToolRunGroup activities={row.activities} />
                           </div>
@@ -740,7 +740,10 @@ export default function Workspace() {
                           >
                             <TurnTimestamp createdAt={row.createdAt ?? null} />
                             <div className="flex flex-col items-end gap-1.5">
-                            <div className="max-w-[92%] border border-primary/20 bg-primary px-4 py-3 text-[15px] leading-6 text-primary-foreground shadow-[0_8px_24px_rgba(130,70,35,0.16)] sm:max-w-[78%]">
+                            <div
+                              className="max-w-[92%] rounded-[0.75rem] border border-foreground/[0.12] border-s-[3px] bg-card px-4 py-3 text-[15px] leading-6 text-foreground shadow-sm sm:max-w-[640px] dark:border-white/[0.14]"
+                              style={{ borderInlineStartColor: "var(--primary)" }}
+                            >
                               {row.content}
                             </div>
                             <div className="flex items-center justify-end gap-1.5">
@@ -757,15 +760,12 @@ export default function Workspace() {
                       return (
                         <div
                           key={row.key}
-                          className="chat-in flex w-full shrink-0 items-start gap-3"
+                          className="chat-in flex w-full shrink-0 flex-col"
                         >
-                          <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-foreground text-background shadow-sm dark:bg-white dark:text-black">
-                            <NovaLogo size={12} />
-                          </span>
-                          <div className="min-w-0 max-w-[calc(100%-2.75rem)]">
+                          <div className="min-w-0 max-w-[68ch]">
                             <div className="mb-2 flex items-center gap-2">
                               {novaLeadsRow(index) && (
-                                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                                <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                                   Nova
                                 </p>
                               )}
@@ -791,7 +791,7 @@ export default function Workspace() {
                                 </div>
                               </div>
                             ) : (
-                              <div className="border-s border-primary/40 bg-card/65 px-4 py-3.5 text-[15px] leading-7 shadow-[0_8px_30px_rgba(36,40,34,0.035)] dark:bg-white/[0.045]">
+                              <div className="text-[15.5px] leading-[1.72]">
                                 <div className="break-words text-foreground">
                                   <MarkdownText text={row.content} />
                                   {streaming && (
@@ -803,7 +803,7 @@ export default function Workspace() {
                             {/* The sanitized error block never offers a copy:
                                 its raw detail stays out of the DOM. */}
                             {!unavailable && (
-                              <div className="mt-1.5 flex justify-end gap-1.5">
+                              <div className="mt-1.5 flex justify-start gap-1.5">
                                 <SpeakMessageButton
                                   text={row.content}
                                   disabled={streaming}
@@ -842,7 +842,7 @@ export default function Workspace() {
                                       onClick={() =>
                                         void sendMessage(chatId, suggestion)
                                       }
-                                      className="border border-primary/35 bg-primary/[0.06] px-3.5 py-2 text-start text-xs font-semibold text-foreground transition hover:-translate-y-0.5 hover:border-primary/60 hover:bg-primary/[0.12]"
+                                      className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-start text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.15]"
                                     >
                                       {suggestion}
                                     </button>
@@ -855,19 +855,14 @@ export default function Workspace() {
                     })
                   )}
                   {showTyping && (
-                    <div className="chat-in flex w-full shrink-0 items-start gap-3">
-                      <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-foreground text-background shadow-sm dark:bg-white dark:text-black">
-                        <NovaLogo size={12} />
-                      </span>
-                      <div className="min-w-0 max-w-[calc(100%-2.75rem)]">
-                        <div className="mb-2 flex items-center gap-2">
-                          <WorkingAnimation size={30} />
-                          {typingLabel && (
-                            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
-                              Nova
-                            </p>
-                          )}
-                        </div>
+                    <div className="chat-in flex w-full shrink-0">
+                      <div className="flex min-w-0 max-w-[68ch] items-center gap-2.5">
+                        <WorkingAnimation size={30} />
+                        {typingLabel && (
+                          <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                            Nova
+                          </p>
+                        )}
                       </div>
                     </div>
                   )}
@@ -875,20 +870,24 @@ export default function Workspace() {
               </div>
 
               <aside className="hidden lg:block">
-                <div className="sticky top-5 border-t-2 border-primary bg-card/55 pt-4 dark:bg-white/[0.035]">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                <div className="sticky top-5 border-s border-foreground/[0.12] ps-5 dark:border-white/[0.14]">
+                  <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
                     In this thread
                   </p>
-                  <div className="mt-4 divide-y divide-foreground/[0.08] text-xs dark:divide-white/[0.08]">
+                  <div className="mt-1 divide-y divide-foreground/[0.08] text-xs dark:divide-white/[0.08]">
                     <div className="flex items-center justify-between py-3">
-                      <span className="text-muted-foreground">Messages</span>
-                      <span className="font-bold text-foreground">
+                      <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                        Messages
+                      </span>
+                      <span className="text-[13px] font-semibold text-foreground">
                         {visibleMessages.length}
                       </span>
                     </div>
                     <div className="flex items-center justify-between py-3">
-                      <span className="text-muted-foreground">Tool runs</span>
-                      <span className="font-bold text-foreground">
+                      <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                        Tool runs
+                      </span>
+                      <span className="text-[13px] font-semibold text-foreground">
                         {persistedToolRuns + liveActivities.length}
                       </span>
                     </div>
@@ -930,12 +929,12 @@ export default function Workspace() {
           </div>
 
           {!accessActive && (
-            <div className="mx-auto w-full max-w-[1240px] px-4 pt-4 sm:px-7">
+            <div className="mx-auto w-full max-w-[1120px] px-4 pt-4 sm:px-7">
               <TrialEndedNotice />
             </div>
           )}
           {disposableEmail && (
-            <div className="mx-auto w-full max-w-[1240px] px-4 pt-4 sm:px-7">
+            <div className="mx-auto w-full max-w-[1120px] px-4 pt-4 sm:px-7">
               <DisposableAccountNotice />
             </div>
           )}
@@ -948,7 +947,7 @@ export default function Workspace() {
             }}
             className="chat-editorial-composer relative z-10 shrink-0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-7 sm:pb-[max(1.25rem,env(safe-area-inset-bottom))]"
           >
-            <div className="relative mx-auto w-full max-w-[1240px]">
+            <div className="relative mx-auto w-full max-w-[1120px]">
               {/* Anchored to this composer wrapper, so the menu floats above
                   the input rather than over the conversation. */}
               <SlashCommandMenu
@@ -957,7 +956,7 @@ export default function Workspace() {
                 onSelect={pickSlashCommand}
                 onActiveIndexChange={setSlashActiveIndex}
               />
-              <div className="border border-foreground/[0.14] bg-card/85 p-2 shadow-[0_14px_45px_rgba(36,40,34,0.10)] backdrop-blur-xl transition focus-within:border-primary/50 focus-within:ring-4 focus-within:ring-primary/10 dark:border-white/[0.12] dark:bg-white/[0.06] dark:shadow-[0_14px_45px_rgba(0,0,0,0.25)]">
+              <div className="rounded-[1rem] border border-foreground/[0.12] bg-card p-2 shadow-[0_14px_45px_rgba(36,40,34,0.10)] transition focus-within:border-primary/55 focus-within:ring-4 focus-within:ring-primary/10 dark:border-white/[0.14] dark:bg-white/[0.06] dark:shadow-[0_14px_45px_rgba(0,0,0,0.25)]">
                 {queueNotice && (
                   <div
                     data-testid="queue-notice"
@@ -978,7 +977,7 @@ export default function Workspace() {
                 )}
                 <div className="flex items-center justify-between gap-2 px-2.5 pb-1.5">
                   {chatId ? <ModelSelector chatId={chatId} /> : <span />}
-                  <span className="hidden text-[10px] font-medium text-muted-foreground sm:inline">
+                  <span className="hidden font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground sm:inline">
                     Enter to send · / for commands
                   </span>
                 </div>
@@ -1007,7 +1006,7 @@ export default function Workspace() {
                     event.target.value = "";
                   }}
                 />
-                <div className="flex items-end gap-2 border border-foreground/[0.08] bg-background/55 p-2 ps-3.5 dark:border-white/[0.08] dark:bg-white/[0.035]">
+                <div className="flex items-end gap-2 rounded-[0.75rem] border border-foreground/[0.08] bg-background/60 p-2 ps-3.5 dark:border-white/[0.08] dark:bg-white/[0.035]">
                   {pendingEnvVarRequest ? (
                     <EnvVarRequestComposer
                       key={pendingEnvVarRequest.id}
@@ -1062,7 +1061,7 @@ export default function Workspace() {
                           onClick={() => composerImageInputRef.current?.click()}
                           disabled={preparingAttachments}
                           aria-label="Attach images"
-                          className="grid size-10 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
+                          className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
                         >
                           <ImagePlus className="size-4" />
                         </button>
@@ -1071,7 +1070,7 @@ export default function Workspace() {
                         <button
                           type="submit"
                           aria-label="Stop Nova"
-                          className="grid size-10 shrink-0 place-items-center rounded-lg bg-red-600 text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-red-500 hover:shadow-md"
+                          className="grid size-9 shrink-0 place-items-center rounded-full bg-red-600 text-white transition hover:-translate-y-0.5 hover:bg-red-500"
                         >
                           <Square className="size-4 fill-current" />
                         </button>
@@ -1082,8 +1081,8 @@ export default function Workspace() {
                           aria-label="Send message"
                           className={
                             canSendComposer
-                              ? "grid size-10 shrink-0 place-items-center rounded-lg bg-foreground text-background shadow-sm transition hover:-translate-y-0.5 hover:shadow-md dark:bg-white dark:text-black"
-                              : "grid size-10 shrink-0 place-items-center rounded-lg bg-foreground/[0.07] text-muted-foreground transition dark:bg-white/[0.08]"
+                              ? "grid size-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition hover:-translate-y-0.5"
+                              : "grid size-9 shrink-0 place-items-center rounded-full bg-foreground/[0.07] text-muted-foreground transition dark:bg-white/[0.08]"
                           }
                         >
                           <ArrowUp className="size-4" />
@@ -1202,8 +1201,7 @@ export default function Workspace() {
     <DashboardLayout>
       <div className="nova-prompt-shell chat-editorial-shell relative flex min-h-full flex-col items-center justify-center px-4 py-12 sm:px-7">
         <h1 className="max-w-2xl text-center font-serif text-[clamp(2rem,4.5vw,3.25rem)] font-medium leading-[1.05] tracking-[-0.03em] text-muted-foreground">
-          What does <span className="text-foreground">Nova</span> need
-          done?
+          What do you need done?
         </h1>
 
         {!accessActive && <TrialEndedNotice />}

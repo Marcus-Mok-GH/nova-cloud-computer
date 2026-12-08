@@ -1376,12 +1376,17 @@ export function ToolRunGroup({
       ? "text-red-600 dark:text-red-400"
       : "text-emerald-600 dark:text-emerald-400";
   return (
-    <div data-testid="tool-run-group" className="flex w-full min-w-0 flex-col">
+    <div
+      data-testid="tool-run-group"
+      className={`flex w-full min-w-0 flex-col border-y border-foreground/[0.10] dark:border-white/[0.10]${
+        running ? " bg-primary/[0.04] dark:bg-primary/[0.05]" : ""
+      }`}
+    >
       <button
         type="button"
         onClick={() => setOpen(previous => !previous)}
         aria-expanded={open}
-        className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-foreground/[0.08] bg-card/40 px-3 py-2 text-start transition hover:border-primary/40 dark:border-white/10 dark:bg-white/[0.03]"
+        className="flex w-full min-w-0 items-center gap-2 px-1 py-2 text-start transition hover:bg-foreground/[0.04] dark:hover:bg-white/[0.05]"
       >
         {running ? (
           <WorkingAnimation size={30} />
@@ -1391,7 +1396,7 @@ export function ToolRunGroup({
         {ownerBadge}
         <span
           data-testid="tool-run-group-summary"
-          className={`min-w-0 truncate text-xs font-medium ${
+          className={`min-w-0 truncate font-mono text-[11px] font-semibold uppercase tracking-[0.05em] ${
             summary.running > 0
               ? "text-foreground"
               : "text-muted-foreground dark:text-muted-foreground"
@@ -1450,7 +1455,9 @@ export function LiveActivityCard({
   return (
     <div
       data-testid="live-activity-card"
-      className="flex w-full min-w-0 flex-col gap-2.5 rounded-xl border border-foreground/[0.08] bg-card/40 px-3.5 py-3 dark:border-white/10 dark:bg-white/[0.03]"
+      className={`flex w-full min-w-0 flex-col gap-2.5 border-y border-foreground/[0.10] px-1 py-2.5 dark:border-white/[0.10]${
+        working ? " bg-primary/[0.04] dark:bg-primary/[0.05]" : ""
+      }`}
     >
       <div className="flex min-w-0 items-center gap-2">
         {working ? (

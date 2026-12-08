@@ -326,7 +326,7 @@ describe("Workspace rendered browser states", () => {
     };
     const markup = renderWorkspace();
     // The prompt screen: question, composer, previews, and the row controls.
-    expect(markup).toContain("What does");
+    expect(markup).toContain("What do you");
     expect(markup).toContain("need done?");
     expect(markup).toContain("Describe a task to start a conversation...");
     expect(markup).toContain("Nova Lite");

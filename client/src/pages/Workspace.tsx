@@ -4,14 +4,7 @@ import NovaLogo from "@/components/NovaLogo";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { trpc } from "@/lib/trpc";
-import { pinChatToBottom } from "@/lib/chatScroll";
-import {
-  formatScrollEntry,
-  installScrollDebug,
-  scrollMetrics,
-  isScrollDebug,
-  type ScrollDebugEntry,
-} from "@/lib/chatScrollDebug";
+import { useThreadScroll } from "@/hooks/useThreadScroll";
 import {
   effortOptionsForModelId,
   FREE_CHAT_MODEL_ID,
@@ -52,7 +45,7 @@ import {
 } from "lucide-react";
 // JSX compiles to React.createElement in this build (classic runtime), so the
 // default React binding must stay imported even without explicit React.* calls.
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import {
   LEGACY_AI_UNAVAILABLE_PREFIX,
@@ -213,51 +206,19 @@ export default function Workspace() {
       ? pendingEnvVarRequests[0]
       : undefined;
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  const programmaticScrollRef = useRef(false);
-  const lastScrollGestureRef = useRef(0);
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
-  // Temporary opt-in diagnostics: ?scrollDebug=1 on the chat URL.
-  const debugMode = isScrollDebug();
-  const [debugEntries, setDebugEntries] = useState<ScrollDebugEntry[]>([]);
-  const pushDebug = useCallback((entry: ScrollDebugEntry) => {
-    setDebugEntries(previous => [entry, ...previous].slice(0, 20));
-  }, []);
-
-  /** Pin the newest row, including the mobile document-scroller fallback. */
-  const scrollToBottom = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    programmaticScrollRef.current = true;
-    const documentScroller = document.scrollingElement as HTMLElement | null;
-    if (debugMode) pushDebug(formatScrollEntry("PIN", `${scrollMetrics(el)} doc=${Math.round(documentScroller?.scrollTop ?? -1)}`));
-    pinChatToBottom(el, documentScroller);
-    setShowScrollToBottom(false);
-    const frame = requestAnimationFrame(() => {
-      if (debugMode) pushDebug(formatScrollEntry("PIN-RAF", scrollMetrics(el)));
-      pinChatToBottom(el, documentScroller);
-      programmaticScrollRef.current = false;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [debugMode, pushDebug]);
-
-  const handleChatScroll = () => {
-    const el = scrollRef.current;
-    // Our own pin is not the user scrolling away from the run. Treating it as
-    // such used to set the "user scrolled up" flag and stop all future following.
-    if (!el || programmaticScrollRef.current) return;
-    // Layout changes (a tool row growing, an image decoding) fire scroll
-    // events too. Only a real wheel/touch/key gesture means the reader left
-    // the run deliberately; otherwise a passive scroll at top would set the
-    // flag and disable following for the rest of the run.
-    const gestureAge = Date.now() - lastScrollGestureRef.current;
-    if (gestureAge > 700) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (debugMode) pushDebug(formatScrollEntry("HANDLER", `distance=${Math.round(distance)} gestureAge=${gestureAge} ${scrollMetrics(el)}`));
-    userScrolledUpRef.current = distance > 120;
-    setShowScrollToBottom(distance > 120);
-  };
+  // The whole scroll layer - pin, gesture gate, scroll-to-bottom button and
+  // the ?scrollDebug overlay - lives in one hook, keyed off the thread's own
+  // size (ResizeObserver) so any height change re-pins while following.
+  const {
+    viewportRef,
+    contentRef,
+    debugMode,
+    debugEntries,
+    showScrollToBottom,
+    scrollToBottom,
+    handleViewportScroll,
+    markViewportGesture,
+  } = useThreadScroll(chatId, userScrolledUpRef);
 
   // Desktop drag & drop: while files hover the chat, an overlay invites the
   // drop and any file lands in the composer tray (images through the image
@@ -373,26 +334,11 @@ export default function Workspace() {
     }
   };
 
-  useEffect(() => {
-    userScrolledUpRef.current = false;
-    setShowScrollToBottom(false);
-  }, [chatId]);
-
-  useLayoutEffect(() => {
-    if (!scrollRef.current || userScrolledUpRef.current) return;
-    // A new tool row can grow the run after this commit; scrollToBottom pins
-    // once more on the next frame so the view never settles at the top.
-    return scrollToBottom();
-  }, [chatId, savedMessages.data?.length, liveEvents, agentIsWorking, scrollToBottom]);
-
-  useEffect(() => {
-    if (!debugMode || !scrollRef.current) return;
-    return installScrollDebug(
-      scrollRef.current,
-      () => userScrolledUpRef.current,
-      pushDebug
-    );
-  }, [debugMode, pushDebug]);
+  // The chatId reset, the auto-follow pin and the ?scrollDebug install all
+  // live in useThreadScroll: the pin follows the thread's own ResizeObserver
+  // instead of a hand-listed set of render deps, so a height change no
+  // dependency names (an image decoding, a shrink clamping the scroll) still
+  // re-pins the view while the reader is following.
 
   // The header shows the chat's title, which the server auto-renames a moment
   // after a run finishes. When work transitions to done, refresh the workspace
@@ -669,14 +615,15 @@ export default function Workspace() {
 
           <div className="relative z-10 flex min-h-0 flex-1 flex-col">
           <div
-            ref={scrollRef}
-            onScroll={handleChatScroll}
-            onWheel={() => { lastScrollGestureRef.current = Date.now(); }}
-            onTouchMove={() => { lastScrollGestureRef.current = Date.now(); }}
-            onKeyDown={() => { lastScrollGestureRef.current = Date.now(); }}
+            ref={viewportRef}
+            onScroll={handleViewportScroll}
+            onWheel={markViewportGesture}
+            onTouchMove={markViewportGesture}
+            onKeyDown={markViewportGesture}
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-7 sm:px-7 sm:py-10"
           >
             <div
+              ref={contentRef}
               className={`mx-auto grid w-full max-w-[1240px] min-w-0 gap-10 lg:grid-cols-[minmax(0,1fr)_248px] lg:gap-14${
                 rows.length > 0 ? " mt-auto" : ""
               }`}

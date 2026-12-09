@@ -87,7 +87,7 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     tier: "free",
     // The free tier pins its own Pollinations model id; the gateway still
     // keeps its primary -> fallback chain behind it as the safety net.
-    upstreamModel: "community/scriptsnsenses-sys/gpt-6-luna:free",
+    upstreamModel: "community/YoannDev90/vercel-nemotron-3.5-lightning:free",
     efforts: NOVA_EFFORTS,
   },
   {

@@ -57,6 +57,43 @@ function formatStamp(value: Date | string | undefined) {
   });
 }
 
+const ACCOUNT_FILTERS = [
+  { key: "all", label: "All" },
+  { key: "admins", label: "Admins" },
+  { key: "standard", label: "Standard" },
+  { key: "banned", label: "Banned" },
+] as const;
+
+type AccountFilter = (typeof ACCOUNT_FILTERS)[number]["key"];
+
+/** Filter chip plus search text, applied to the Accounts list. */
+function filterAccounts<
+  T extends {
+    role: string;
+    bannedAt: Date | null;
+    email: string | null;
+    name: string | null;
+  },
+>(accounts: T[], filter: AccountFilter, search: string): T[] {
+  const term = search.trim().toLowerCase();
+  return accounts.filter(account => {
+    // Developers count as admins here; they share the same console access.
+    if (
+      filter === "admins" &&
+      account.role !== "admin" &&
+      account.role !== "developer"
+    )
+      return false;
+    if (filter === "standard" && account.role !== "user") return false;
+    if (filter === "banned" && !account.bannedAt) return false;
+    return (
+      !term ||
+      (account.email ?? "").toLowerCase().includes(term) ||
+      (account.name ?? "").toLowerCase().includes(term)
+    );
+  });
+}
+
 /** Read-only inspection of one account's chats and workspace files. */
 export function AdminUserContent({ userId }: { userId: number }) {
   const [openFileId, setOpenFileId] = useState<number | null>(null);
@@ -618,6 +655,8 @@ export default function Admin() {
   const [pendingAction, setPendingAction] = useState<
     "role" | "ban" | "delete" | null
   >(null);
+  const [accountFilter, setAccountFilter] = useState<AccountFilter>("all");
+  const [accountSearch, setAccountSearch] = useState("");
 
   const isConsoleOperator =
     user?.role === "admin" || user?.role === "developer";
@@ -717,6 +756,9 @@ export default function Admin() {
       !account.bannedAt &&
       account.id !== user.id
   ).length;
+
+  const filteredUsers = filterAccounts(users, accountFilter, accountSearch);
+  const filtering = accountFilter !== "all" || accountSearch !== "";
 
   const stats = [
     {
@@ -834,9 +876,33 @@ export default function Admin() {
           <div className="flex items-center justify-between border-b border-border px-5 py-4 dark:border-white/5">
             <h2 className="text-sm font-bold">Accounts</h2>
             <span className="text-xs text-muted-foreground">
-              {users.length} total
+              {filtering
+                ? `${filteredUsers.length} of ${users.length}`
+                : `${users.length} total`}
             </span>
           </div>
+          {users.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3 dark:border-white/5">
+              {ACCOUNT_FILTERS.map(option => (
+                <button
+                  key={option.key}
+                  onClick={() => setAccountFilter(option.key)}
+                  aria-pressed={accountFilter === option.key}
+                  className={`pill-btn px-3 py-1.5 text-xs ${accountFilter === option.key ? "pill-btn-primary" : ""}`}
+                >
+                  {option.label}
+                </button>
+              ))}
+              <input
+                type="search"
+                value={accountSearch}
+                onChange={event => setAccountSearch(event.target.value)}
+                placeholder="Search email or name"
+                aria-label="Search accounts by email or name"
+                className="min-w-0 flex-1 rounded-full border border-border bg-background px-3 py-1.5 text-xs outline-none focus:border-primary sm:max-w-64 dark:border-white/10"
+              />
+            </div>
+          )}
           {usersQuery.isLoading ? (
             <div className="flex items-center justify-center gap-2 px-5 py-10 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" /> Loading accounts…
@@ -845,9 +911,22 @@ export default function Admin() {
             <p className="px-5 py-10 text-center text-sm text-muted-foreground">
               No accounts yet.
             </p>
+          ) : filteredUsers.length === 0 ? (
+            <div className="px-5 py-10 text-center text-sm text-muted-foreground">
+              <p>No accounts match this filter.</p>
+              <button
+                onClick={() => {
+                  setAccountFilter("all");
+                  setAccountSearch("");
+                }}
+                className="pill-btn mt-3 px-3 py-1.5 text-xs"
+              >
+                Clear filters
+              </button>
+            </div>
           ) : (
             <ul className="divide-y divide-border dark:divide-white/5">
-              {users.map(account => {
+              {filteredUsers.map(account => {
                 const isSelf = account.id === user.id;
                 const busy = pendingUserId === account.id;
                 const canChangeRole = !isSelf || otherActiveAdmins > 0;

@@ -1,6 +1,7 @@
 import { updateLastActiveTimestamp, useAuth } from "@/_core/hooks/useAuth";
 import { exchangeNeonVerifierAndGetJwt, neonAuth } from "@/lib/neonAuth";
 import { clearPendingSignIn, readPendingSignIn, rememberPendingSignIn } from "@/lib/pendingSignIn";
+import { clearRememberedReferrer, peekRememberedReferrer } from "@/lib/referralClaim";
 import {
   EMAIL_INPUT_NAME,
   disposableSignInMessage,
@@ -25,6 +26,7 @@ const RESEND_COOLDOWN_SECONDS = 60;
 export default function SignIn() {
   const { isAuthenticated, loading } = useAuth();
   const utils = trpc.useUtils();
+  const claimReferral = trpc.referral.claim.useMutation();
   const [, setLocation] = useLocation();
   // A reload mid-code reopens the same code step: the pending email is kept for
   // the lifetime of the emailed code instead of dropping back to the email form.
@@ -154,6 +156,29 @@ export default function SignIn() {
           const user = await utils.auth.me.fetch();
           if (user) {
             clearPendingSignIn();
+            // A referral link lands on the marketing page; the remembered
+            // referrer id survives the journey here and claims the one-time
+            // bonus for both parties. A refused gate (an existing account,
+            // a referrer at the slot cap, a flagged address) settles as a
+            // normal response - the referral page is the source of truth for
+            // what the pool holds - so attribution is cleared only once the
+            // server returns an outcome. Transport failures (reject) are
+            // retried a couple of times without blocking sign-in; if those
+            // exhaust, the mirror stays for the next sign-in.
+            const referrerId = peekRememberedReferrer();
+            if (referrerId && referrerId !== user.id) {
+              const settleClaim = (retriesLeft: number) => {
+                void claimReferral.mutateAsync({ referrerId }).then(
+                  () => clearRememberedReferrer(),
+                  () => {
+                    if (retriesLeft > 0) {
+                      setTimeout(() => settleClaim(retriesLeft - 1), 3000);
+                    }
+                  }
+                );
+              };
+              settleClaim(2);
+            }
             updateLastActiveTimestamp(user.id);
             setLocation("/app");
           } else {

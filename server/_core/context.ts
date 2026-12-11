@@ -98,7 +98,8 @@ function ensureWorkspaceInBackground(userId: number) {
  * in so they can be flagged instead of locked out.
  */
 export async function loadOrCreateUserFromIdentity(
-  identity: NeonIdentity
+  identity: NeonIdentity,
+  clientIp?: string
 ): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
   let user = await getUserByOpenId(identity.openId);
   if (user?.bannedAt) return { banned: true };
@@ -113,7 +114,7 @@ export async function loadOrCreateUserFromIdentity(
     return { disposableRejected: true };
   }
   if (!user || needsSignInRefresh(user.lastSignedIn)) {
-    await upsertUser({ ...identity, loginMethod: "neon_email_otp", lastSignedIn: new Date() });
+    await upsertUser({ ...identity, loginMethod: "neon_email_otp", lastSignedIn: new Date(), signupIp: clientIp ?? null });
     user = await getUserByOpenId(identity.openId);
     if (user?.bannedAt) return { banned: true };
   }
@@ -121,7 +122,7 @@ export async function loadOrCreateUserFromIdentity(
   return user ? { user, identity } : null;
 }
 
-async function verifyNeonBearerToken(token: string, keySet: ReturnType<typeof getJwks>, config: NeonAuthVerificationConfig): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
+async function verifyNeonBearerToken(token: string, keySet: ReturnType<typeof getJwks>, config: NeonAuthVerificationConfig, clientIp?: string): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
   if (!keySet || !config.issuer || !config.audience) return null;
   const { payload } = await jwtVerify(token, keySet, {
     issuer: config.issuer,
@@ -129,15 +130,24 @@ async function verifyNeonBearerToken(token: string, keySet: ReturnType<typeof ge
   });
   const identity = normalizeNeonIdentity(payload);
   if (!identity) return null;
-  return loadOrCreateUserFromIdentity(identity);
+  return loadOrCreateUserFromIdentity(identity, clientIp);
 }
 
-async function authenticateBearerToken(header: string | undefined): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
+/** The client IP of a request: the first hop of `x-forwarded-for` behind the
+ * proxy, else the socket address. */
+function requestClientIp(req: { ip?: string; headers: Record<string, string | string[] | undefined> }): string | undefined {
+  const forwarded = req.headers["x-forwarded-for"];
+  const header = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const first = header?.split(",")[0]?.trim();
+  return first || req.ip || undefined;
+}
+
+async function authenticateBearerToken(header: string | undefined, clientIp?: string): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
   if (!header?.startsWith("Bearer ")) return null;
   const token = header.slice(7);
   for (const config of getNeonVerificationConfigs()) {
     try {
-      const result = await verifyNeonBearerToken(token, getJwks(config.jwksUrl), config);
+      const result = await verifyNeonBearerToken(token, getJwks(config.jwksUrl), config, clientIp);
       if (result) return result;
     } catch (error) {
       console.warn("[Auth] Neon token validation failed", error instanceof Error ? error.message : error);
@@ -218,7 +228,7 @@ export async function createContext(opts: CreateExpressContextOptions): Promise<
     return { req: opts.req, res: opts.res, user: null, banned: false, disposableRejected: false };
   }
 
-  const bearer = await authenticateBearerToken(opts.req.header("authorization"));
+  const bearer = await authenticateBearerToken(opts.req.header("authorization"), requestClientIp(opts.req));
   if (bearer && "banned" in bearer) {
     return { req: opts.req, res: opts.res, user: null, banned: true, disposableRejected: false };
   }

@@ -4,7 +4,9 @@ import { shouldShowWaitlist } from "@shared/waitlist";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import { Route, Switch, useLocation } from "wouter";
+import { Route, Switch, useLocation, useSearch } from "wouter";
+import { useEffect } from "react";
+import { rememberReferrerFromSearch } from "./lib/referralClaim";
 import ErrorBoundary from "./components/ErrorBoundary";
 import SupportBot from "./components/SupportBot";
 import { isSupportBotRoute } from "./lib/supportBot";
@@ -32,6 +34,21 @@ import Waitlist from "./pages/Waitlist";
 
 function currentSearch(): string {
   return typeof window === "undefined" ? "" : window.location.search;
+}
+
+/**
+ * Mirrors a `?ref=<id>` referral parameter into sessionStorage so the
+ * referee's bonus claim survives the marketing-page → sign-in journey.
+ * Re-runs on every change to the URL's query string (route OR search
+ * changes), so a visitor who lands mid-session on a referral link is
+ * remembered; a parameter-less navigation is a no-op. Renders nothing.
+ */
+function ReferralReferrerMirror() {
+  const search = useSearch();
+  useEffect(() => {
+    rememberReferrerFromSearch(search);
+  }, [search]);
+  return null;
 }
 
 function Router() {
@@ -86,6 +103,7 @@ function App() {
         <LanguageProvider>
           <TooltipProvider>
             <Toaster />
+            <ReferralReferrerMirror />
             <Router />
             <PublicSupportBot />
             <Analytics />

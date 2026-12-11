@@ -12,7 +12,7 @@ const { getUserIdentityForUser } = vi.hoisted(() => ({
 
 vi.mock("./db/users", () => ({ getUserIdentityForUser }));
 
-const { assertHostedVmAllowed, DisposableAccountError, isDisposableEmailUser, shouldRejectNewSignup } = await import(
+const { assertHostedVmAllowed, DisposableAccountError, isDisposableEmailUser, newSignupRejectionMessage, shouldRejectNewSignup, DISPOSABLE_SIGNUP_MESSAGE, DUMMY_SIGNUP_MESSAGE } = await import(
   "./disposableAccount"
 );
 
@@ -27,6 +27,32 @@ describe("shouldRejectNewSignup", () => {
 
   it("lets a new lasting address through", () => {
     expect(shouldRejectNewSignup(null, "marcus@example.com")).toBe(false);
+  });
+
+  it("rejects a first-time identity on a template/bulk handle", () => {
+    // A dummy-account farm signs up as `user<digits>`: that is not a
+    // personal address, so no row is created for it.
+    for (const email of ["user1234@gmail.com", "bot77@proton.me", "test5@outlook.com"]) {
+      expect(shouldRejectNewSignup(null, email), email).toBe(true);
+    }
+  });
+
+  it("still lets an existing account on a template handle keep signing in", () => {
+    expect(shouldRejectNewSignup({ id: 9 }, "user1234@gmail.com")).toBe(false);
+  });
+});
+
+describe("newSignupRejectionMessage", () => {
+  it("uses the throwaway-mailbox refusal for a disposable address", () => {
+    expect(newSignupRejectionMessage("b4f05b@tenmin.app")).toBe(DISPOSABLE_SIGNUP_MESSAGE);
+  });
+
+  it("uses the dummy-account refusal for a template handle", () => {
+    expect(newSignupRejectionMessage("user1234@gmail.com")).toBe(DUMMY_SIGNUP_MESSAGE);
+  });
+
+  it("falls back to the disposable message for an address that is not rejected", () => {
+    expect(newSignupRejectionMessage("marcus@example.com")).toBe(DISPOSABLE_SIGNUP_MESSAGE);
   });
 });
 

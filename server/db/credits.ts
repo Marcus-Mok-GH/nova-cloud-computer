@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { dailyCredits, inferenceAllowances, userSubscriptions, users, whopWebhookEvents } from "../../drizzle/schema";
 import { BASE_DAILY_USAGE_UNITS, CREDIT_VALUE_CENTS, DEFAULT_CREDIT_REGION, DEFAULT_DAILY_CREDITS, FREE_TRIAL_DAYS, USAGE_PLAN_MULTIPLIERS, dailyCreditClaimAllowed, getCreditDay, getDailyCreditPolicyForAccount, getUsageResetAt, type InferenceTokenUsage, type PlanTier } from "../credits";
 import { getActiveBoostMultiplierForUser } from "./usageBoosts";
+import { getReferralBonusPoolForUser } from "./referrals";
 import { isDisposableEmail } from "@shared/disposableEmail";
 import type { ModelAccessTier } from "@shared/models";
 import { requireDb } from "./core";
@@ -69,6 +70,10 @@ export async function getDailyCreditStatusForUser(ownerId: number) {
     dailyCreditsTotal === null || dailyCreditsTotal <= 0
       ? null
       : Math.min(100, Math.round((usedCredits / dailyCreditsTotal) * 100));
+  // One-time referral bonuses: a separate stack that is consumed BEFORE the
+  // daily limit and never replenishes. Empty for accounts that were never
+  // referred (and it degrades to empty if the ledger is not live yet).
+  const referralBonus = await getReferralBonusPoolForUser(ownerId);
   return {
     region: policy.region,
     creditDay,
@@ -87,6 +92,10 @@ export async function getDailyCreditStatusForUser(ownerId: number) {
     outputTokens: Number(row?.outputTokens ?? 0),
     remainingCredits: dailyCreditsTotal === null ? null : Math.max(0, dailyCreditsTotal - usedCredits),
     creditValueCents: CREDIT_VALUE_CENTS,
+    referralBonus: {
+      totalUnits: referralBonus.totalUnits,
+      remainingUnits: referralBonus.remainingUnits,
+    },
   };
 }
 
@@ -148,6 +157,45 @@ export async function settleDailyCreditUsageForUser(ownerId: number, chargedCred
   const rows = Array.isArray(result) ? result : result.rows ?? [];
   const settled = rows[0];
   return settled ? { usedCredits: Number(settled.usedCredits), inputTokens: Number(settled.inputTokens), outputTokens: Number(settled.outputTokens) } : undefined;
+}
+
+/**
+ * Adds EXACTLY `additionalUnits` to today's daily ledger - the referral-bonus
+ * overflow path: a request prefunded from the bonus pool settles its
+ * absorbed part there, and only the units the pool could not hold charge the
+ * daily allowance. Unlike `settleDailyCreditUsageForUser` (which measures the
+ * delta against the one-unit preflight), this one is already the delta.
+ *
+ * The request that overflows may be the account's first of the day - the
+ * bonus preflight skipped the daily claim, so today's row may not exist yet:
+ * upsert it (the next daily claim refreshes the allocation), and record the
+ * provider tokens even when zero units overflow, so the usage panel's token
+ * counts never undercount.
+ */
+export async function settleDailyCreditOverflowForUser(
+  ownerId: number,
+  additionalUnits: number,
+  usage: InferenceTokenUsage
+) {
+  const inputValue = Number(usage?.prompt_tokens ?? 0);
+  const outputValue = Number(usage?.completion_tokens ?? 0);
+  const inputTokens = Number.isFinite(inputValue) ? Math.max(0, Math.floor(inputValue)) : 0;
+  const outputTokens = Number.isFinite(outputValue) ? Math.max(0, Math.floor(outputValue)) : 0;
+  if (additionalUnits <= 0 && inputTokens === 0 && outputTokens === 0) return undefined;
+  const db = await requireDb();
+  const creditDay = getCreditDay();
+  const result = await db.execute(sql`
+    INSERT INTO "daily_credits" ("ownerId", "creditDay", "region", "allocatedCredits", "usedCredits", "inputTokens", "outputTokens", "createdAt", "updatedAt")
+    VALUES (${ownerId}, ${creditDay}, ${DEFAULT_CREDIT_REGION}, ${DEFAULT_DAILY_CREDITS}, ${Math.max(0, additionalUnits)}, ${inputTokens}, ${outputTokens}, now(), now())
+    ON CONFLICT ("ownerId", "creditDay") DO UPDATE
+    SET "usedCredits" = "daily_credits"."usedCredits" + ${Math.max(0, additionalUnits)},
+        "inputTokens" = "daily_credits"."inputTokens" + ${inputTokens},
+        "outputTokens" = "daily_credits"."outputTokens" + ${outputTokens},
+        "updatedAt" = now()
+    RETURNING "usedCredits"
+  `) as unknown as { rows?: Array<{ usedCredits: number }> } | Array<{ usedCredits: number }>;
+  const rows = Array.isArray(result) ? result : result.rows ?? [];
+  return rows[0] ? { usedCredits: Number(rows[0].usedCredits) } : undefined;
 }
 
 /* -------------------------------------------------------------------------

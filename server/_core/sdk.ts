@@ -7,7 +7,7 @@ import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { ENV } from "./env";
-import { DISPOSABLE_SIGNUP_MESSAGE, shouldRejectNewSignup } from "../disposableAccount";
+import { newSignupRejectionMessage, shouldRejectNewSignup } from "../disposableAccount";
 import type {
   ExchangeTokenRequest,
   ExchangeTokenResponse,
@@ -152,6 +152,15 @@ class SDKServer {
 
     const parsed = parseCookieHeader(cookieHeader);
     return new Map(Object.entries(parsed));
+  }
+
+  /** The client IP of a request: the first hop of `x-forwarded-for` behind
+   * the proxy, else the socket address - the dummy-account signal. */
+  private clientIp(req: Request): string | null {
+    const forwarded = req.headers["x-forwarded-for"];
+    const header = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+    const first = header?.split(",")[0]?.trim();
+    return first || req.ip || null;
   }
 
   private getSessionSecret() {
@@ -312,7 +321,7 @@ class SDKServer {
       // try/catch so the refusal reaches the caller as itself instead of
       // being rewritten into "Failed to sync user info".
       if (shouldRejectNewSignup(await db.getUserByOpenId(userInfo.openId), userInfo.email)) {
-        throw ForbiddenError(DISPOSABLE_SIGNUP_MESSAGE);
+        throw ForbiddenError(newSignupRejectionMessage(userInfo.email));
       }
       await db.upsertUser({
         openId: userInfo.openId,
@@ -320,6 +329,7 @@ class SDKServer {
         email: userInfo.email ?? null,
         loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
         lastSignedIn: signedInAt,
+        signupIp: this.clientIp(req),
       });
       user = await db.getUserByOpenId(userInfo.openId);
     }

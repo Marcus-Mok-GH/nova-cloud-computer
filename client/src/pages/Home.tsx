@@ -1,4 +1,5 @@
 import React from "react";
+import { parseReferrerIdFromSearch } from "@shared/referral";
 import { useTranslation } from "@/contexts/LanguageContext";
 import { useLandingReveal } from "@/hooks/useLandingReveal";
 import LandingNav from "./landing/LandingNav";
@@ -19,6 +20,9 @@ import SiteFooter from "./landing/SiteFooter";
 export default function Home() {
   const { t } = useTranslation();
   useLandingReveal();
+  // A referral link lands here with `?ref=<id>`: mirror it (App-level) and
+  // show a thin banner so the visitor can see the link did its job.
+  const referred = parseReferrerIdFromSearch(typeof window === "undefined" ? "" : window.location.search) !== null;
 
   return (
     <div id="top" className="landing-shell min-h-dvh overflow-x-clip">
@@ -28,6 +32,11 @@ export default function Home() {
       >
         {t("landing.skipToContent")}
       </a>
+      {referred ? (
+        <div className="border-b border-primary/20 bg-primary/10 px-4 py-2 text-center text-xs font-medium text-card-foreground">
+          {t("referral.landingBanner")}
+        </div>
+      ) : null}
       <LandingNav />
       <main id="main">
         <Hero />

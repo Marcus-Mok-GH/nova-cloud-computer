@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { COOKIE_NAME } from "@shared/const";
+import { COOKIE_NAME, NOVA_PUBLIC_APP_URL } from "@shared/const";
 import { COUNTRY_CODES } from "@shared/countries";
 import { SKILL_BODY_MAX_LENGTH, SKILL_DESCRIPTION_MAX_LENGTH, SKILL_DESCRIPTION_MESSAGE, SKILL_NAME_MAX_LENGTH, SKILL_NAME_MESSAGE, SKILL_NAME_PATTERN } from "@shared/skills";
 import { z } from "zod";
@@ -70,7 +70,8 @@ import {
   hasActiveAccessForUser,
   setChatModelForUser,
   setWhopCheckoutConfigIdForUser,
-  activatePriorityWindowForUser } from "./db";
+  activatePriorityWindowForUser,
+  getReferralSummaryForUser } from "./db";
 import { getActiveBoostMultiplierForUser, getActiveBoostExpiryForUser } from "./db/usageBoosts";
 import { PROCESS_STALE_AFTER_MS } from "./runningProcesses";
 import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";import { CHAT_EFFORT_OPTIONS, EffortId, FREE_CHAT_MODEL_ID, getChatModelById, getChatModels, effortOptionsForModelId, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
@@ -102,6 +103,8 @@ import {
 } from "@shared/personalities";
 import { isDisposableEmail } from "@shared/disposableEmail";
 import { DisposableAccountError } from "./disposableAccount";
+import { MAX_REFERRALS_PER_ACCOUNT } from "@shared/referral";
+import { claimReferralForUser, referralLinkForUser } from "./referralClaim";
 import { cancelAgentVmRun, getAgentVmStatus, listAgentVmRuns, startAgentVmRun } from "./agentVm";
 import { sendAccountDeletionOtp, verifyAccountDeletionOtp } from "./accountDeletion";
 import { ApiKeyLimitError, ApiKeyStorageError, API_KEY_SCOPES, createApiKeyForUser, listApiKeysForUser, renameApiKeyForUser, revokeApiKeyForUser } from "./apiKeys";
@@ -402,6 +405,27 @@ export const appRouter = router({
    */
   usage: router({
     status: protectedProcedure.query(({ ctx }) => getDailyCreditStatusForUser(ctx.user.id)),
+  }),
+  referral: router({
+    /**
+     * The account's referral page: its link, how many of the 5 slots are used,
+     * the accounts it referred, the one-time bonus pool, and whether it was
+     * itself referred in.
+     */
+    summary: protectedProcedure.query(async ({ ctx }) => {
+      const summary = await getReferralSummaryForUser(ctx.user.id, MAX_REFERRALS_PER_ACCOUNT);
+      const link = referralLinkForUser(ctx.user.id, ENV.publicBaseUrl || NOVA_PUBLIC_APP_URL);
+      return { ...summary, link };
+    }),
+    /**
+     * Claims the bonus for the caller after it signed in through someone's
+     * referral link. Runs the whole gate pipeline (new-account window,
+     * referrer age, slot cap, dummy-account risk, IP burst, self-device);
+     * only a passing claim mints both one-time bonus pools.
+     */
+    claim: protectedProcedure
+      .input(z.object({ referrerId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => claimReferralForUser(ctx.user.id, input.referrerId)),
   }),
   billing: router({
     status: protectedProcedure.query(({ ctx }) => getPriorityStatusForUser(ctx.user.id)),

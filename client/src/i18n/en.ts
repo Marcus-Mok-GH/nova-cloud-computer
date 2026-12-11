@@ -85,6 +85,29 @@ export const en = {
   "more.title": "More",
   "more.subtitle": "Everything in your Nova workspace.",
 
+  // Referral
+  "referral.title": "Referral bonus",
+  "referral.subtitle":
+    "Refer up to 5 people. When a new account signs up with your link, you both get a one-time usage bonus - half of your daily usage limit - that is consumed before your daily and paid usage and never replenishes.",
+  "referral.link": "Your referral link",
+  "referral.copy": "Copy link",
+  "referral.copied": "Copied",
+  "referral.slots": "Referral slots used: {{used}} of {{total}}",
+  "referral.referredTitle": "People you referred",
+  "referral.referredUnknown": "Closed account",
+  "referral.referredEmpty":
+    "No one yet. Share your link - each new account you bring earns both of you a one-time bonus.",
+  "referral.pool": "One-time bonus available",
+  "referral.poolBody":
+    "{{units}} usage credits, consumed before your daily limit and never replenishes.",
+  "referral.wasReferred":
+    "You joined through a friend's link - you and your referrer each received a one-time bonus.",
+  "referral.units": "{{units}} credits",
+  "referral.loading": "Your referral details are loading…",
+  "referral.error": "Your referral details could not be loaded.",
+  "referral.landingBanner":
+    "You arrived through a friend's link - sign up and both of you get a one-time usage bonus on top of your daily usage.",
+
   // Username prompt
   "username.title": "Choose your username",
   "username.body": "Pick the name Nova knows you by across the app and in chats with your AI agent. You can change it later from your profile.",
@@ -446,6 +469,7 @@ export const en = {
   "billing.current.usageTier": "{{multiplier}}x usage",
   "billing.current.manageError": "Manage your subscription from your Whop account (whop.com) — it renews or cancels there.",
   "billing.usage.title": "Usage today",
+  "billing.usage.barLabel": "{{percent}}%",
   "billing.usage.percent": "{{percent}}% used",
   "billing.usage.tokens": "{{input}} input · {{output}} output tokens today",
   "billing.usage.resets": "Resets at {{time}} UTC.",
@@ -455,6 +479,11 @@ export const en = {
   "billing.usage.disabledBody": "This account cannot spend daily usage.",
   "billing.usage.unlimited": "Unlimited usage",
   "billing.usage.unlimitedBody": "No daily limit - every premium model is unlocked.",
+  "billing.usage.usedRemaining": "{{used}} of {{limit}} units used · {{remaining}} remaining",
+  "billing.usage.referralBonus": "Referral bonus: {{units}} one-time credits",
+  "billing.usage.referralBonusDays": "≈ {{days}} days of your daily limit",
+  "billing.usage.referralBonusBody":
+    "Consumed before your daily and paid usage; it never replenishes at the midnight reset.",
   "billing.plans.title": "Plans",
   "billing.plan.free.name": "Free",
   "billing.plan.free.price": "$0",

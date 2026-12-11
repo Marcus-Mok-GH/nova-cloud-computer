@@ -11,7 +11,10 @@ vi.mock("@/_core/hooks/useAuth", () => ({
 }));
 vi.mock("@/lib/neonAuth", () => ({ neonAuth: null }));
 vi.mock("@/lib/trpc", () => ({
-  trpc: { useUtils: () => ({ auth: { me: { fetch: vi.fn() } } }) },
+  trpc: {
+    useUtils: () => ({ auth: { me: { fetch: vi.fn() } } }),
+    referral: { claim: { useMutation: () => ({ mutateAsync: () => Promise.resolve() }) } },
+  },
 }));
 vi.mock("@/lib/pendingSignIn", () => ({
   readPendingSignIn: () => pendingSignIn.email,

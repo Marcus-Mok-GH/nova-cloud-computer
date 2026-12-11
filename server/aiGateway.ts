@@ -4,8 +4,10 @@ import {
   getInferenceAllowanceForUser,
   getModelAccessForUser,
   hasActiveAccessForUser,
+  settleDailyCreditOverflowForUser,
   settleDailyCreditUsageForUser,
 } from "./db";
+import { claimReferralBonusUnitForUser, settleReferralBonusForUser } from "./db/referrals";
 import { calculateInferenceCredits } from "./credits";
 import { createSseLineFramer, sseDataPayload } from "./sse";
 import { classifyRequestEffort, lastUserText } from "./requestEffort";
@@ -739,10 +741,18 @@ async function readGatewayStreamedCompletion(
   };
 }
 
-/** Nova has one usage ledger: every request draws from today's limit. */
-export type UsageFundingSource = "daily";
+/**
+ * Nova has one usage ledger: every request draws from today's limit - unless
+ * the account still holds one-time referral bonus units, which are consumed
+ * FIRST: a bonus-funded request charges its stack, and only the units the
+ * pool could not hold overflow to the daily allowance.
+ */
+export type UsageFundingSource = "daily" | "referralBonus";
 
+/** Preflight claim for the gateway's one-credit reservation: a held referral
+ * bonus unit funds the request before the daily allowance is touched. */
 async function claimDailyUsageOrThrow(ownerId: number): Promise<UsageFundingSource> {
+  if (await claimReferralBonusUnitForUser(ownerId)) return "referralBonus";
   const claim = await claimDailyCreditForUser(ownerId);
   if (claim) return "daily";
   throw new AiGatewayClientError(
@@ -755,11 +765,22 @@ async function settleGatewayUsage(
   ownerId: number,
   model: string | undefined,
   usage: GatewayCompletion["usage"] | null,
-  _source: UsageFundingSource
+  source: UsageFundingSource
 ) {
   const chargedCredits = calculateInferenceCredits(model, usage);
+  const additionalCredits = Math.max(0, Math.ceil(chargedCredits) - 1);
   try {
-    await settleDailyCreditUsageForUser(ownerId, chargedCredits, usage);
+    if (source === "referralBonus") {
+      // Absorb the settle delta into the bonus stack; whatever it could not
+      // hold charges the daily allowance instead.
+      const absorbed = await settleReferralBonusForUser(ownerId, additionalCredits);
+      const overflow = additionalCredits - absorbed;
+      if (overflow > 0) {
+        await settleDailyCreditOverflowForUser(ownerId, overflow, usage);
+      }
+    } else {
+      await settleDailyCreditUsageForUser(ownerId, chargedCredits, usage);
+    }
   } catch (error) {
     console.error("[Usage] Could not settle provider token usage", error instanceof Error ? error.message : error);
   }

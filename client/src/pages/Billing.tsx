@@ -180,18 +180,38 @@ function UsagePanel() {
             <Activity className="size-4 text-primary" />
             {t("billing.usage.percent", { percent: percent ?? 0 })}
           </p>
-          <div
-            className="mt-3 h-2 w-full overflow-hidden rounded-full bg-muted"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={percent ?? 0}
-          >
+          <div className="mt-3 flex items-center gap-3">
             <div
-              className="h-full rounded-full bg-primary transition-[width]"
-              style={{ width: `${Math.min(100, Math.max(0, percent ?? 0))}%` }}
-            />
+              className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percent ?? 0}
+            >
+              <div
+                className={`h-full rounded-full transition-[width] ${
+                  (percent ?? 0) >= 100
+                    ? "bg-destructive"
+                    : (percent ?? 0) >= 80
+                      ? "bg-amber-500"
+                      : "bg-primary"
+                }`}
+                style={{ width: `${Math.min(100, Math.max(0, percent ?? 0))}%` }}
+              />
+            </div>
+            <span className="shrink-0 text-xs font-bold tabular-nums">
+              {t("billing.usage.barLabel", { percent: percent ?? 0 })}
+            </span>
           </div>
+          {data.usageLimitUnits != null ? (
+            <p className="mt-2 text-xs leading-5 text-muted-foreground">
+              {t("billing.usage.usedRemaining", {
+                used: (data.usageUsedUnits ?? 0).toLocaleString(locale),
+                limit: data.usageLimitUnits.toLocaleString(locale),
+                remaining: (data.remainingCredits ?? 0).toLocaleString(locale),
+              })}
+            </p>
+          ) : null}
           <p className="mt-2 text-xs leading-5 text-muted-foreground">
             {t("billing.usage.tokens", {
               input: (data.inputTokens ?? 0).toLocaleString(locale),
@@ -201,6 +221,26 @@ function UsagePanel() {
           <p className="mt-1 text-[11px] text-muted-foreground">
             {t("billing.usage.resets", { time: resetTime })}
           </p>
+          {(data.referralBonus?.remainingUnits ?? 0) > 0 ? (
+            <div className="mt-4 rounded-xl border border-primary/25 bg-primary/10 p-3">
+              <p className="text-xs font-semibold text-card-foreground">
+                {t("billing.usage.referralBonus", {
+                  units: (data.referralBonus?.remainingUnits ?? 0).toLocaleString(locale),
+                })}
+                {data.dailyCredits && data.dailyCredits > 0 ? (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    {t("billing.usage.referralBonusDays", {
+                      days: ((data.referralBonus?.remainingUnits ?? 0) / data.dailyCredits).toFixed(1),
+                    })}
+                  </span>
+                ) : null}
+              </p>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {t("billing.usage.referralBonusBody")}
+              </p>
+            </div>
+          ) : null}
         </>
       ) : (
         <p className="mt-2 text-xs text-muted-foreground">

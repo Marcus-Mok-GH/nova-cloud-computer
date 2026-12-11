@@ -1,6 +1,7 @@
 import { updateLastActiveTimestamp, useAuth } from "@/_core/hooks/useAuth";
 import { exchangeNeonVerifierAndGetJwt, neonAuth } from "@/lib/neonAuth";
 import { clearPendingSignIn, readPendingSignIn, rememberPendingSignIn } from "@/lib/pendingSignIn";
+import { takeRememberedReferrer } from "@/lib/referralClaim";
 import {
   EMAIL_INPUT_NAME,
   disposableSignInMessage,
@@ -25,6 +26,7 @@ const RESEND_COOLDOWN_SECONDS = 60;
 export default function SignIn() {
   const { isAuthenticated, loading } = useAuth();
   const utils = trpc.useUtils();
+  const claimReferral = trpc.referral.claim.useMutation();
   const [, setLocation] = useLocation();
   // A reload mid-code reopens the same code step: the pending email is kept for
   // the lifetime of the emailed code instead of dropping back to the email form.
@@ -154,6 +156,15 @@ export default function SignIn() {
           const user = await utils.auth.me.fetch();
           if (user) {
             clearPendingSignIn();
+            // A referral link lands on the marketing page; the remembered
+            // referrer id survives the journey here and claims the one-time
+            // bonus for both parties. A refused gate (an existing account,
+            // a referrer at the slot cap, a flagged address) is silent - the
+            // referral page is the source of truth for what the pool holds.
+            const referrerId = takeRememberedReferrer();
+            if (referrerId && referrerId !== user.id) {
+              void claimReferral.mutateAsync({ referrerId }).catch(() => undefined);
+            }
             updateLastActiveTimestamp(user.id);
             setLocation("/app");
           } else {

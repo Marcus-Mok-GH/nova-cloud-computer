@@ -25,6 +25,10 @@ export async function upsertUser(user: InsertUser): Promise<void> {
     loginMethod: user.loginMethod ?? "neon_email_otp",
     role: isSoleDeveloper ? "developer" : user.role ?? "user",
     lastSignedIn,
+    // Captured only at first row creation - the IP a NEW account was made
+    // from, which is the dummy-account signal. `onConflictDoUpdate` never
+    // touches it, so returning users keep their original signup IP.
+    signupIp: user.signupIp ?? null,
   }).onConflictDoUpdate({
     target: users.openId,
     set: {
@@ -129,6 +133,23 @@ export async function getUserEmailForUser(ownerId: number): Promise<string | nul
   const db = await requireDb();
   const [row] = await db.select({ email: users.email }).from(users).where(eq(users.id, ownerId)).limit(1);
   return row?.email ?? null;
+}
+
+/**
+ * The account row's referral-relevant facts: creation instant, email, and
+ * rank. Null when the row does not exist.
+ */
+export async function getUserAccountForUser(
+  ownerId: number
+): Promise<{ id: number; email: string | null; createdAt: Date; role: CreditRole } | null> {
+  const db = await requireDb();
+  const [row] = await db
+    .select({ id: users.id, email: users.email, createdAt: users.createdAt, role: users.role })
+    .from(users)
+    .where(eq(users.id, ownerId))
+    .limit(1);
+  if (!row) return null;
+  return { id: row.id, email: row.email, createdAt: row.createdAt, role: row.role };
 }
 
 /** The starter-question answers a new user gave on first sign-in, or null when

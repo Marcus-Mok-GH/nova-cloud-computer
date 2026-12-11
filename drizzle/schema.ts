@@ -25,7 +25,7 @@ export const envVarRequestStatus = pgEnum("env_var_request_status", ["pending", 
 /** Lifecycle of a durable background process: alive and beating, closed normally, or dead-lettered once its resume budget is spent. */
 export const runningProcessStatus = pgEnum("running_process_status", ["running", "completed", "failed"]);
 
-export const users = pgTable("users", { id: serial("id").primaryKey(), openId: varchar("openId", { length: 64 }).notNull().unique(), name: text("name"), email: varchar("email", { length: 320 }), loginMethod: varchar("loginMethod", { length: 64 }), role: userRole("role").default("user").notNull(), createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull(), updatedAt: timestamp("updatedAt", { withTimezone: true }).defaultNow().notNull(), lastSignedIn: timestamp("lastSignedIn", { withTimezone: true }).defaultNow().notNull(), bannedAt: timestamp("bannedAt", { withTimezone: true }), username: varchar("username", { length: 64 }).unique(), onboardingSource: varchar("onboardingSource", { length: 120 }), onboardingUseCase: varchar("onboardingUseCase", { length: 120 }), onboardingExperience: varchar("onboardingExperience", { length: 40 }), onboardingCompletedAt: timestamp("onboardingCompletedAt", { withTimezone: true }), onboardingCountry: varchar("onboardingCountry", { length: 2 }), onboardingCountryPromptedAt: timestamp("onboardingCountryPromptedAt", { withTimezone: true }) });
+export const users = pgTable("users", { id: serial("id").primaryKey(), openId: varchar("openId", { length: 64 }).notNull().unique(), name: text("name"), email: varchar("email", { length: 320 }), loginMethod: varchar("loginMethod", { length: 64 }), role: userRole("role").default("user").notNull(), createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull(), updatedAt: timestamp("updatedAt", { withTimezone: true }).defaultNow().notNull(), lastSignedIn: timestamp("lastSignedIn", { withTimezone: true }).defaultNow().notNull(), bannedAt: timestamp("bannedAt", { withTimezone: true }), username: varchar("username", { length: 64 }).unique(), onboardingSource: varchar("onboardingSource", { length: 120 }), onboardingUseCase: varchar("onboardingUseCase", { length: 120 }), onboardingExperience: varchar("onboardingExperience", { length: 40 }), onboardingCompletedAt: timestamp("onboardingCompletedAt", { withTimezone: true }), onboardingCountry: varchar("onboardingCountry", { length: 2 }), onboardingCountryPromptedAt: timestamp("onboardingCountryPromptedAt", { withTimezone: true }), /** The client IP the account was created from - dummy-account detection counts fresh signups per IP. */ signupIp: varchar("signupIp", { length: 45 }) });
 export type User = typeof users.$inferSelect; export type InsertUser = typeof users.$inferInsert;
 // `browserSandboxId` records the workspace's desktop-GUI sandbox (the browse
 // tool's Chrome machine); the workspace VM above and it are separate
@@ -203,6 +203,50 @@ export const usageBoosts = pgTable("usage_boosts", {
   index("usage_boosts_owner_idx").on(table.ownerId, table.createdAt),
 ]);
 export type UsageBoost = typeof usageBoosts.$inferSelect;
+
+/**
+ * Referral events: one successful referral of a NEW account grants both
+ * parties a one-time usage bonus (stackable, consumed before the daily and
+ * paid allowances). `refereeId` is unique - an account can only ever be
+ * referred once - and each referrer holds at most five referrals, so the
+ * ledger stays bounded per account.
+ */
+export const referrals = pgTable("referrals", {
+  id: serial("id").primaryKey(),
+  /** The account whose link was used. */
+  referrerId: integer("referrerId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  /** The new account that signed up through the link. One per account, ever. */
+  refereeId: integer("refereeId").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  /** Bonus units granted to the referee: 0.5x their daily usage limit at grant time. */
+  refereeBonusUnits: integer("refereeBonusUnits").notNull(),
+  /** Bonus units granted to the referrer: 0.5x their daily usage limit at grant time. */
+  referrerBonusUnits: integer("referrerBonusUnits").notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull(),
+}, table => [index("referrals_referrer_idx").on(table.referrerId, table.createdAt)]);
+export type Referral = typeof referrals.$inferSelect;
+
+/**
+ * The one-time usage bonuses a referral event mints: one row per owner per
+ * event. A stack of referrals is a stack of rows; the pool is drained
+ * oldest-first and, once exhausted, never replenishes - unlike the daily
+ * allowance, nothing re-mints it at the midnight reset.
+ */
+export const referralBonuses = pgTable("referral_bonuses", {
+  id: serial("id").primaryKey(),
+  ownerId: integer("ownerId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  /** The referral event that minted this row. */
+  referralId: integer("referralId").notNull().references(() => referrals.id, { onDelete: "cascade" }),
+  /** Units granted by this event. */
+  units: integer("units").notNull(),
+  /** Units already consumed out of this row. */
+  usedUnits: integer("usedUnits").notNull().default(0),
+  createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt", { withTimezone: true }).defaultNow().notNull(),
+}, table => [
+  uniqueIndex("referral_bonuses_referral_owner_unique").on(table.referralId, table.ownerId),
+  index("referral_bonuses_owner_idx").on(table.ownerId, table.id),
+]);
+export type ReferralBonus = typeof referralBonuses.$inferSelect;
 
 /**
  * Savings balances: credits the account set aside from its two credit

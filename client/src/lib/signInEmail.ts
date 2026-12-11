@@ -12,12 +12,13 @@
 export const EMAIL_INPUT_NAME = "email";
 
 /**
- * Shown when a NEW sign-up arrives on a known throwaway mailbox. Existing
- * accounts on those domains are flagged, not locked out, so this is only ever
- * the answer to a first-time sign-in.
+ * Shown when a NEW sign-up arrives on a throwaway mailbox or a bulk/template
+ * handle the server's account-risk classifier rejects. Existing accounts on
+ * those addresses stay signed in, so this is only ever the answer to a
+ * first-time sign-in.
  */
 export const disposableSignInMessage =
-  "Nova does not accept temporary or disposable email addresses. Use a lasting address.";
+  "Nova does not accept this email address for new accounts - temporary mailboxes and automated or throwaway handles are not allowed. Use a personal, lasting address.";
 
 /**
  * Matches a normal, deliverable-looking address. Deliberately permissive

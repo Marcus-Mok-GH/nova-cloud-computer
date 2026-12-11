@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS "referrals" (
   "id" serial PRIMARY KEY NOT NULL,
-  "referrerId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
-  "refereeId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+  "referrerId" integer REFERENCES "users"("id") ON DELETE SET NULL,
+  "refereeId" integer REFERENCES "users"("id") ON DELETE SET NULL,
   "refereeBonusUnits" integer NOT NULL,
   "referrerBonusUnits" integer NOT NULL,
   "createdAt" timestamp with time zone DEFAULT now() NOT NULL
@@ -14,7 +14,7 @@ CREATE INDEX IF NOT EXISTS "referrals_referrer_idx" ON "referrals" ("referrerId"
 CREATE TABLE IF NOT EXISTS "referral_bonuses" (
   "id" serial PRIMARY KEY NOT NULL,
   "ownerId" integer NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
-  "referralId" integer NOT NULL REFERENCES "referrals"("id") ON DELETE CASCADE,
+  "referralId" integer REFERENCES "referrals"("id") ON DELETE SET NULL,
   "units" integer NOT NULL,
   "usedUnits" integer NOT NULL DEFAULT 0,
   "createdAt" timestamp with time zone DEFAULT now() NOT NULL,

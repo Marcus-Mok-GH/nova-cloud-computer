@@ -772,12 +772,12 @@ async function settleGatewayUsage(
   try {
     if (source === "referralBonus") {
       // Absorb the settle delta into the bonus stack; whatever it could not
-      // hold charges the daily allowance instead.
+      // hold charges the daily allowance instead. The overflow call also
+      // records the provider tokens - even at zero overflow - so a fully
+      // bonus-funded response still lands in the day's token counts.
       const absorbed = await settleReferralBonusForUser(ownerId, additionalCredits);
-      const overflow = additionalCredits - absorbed;
-      if (overflow > 0) {
-        await settleDailyCreditOverflowForUser(ownerId, overflow, usage);
-      }
+      const overflow = Math.max(0, additionalCredits - absorbed);
+      await settleDailyCreditOverflowForUser(ownerId, overflow, usage);
     } else {
       await settleDailyCreditUsageForUser(ownerId, chargedCredits, usage);
     }

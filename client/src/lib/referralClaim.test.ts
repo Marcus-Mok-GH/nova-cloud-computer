@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearRememberedReferrer, rememberReferrerFromSearch, takeRememberedReferrer } from "./referralClaim";
+import {
+  clearRememberedReferrer,
+  peekRememberedReferrer,
+  rememberReferrerFromSearch,
+  takeRememberedReferrer,
+} from "./referralClaim";
 
 /** A tiny in-memory Storage stand-in (the page never runs in node, so the
  * module's `globalThis.sessionStorage` guard must find this stub). */
@@ -36,13 +41,24 @@ describe("referrer memory across the sign-in journey", () => {
     expect(takeRememberedReferrer()).toBeNull();
   });
 
-  it("drops a stale mirror past the claim window", () => {
-    rememberReferrerFromSearch("?ref=42");
-    const stale = Date.now() + 48 * 60 * 60 * 1000 + 60 * 1000;
-    expect(takeRememberedReferrer(stale)).toBeNull();
-    // A fresh take (now, inside the window) still works.
+  it("keeps an old mirror: the server, not the client, enforces the account window", () => {
+    // A visitor who lingered days on the marketing page still holds the
+    // attribution: their NEW account is created now, so the claim window
+    // (48h from account creation, enforced server-side) is open. No
+    // client-side visit-age clock may drop it.
     rememberReferrerFromSearch("?ref=42");
     expect(takeRememberedReferrer()).toBe(42);
+  });
+
+  it("peeks without consuming, and clears only when told", () => {
+    rememberReferrerFromSearch("?ref=42");
+    // A peek leaves the mirror intact for a retry of a failed claim.
+    expect(peekRememberedReferrer()).toBe(42);
+    expect(peekRememberedReferrer()).toBe(42);
+    // A settled claim clears it on demand.
+    clearRememberedReferrer();
+    expect(peekRememberedReferrer()).toBeNull();
+    expect(takeRememberedReferrer()).toBeNull();
   });
 
   it("clears the mirror on demand", () => {

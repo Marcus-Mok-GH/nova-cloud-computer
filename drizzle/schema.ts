@@ -213,10 +213,16 @@ export type UsageBoost = typeof usageBoosts.$inferSelect;
  */
 export const referrals = pgTable("referrals", {
   id: serial("id").primaryKey(),
+  // SET NULL (not cascade) both ways: deleting one party of a referral event
+  // must not erase the event. A dangling referee row is that account's
+  // one-claim marker; a dangling referrer row keeps the referrer's earned
+  // bonus rows alive.
   /** The account whose link was used. */
-  referrerId: integer("referrerId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  referrerId: integer("referrerId").references(() => users.id, { onDelete: "set null" }),
   /** The new account that signed up through the link. One per account, ever. */
-  refereeId: integer("refereeId").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  refereeId: integer("refereeId")
+    .unique()
+    .references(() => users.id, { onDelete: "set null" }),
   /** Bonus units granted to the referee: 0.5x their daily usage limit at grant time. */
   refereeBonusUnits: integer("refereeBonusUnits").notNull(),
   /** Bonus units granted to the referrer: 0.5x their daily usage limit at grant time. */
@@ -234,8 +240,10 @@ export type Referral = typeof referrals.$inferSelect;
 export const referralBonuses = pgTable("referral_bonuses", {
   id: serial("id").primaryKey(),
   ownerId: integer("ownerId").notNull().references(() => users.id, { onDelete: "cascade" }),
-  /** The referral event that minted this row. */
-  referralId: integer("referralId").notNull().references(() => referrals.id, { onDelete: "cascade" }),
+  /** The referral event that minted this row. SET NULL keeps an earned
+   *  balance alive if the event row is ever deleted; the owner's own
+   *  deletion still cascades its balances away. */
+  referralId: integer("referralId").references(() => referrals.id, { onDelete: "set null" }),
   /** Units granted by this event. */
   units: integer("units").notNull(),
   /** Units already consumed out of this row. */

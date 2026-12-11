@@ -165,26 +165,33 @@ export async function settleDailyCreditUsageForUser(ownerId: number, chargedCred
  * absorbed part there, and only the units the pool could not hold charge the
  * daily allowance. Unlike `settleDailyCreditUsageForUser` (which measures the
  * delta against the one-unit preflight), this one is already the delta.
+ *
+ * The request that overflows may be the account's first of the day - the
+ * bonus preflight skipped the daily claim, so today's row may not exist yet:
+ * upsert it (the next daily claim refreshes the allocation), and record the
+ * provider tokens even when zero units overflow, so the usage panel's token
+ * counts never undercount.
  */
 export async function settleDailyCreditOverflowForUser(
   ownerId: number,
   additionalUnits: number,
   usage: InferenceTokenUsage
 ) {
-  if (additionalUnits <= 0) return undefined;
-  const db = await requireDb();
-  const creditDay = getCreditDay();
   const inputValue = Number(usage?.prompt_tokens ?? 0);
   const outputValue = Number(usage?.completion_tokens ?? 0);
   const inputTokens = Number.isFinite(inputValue) ? Math.max(0, Math.floor(inputValue)) : 0;
   const outputTokens = Number.isFinite(outputValue) ? Math.max(0, Math.floor(outputValue)) : 0;
+  if (additionalUnits <= 0 && inputTokens === 0 && outputTokens === 0) return undefined;
+  const db = await requireDb();
+  const creditDay = getCreditDay();
   const result = await db.execute(sql`
-    UPDATE "daily_credits"
-    SET "usedCredits" = "daily_credits"."usedCredits" + ${additionalUnits},
+    INSERT INTO "daily_credits" ("ownerId", "creditDay", "region", "allocatedCredits", "usedCredits", "inputTokens", "outputTokens", "createdAt", "updatedAt")
+    VALUES (${ownerId}, ${creditDay}, ${DEFAULT_CREDIT_REGION}, ${DEFAULT_DAILY_CREDITS}, ${Math.max(0, additionalUnits)}, ${inputTokens}, ${outputTokens}, now(), now())
+    ON CONFLICT ("ownerId", "creditDay") DO UPDATE
+    SET "usedCredits" = "daily_credits"."usedCredits" + ${Math.max(0, additionalUnits)},
         "inputTokens" = "daily_credits"."inputTokens" + ${inputTokens},
         "outputTokens" = "daily_credits"."outputTokens" + ${outputTokens},
         "updatedAt" = now()
-    WHERE "ownerId" = ${ownerId} AND "creditDay" = ${creditDay}
     RETURNING "usedCredits"
   `) as unknown as { rows?: Array<{ usedCredits: number }> } | Array<{ usedCredits: number }>;
   const rows = Array.isArray(result) ? result : result.rows ?? [];

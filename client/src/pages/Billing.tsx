@@ -184,6 +184,7 @@ function UsagePanel() {
             <div
               className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
               role="progressbar"
+              aria-label={t("billing.usage.percent", { percent: percent ?? 0 })}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={percent ?? 0}
@@ -231,7 +232,10 @@ function UsagePanel() {
                   <span className="text-muted-foreground">
                     {" "}
                     {t("billing.usage.referralBonusDays", {
-                      days: ((data.referralBonus?.remainingUnits ?? 0) / data.dailyCredits).toFixed(1),
+                      days: ((data.referralBonus?.remainingUnits ?? 0) / data.dailyCredits).toLocaleString(
+                        locale,
+                        { minimumFractionDigits: 1, maximumFractionDigits: 1 }
+                      ),
                     })}
                   </span>
                 ) : null}

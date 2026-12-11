@@ -4,7 +4,7 @@ import { shouldShowWaitlist } from "@shared/waitlist";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import { Route, Switch, useLocation } from "wouter";
+import { Route, Switch, useLocation, useSearch } from "wouter";
 import { useEffect } from "react";
 import { rememberReferrerFromSearch } from "./lib/referralClaim";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -39,19 +39,15 @@ function currentSearch(): string {
 /**
  * Mirrors a `?ref=<id>` referral parameter into sessionStorage so the
  * referee's bonus claim survives the marketing-page → sign-in journey.
- * Runs once on mount and re-mirrors on every route change (a referral link
- * lands on the marketing site; the claim happens after the sign-in that
- * follows it). Renders nothing.
+ * Re-runs on every change to the URL's query string (route OR search
+ * changes), so a visitor who lands mid-session on a referral link is
+ * remembered; a parameter-less navigation is a no-op. Renders nothing.
  */
 function ReferralReferrerMirror() {
-  const [, location] = useLocation();
+  const search = useSearch();
   useEffect(() => {
-    // A wouter `location` is the path only (no query string), so the query
-    // is read from the live URL. Re-mirroring on path changes catches a
-    // visitor who arrives mid-session on a referral link; a parameter-less
-    // navigation only ever refreshes an already-mirrored value.
-    rememberReferrerFromSearch(currentSearch());
-  }, [location]);
+    rememberReferrerFromSearch(search);
+  }, [search]);
   return null;
 }
 

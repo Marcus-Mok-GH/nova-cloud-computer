@@ -92,15 +92,16 @@ export const en = {
   "referral.link": "Your referral link",
   "referral.copy": "Copy link",
   "referral.copied": "Copied",
-  "referral.slots": "Referrals: {{used}} of {{total}}",
+  "referral.slots": "Referral slots used: {{used}} of {{total}}",
   "referral.referredTitle": "People you referred",
+  "referral.referredUnknown": "Closed account",
   "referral.referredEmpty":
     "No one yet. Share your link - each new account you bring earns both of you a one-time bonus.",
   "referral.pool": "One-time bonus available",
   "referral.poolBody":
-    "{{units}} usage credits, consumed before your daily limit and never reset.",
+    "{{units}} usage credits, consumed before your daily limit and never replenishes.",
   "referral.wasReferred":
-    "You joined through a friend's link - the bonus is active on both of your accounts.",
+    "You joined through a friend's link - you and your referrer each received a one-time bonus.",
   "referral.units": "{{units}} credits",
   "referral.loading": "Your referral details are loading…",
   "referral.error": "Your referral details could not be loaded.",

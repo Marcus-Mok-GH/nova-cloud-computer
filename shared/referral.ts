@@ -23,7 +23,7 @@ export const REFERRAL_MIN_REFERRER_AGE_MS = 24 * 60 * 60 * 1000;
 /** How many fresh signups may share one client IP within the window before referral grants are refused. */
 export const REFERRAL_IP_BURST_LIMIT = 3;
 /** The window over which fresh signups are counted per IP. */
-export const REFERRAL_IP_BURST_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const REFERRAL_IP_BURST_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 /**
  * The bonus units one referral event grants, for a party whose daily usage

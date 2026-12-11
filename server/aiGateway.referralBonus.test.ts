@@ -77,9 +77,13 @@ describe("referral bonus funding", () => {
     await completeWithAiGateway(42, "hello");
 
     // The settle delta is ceil(5) - 1 preflight unit = 4, absorbed fully by
-    // the stack: the daily ledger is not touched at all.
+    // the stack: zero units overflow to the daily ledger, but the provider
+    // tokens still land there through the zero-unit overflow settle.
     expect(settleReferralBonusForUser).toHaveBeenCalledWith(42, 4);
-    expect(settleDailyCreditOverflowForUser).not.toHaveBeenCalled();
+    expect(settleDailyCreditOverflowForUser).toHaveBeenCalledWith(42, 0, {
+      prompt_tokens: 10,
+      completion_tokens: 20,
+    });
     expect(settleDailyCreditUsageForUser).not.toHaveBeenCalled();
     expect(claimDailyCreditForUser).not.toHaveBeenCalled();
   });

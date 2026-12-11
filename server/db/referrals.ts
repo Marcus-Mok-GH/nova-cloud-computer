@@ -74,6 +74,7 @@ export async function claimReferralBonusUnitForUser(ownerId: number): Promise<bo
         WHERE "ownerId" = ${ownerId} AND "usedUnits" < "units"
         ORDER BY "id" ASC
         LIMIT 1
+        FOR UPDATE SKIP LOCKED
       )
       UPDATE "referral_bonuses"
       SET "usedUnits" = "referral_bonuses"."usedUnits" + 1,
@@ -99,30 +100,46 @@ export async function settleReferralBonusForUser(ownerId: number, units: number)
   if (units <= 0) return 0;
   try {
     const db = await requireDb();
-    const result = await db.execute(sql`
-      WITH locked AS (
-        SELECT "id",
-               GREATEST(
-                 0,
-                 LEAST(
-                   ${units} - COALESCE(SUM("units" - "usedUnits") OVER (ORDER BY "id" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0),
-                   "units" - "usedUnits"
-                 )
-               ) AS "absorb"
+    let absorbed = 0;
+    await db.transaction(async tx => {
+      // Lock the owner's live bonus rows first, then compute the absorption
+      // from the locked balances in JavaScript: PostgreSQL refuses FOR UPDATE
+      // on a SELECT that carries a window function (SUM(...) OVER ...), so
+      // the lock and the drain math must live in separate statements.
+      const locked = await tx.execute(sql`
+        SELECT "id", "units", "usedUnits"
         FROM "referral_bonuses"
         WHERE "ownerId" = ${ownerId} AND "usedUnits" < "units"
         ORDER BY "id" ASC
         FOR UPDATE
-      )
-      UPDATE "referral_bonuses" rb
-      SET "usedUnits" = rb."usedUnits" + locked."absorb",
-          "updatedAt" = now()
-      FROM locked
-      WHERE rb."id" = locked."id" AND locked."absorb" > 0
-      RETURNING locked."absorb"
-    `) as unknown as { rows?: Array<{ absorb: number | string }> } | Array<{ absorb: number | string }>;
-    const rows = Array.isArray(result) ? result : result.rows ?? [];
-    return rows.reduce((absorbed, row) => absorbed + Number(row.absorb), 0);
+      `) as unknown as
+        | Array<{ id: number | string; units: number | string; usedUnits: number | string }>
+        | { rows?: Array<{ id: number | string; units: number | string; usedUnits: number | string }> };
+      const rows = Array.isArray(locked) ? locked : locked.rows ?? [];
+      let remaining = units;
+      const perRow: Array<{ id: number; absorb: number }> = [];
+      for (const row of rows) {
+        if (remaining <= 0) break;
+        const free = Number(row.units) - Number(row.usedUnits);
+        if (free <= 0) continue;
+        const take = Math.min(remaining, free);
+        perRow.push({ id: Number(row.id), absorb: take });
+        remaining -= take;
+      }
+      for (const { id, absorb } of perRow) {
+        // The row is locked FOR UPDATE in this transaction, so the guard
+        // only matters against a commit that lands between lock and update -
+        // which cannot happen while the lock is held.
+        await tx.execute(sql`
+          UPDATE "referral_bonuses"
+          SET "usedUnits" = "referral_bonuses"."usedUnits" + ${absorb},
+              "updatedAt" = now()
+          WHERE "id" = ${id}
+        `);
+      }
+      absorbed = perRow.reduce((sum, entry) => sum + entry.absorb, 0);
+    });
+    return absorbed;
   } catch (error) {
     if (isMissingRelation(error)) return 0;
     return 0;
@@ -187,10 +204,14 @@ export async function recordReferralEvent({
     await db.transaction(async tx => {
       // Serialize claims on this referrer; the lock is released at commit.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${referrerId}::bigint)`);
-      const [countRow] = await tx.execute(
+      // The node-postgres backend returns a QueryResult (rows in `.rows`),
+      // not an iterable row array - normalize before reading the count, like
+      // the insert below.
+      const countResult = await tx.execute(
         sql`SELECT count(*) AS n FROM "referrals" WHERE "referrerId" = ${referrerId}`
-      ) as unknown as Array<{ n: number | string }>;
-      if (Number(countRow?.n ?? 0) >= MAX_REFERRALS_PER_ACCOUNT) {
+      ) as unknown as Array<{ n: number | string }> | { rows?: Array<{ n: number | string }> };
+      const countRows = Array.isArray(countResult) ? countResult : countResult.rows ?? [];
+      if (Number(countRows[0]?.n ?? 0) >= MAX_REFERRALS_PER_ACCOUNT) {
         outcome = { ok: false, reason: "referrer_full" };
         return;
       }
@@ -233,7 +254,9 @@ export type ReferralSummary = {
   slotsUsed: number;
   slotsTotal: number;
   wasReferred: boolean;
-  referred: Array<{ refereeId: number; email: string; createdAt: string }>;
+  /** `refereeId` can dangle: the event row outlives a deleted referee (SET
+   *  NULL) so the one-claim marker stays - such a row has no email. */
+  referred: Array<{ refereeId: number | null; email: string; createdAt: string }>;
   bonus: ReferralBonusPool;
 };
 

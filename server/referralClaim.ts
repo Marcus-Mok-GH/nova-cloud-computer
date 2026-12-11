@@ -1,6 +1,9 @@
 import {
-  getDailyCreditPolicyForAccount,
+  BASE_DAILY_USAGE_UNITS,
   DEFAULT_CREDIT_REGION,
+  DEFAULT_DAILY_CREDITS,
+  USAGE_PLAN_MULTIPLIERS,
+  getDailyCreditPolicyForAccount,
 } from "./credits";
 import { classifyEmailRisk } from "@shared/accountRisk";
 import { isDisposableEmail } from "@shared/disposableEmail";
@@ -21,6 +24,7 @@ import {
   recordReferralEvent,
 } from "./db/referrals";
 import { getSubscriptionForUser } from "./db/credits";
+import { getActiveBoostMultiplierForUser } from "./db/usageBoosts";
 import { getUserAccountForUser } from "./db/users";
 
 /**
@@ -65,7 +69,17 @@ async function bonusUnitsForAccount(account: { id: number; email: string | null;
   const policy = getDailyCreditPolicyForAccount(account.role as "user" | "admin" | "developer", plan, DEFAULT_CREDIT_REGION, { disposableEmail });
   // An unlimited account has no finite allowance to grow, and a flagged
   // (disposable) address draws nothing at all - both land on 0 units.
-  return referralBonusUnits(policy.unlimited ? null : policy.dailyCredits);
+  if (policy.unlimited || disposableEmail) return 0;
+  // The bonus is 0.5x of the account's EFFECTIVE daily limit: the plan
+  // allowance raised by any active usage boost - the same calculation the
+  // usage status and the daily claim use, so a boosted account earns the
+  // boost-sized share instead of the unboosted one.
+  const boostMultiplier = await getActiveBoostMultiplierForUser(account.id);
+  const planMultiplier = USAGE_PLAN_MULTIPLIERS[plan];
+  const effectiveMultiplier = boostMultiplier && boostMultiplier > planMultiplier ? boostMultiplier : planMultiplier;
+  const baseDaily = policy.dailyCredits ?? DEFAULT_DAILY_CREDITS;
+  const effectiveLimit = Math.max(baseDaily, Math.round(BASE_DAILY_USAGE_UNITS * effectiveMultiplier));
+  return referralBonusUnits(effectiveLimit);
 }
 
 /** Runs the whole gate pipeline and records the event when every gate passes. */

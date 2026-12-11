@@ -7,9 +7,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getUserAccountForUser = vi.fn();
 const getSubscriptionForUser = vi.fn(async () => ({ plan: "free" as const }));
+const getActiveBoostMultiplierForUser = vi.fn(async (_id: number): Promise<number | null> => null);
 const countReferralsForReferrer = vi.fn(async () => 0);
 const hasReferralForReferee = vi.fn(async () => false);
-const countFreshSignupsForIp = vi.fn(async () => 1);
+const countFreshSignupsForIp = vi.fn(async (_id: number, _since: Date): Promise<number> => 1);
 type SignupIpFn = (id: number) => Promise<string | null>;
 const getSignupIpForUser = vi.fn<SignupIpFn>(async () => null);
 type RecordResult =
@@ -30,9 +31,12 @@ vi.mock("./db/referrals", () => ({
   getSignupIpForUser,
   recordReferralEvent,
 }));
+vi.mock("./db/usageBoosts", () => ({
+  getActiveBoostMultiplierForUser,
+}));
 
 const { claimReferralForUser } = await import("./referralClaim");
-const { REFERRAL_CLAIM_WINDOW_MS, REFERRAL_MIN_REFERRER_AGE_MS, REFERRAL_IP_BURST_LIMIT } = await import("@shared/referral");
+const { REFERRAL_CLAIM_WINDOW_MS, REFERRAL_MIN_REFERRER_AGE_MS, REFERRAL_IP_BURST_LIMIT, REFERRAL_IP_BURST_WINDOW_MS } = await import("@shared/referral");
 
 const hours = (n: number) => new Date(Date.now() - n * 60 * 60 * 1000);
 
@@ -54,6 +58,7 @@ beforeEach(() => {
   countFreshSignupsForIp.mockResolvedValue(1);
   recordReferralEvent.mockResolvedValue({ ok: true, referralId: 99 });
   getSubscriptionForUser.mockResolvedValue({ plan: "free" });
+  getActiveBoostMultiplierForUser.mockResolvedValue(null);
   newAccounts();
 });
 
@@ -67,6 +72,22 @@ describe("claimReferralForUser", () => {
       refereeBonusUnits: 2500,
       referrerBonusUnits: 2500,
     });
+  });
+
+  it("sizes the bonus off the boosted daily limit, not the unboosted plan allowance", async () => {
+    // The referee holds a 5x usage boost: 0.5x of 25,000 = 12,500 units,
+    // while the unboosted referrer still draws the plain 2,500.
+    getActiveBoostMultiplierForUser.mockImplementation(async (id: number) => (id === 2 ? 5 : null));
+    const outcome = await claimReferralForUser(2, 1);
+    expect(outcome).toEqual({ granted: true, referralId: 99, refereeBonusUnits: 12500, referrerBonusUnits: 2500 });
+  });
+
+  it("counts only signups inside the 48h burst window", async () => {
+    await claimReferralForUser(2, 1);
+    const since = countFreshSignupsForIp.mock.calls[0][1] as Date;
+    const ageMs = Date.now() - since.getTime();
+    expect(ageMs).toBeGreaterThanOrEqual(REFERRAL_IP_BURST_WINDOW_MS - 1000);
+    expect(ageMs).toBeLessThanOrEqual(REFERRAL_IP_BURST_WINDOW_MS + 1000);
   });
 
   it("refuses a self-referral before touching anything", async () => {

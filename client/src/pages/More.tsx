@@ -103,12 +103,14 @@ function ReferralPanel() {
               </p>
             ) : (
               <ul className="mt-2 space-y-1.5">
-                {data.referred.map(row => (
+                {data.referred.map((row, index) => (
                   <li
-                    key={row.refereeId}
+                    key={row.refereeId ?? `dangling-${index}`}
                     className="flex items-center justify-between gap-3 rounded-lg bg-background px-3 py-2 text-xs"
                   >
-                    <span className="truncate font-medium text-card-foreground">{row.email}</span>
+                    <span className="truncate font-medium text-card-foreground">
+                      {row.email || t("referral.referredUnknown")}
+                    </span>
                     <span className="shrink-0 text-muted-foreground">
                       {new Date(row.createdAt).toLocaleDateString(locale)}
                     </span>

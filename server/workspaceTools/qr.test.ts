@@ -72,6 +72,9 @@ describe("buildQrOptions", () => {
     expect(buildQrOptions({ size: 40, margin: 99 }).width).toBe(128);
     expect(buildQrOptions({ size: 99999, margin: 99 }).width).toBe(2048);
     expect(buildQrOptions({ size: 40, margin: 99 }).margin).toBe(10);
+    // Zero and negative sizes clamp to the smallest code, not the default.
+    expect(buildQrOptions({ size: 0 }).width).toBe(128);
+    expect(buildQrOptions({ size: -40 }).width).toBe(128);
   });
 
   it("accepts string-sized args and case-insensitive error correction", () => {
@@ -149,6 +152,22 @@ describe("toolGenerateQr", () => {
     expect(execution.ok).toBe(false);
     expect(execution.generatedImage).toMatch(/^data:image\/png;base64,/);
     expect(execution.action?.operation).toBe("failed");
+  });
+
+  it("still shows the code when the save throws", async () => {
+    workspaceFiles.createWorkspaceFileForUser.mockRejectedValue(new Error("db down"));
+    const execution = await toolGenerateQr(makeCtx({ content: "https://nova.app" }));
+    expect(execution.ok).toBe(false);
+    expect(execution.generatedImage).toMatch(/^data:image\/png;base64,/);
+    expect(execution.action?.operation).toBe("failed");
+  });
+
+  it("encodes the content exactly as given (edge whitespace intact)", async () => {
+    const execution = await toolGenerateQr(
+      makeCtx({ content: " https://nova.app/invite \n" })
+    );
+    expect(execution.ok).toBe(true);
+    expect(execution.generatedImage).toMatch(/^data:image\/png;base64,/);
   });
 
   it("tells Telegram users to open the web app for the picture", async () => {

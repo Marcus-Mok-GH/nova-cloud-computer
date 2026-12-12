@@ -23,7 +23,7 @@ const MAX_CONTENT_LENGTH = 2_000;
 const ERROR_CORRECTION_LEVELS = new Set(["L", "M", "Q", "H"]);
 
 /** A safe, sortable, near-unique workspace file name for a QR code, e.g.
- * `qr-github-com-20261211090000-a1b2c.png` - the content becomes part of
+ * `qr-github.com-20261211090000-a1b2c.png` - the content becomes part of
  * the name so Files still says what the code encodes. */
 export function qrCodeFileName(content: string, atMs = Date.now()): string {
   const stamp = new Date(atMs).toISOString().replace(/[-:T]/g, "").slice(0, 14);
@@ -47,8 +47,12 @@ export function buildQrOptions(args: Record<string, unknown>): {
   color: { dark: string; light: string };
 } {
   const sizeRaw = Number(args.size);
-  const size = Number.isFinite(sizeRaw) ? Math.round(sizeRaw) : DEFAULT_SIZE;
-  const width = Math.min(MAX_SIZE, Math.max(MIN_SIZE, size || DEFAULT_SIZE));
+  // Missing/NaN -> the default size. Anything else (including zero and
+  // negatives) is clamped into the scannable range, so a tiny or bogus size
+  // still yields the smallest useful code.
+  const width = !Number.isFinite(sizeRaw)
+    ? DEFAULT_SIZE
+    : Math.min(MAX_SIZE, Math.max(MIN_SIZE, Math.round(sizeRaw)));
   const marginRaw = Number(args.margin);
   const margin = Number.isFinite(marginRaw)
     ? Math.min(MAX_MARGIN, Math.max(0, Math.round(marginRaw)))
@@ -86,9 +90,17 @@ function failed(name: string, result: string): ToolExecution {
 }
 
 export async function toolGenerateQr(ctx: ToolCtx): Promise<ToolExecution> {
-  const { args, str, ownerId } = ctx;
-  const content = str(args.content).trim();
-  if (!content)
+  const { args, ownerId } = ctx;
+  // A QR payload is data, not display text: encode it exactly as given, so
+  // deliberate leading/trailing whitespace and newlines survive. The shared
+  // `str` helper trims, which is why this reads the raw argument.
+  const content =
+    typeof args.content === "string"
+      ? args.content
+      : args.content == null
+        ? ""
+        : String(args.content);
+  if (!content.trim())
     return failed("generate_qr", "The text or URL to encode is required.");
   if (content.length > MAX_CONTENT_LENGTH)
     return failed(
@@ -113,11 +125,24 @@ export async function toolGenerateQr(ctx: ToolCtx): Promise<ToolExecution> {
   }
 
   const name = qrCodeFileName(content);
-  const saved = await createWorkspaceFileForUser(ownerId, {
-    name,
-    content: dataUri,
-    mimeType: "image/png",
-  });
+  let saved: Awaited<ReturnType<typeof createWorkspaceFileForUser>>;
+  try {
+    saved = await createWorkspaceFileForUser(ownerId, {
+      name,
+      content: dataUri,
+      mimeType: "image/png",
+    });
+  } catch {
+    // A thrown save (DB down, etc.) must not swallow the code that already
+    // exists - surface it in the chat like the collision case below.
+    return {
+      ok: false,
+      result:
+        "The QR code was generated but could not be saved to the workspace - tell the user it is shown in the chat but is not among their files.",
+      action: { kind: "image", name, operation: "failed" },
+      generatedImage: dataUri,
+    };
+  }
   if (!saved)
     return {
       ok: false,

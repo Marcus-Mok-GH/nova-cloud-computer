@@ -54,6 +54,16 @@ describe("ThemeContext theme catalog", () => {
     expect(getTheme(DEFAULT_DARK_THEME).mode).toBe("dark");
   });
 
+  it("exposes each light palette's dark twin", () => {
+    // daylight <-> moonlight and leafy <-> evergreen pair the two light
+    // palettes with dark versions; midnight stays the neutral dark default.
+    for (const twin of ["moonlight", "evergreen"]) {
+      expect(themes.some(theme => theme.id === twin)).toBe(true);
+      expect(getTheme(twin).mode).toBe("dark");
+      expect(resolveThemeId(twin)).toBe(twin);
+    }
+  });
+
   it("resolves palette ids and legacy light/dark values", () => {
     expect(resolveThemeId("daylight")).toBe("daylight");
     expect(resolveThemeId("midnight")).toBe("midnight");

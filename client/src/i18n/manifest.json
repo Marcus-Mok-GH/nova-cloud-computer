@@ -691,7 +691,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "fr": {
     "common.save": "efc007a393f6",
@@ -1385,7 +1389,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "de": {
     "common.save": "efc007a393f6",
@@ -2079,7 +2087,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "pt": {
     "common.save": "efc007a393f6",
@@ -2773,7 +2785,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "zh": {
     "common.save": "efc007a393f6",
@@ -3467,7 +3483,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "ja": {
     "common.save": "efc007a393f6",
@@ -4161,7 +4181,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "ko": {
     "common.save": "efc007a393f6",
@@ -4855,7 +4879,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "hi": {
     "common.save": "efc007a393f6",
@@ -5549,7 +5577,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "ru": {
     "common.save": "efc007a393f6",
@@ -6243,7 +6275,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "pl": {
     "common.save": "efc007a393f6",
@@ -6937,7 +6973,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "nl": {
     "common.save": "efc007a393f6",
@@ -7631,7 +7671,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "it": {
     "common.save": "efc007a393f6",
@@ -8325,7 +8369,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "tr": {
     "common.save": "efc007a393f6",
@@ -9019,7 +9067,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "vi": {
     "common.save": "efc007a393f6",
@@ -9713,7 +9765,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "id": {
     "common.save": "efc007a393f6",
@@ -10407,7 +10463,11 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   },
   "ar": {
     "common.save": "efc007a393f6",
@@ -11101,6 +11161,10 @@
     "landing.footer.product": "dd3b86d1ef21",
     "landing.footer.workspace": "4ca0a75c2b7f",
     "landing.footer.resources": "87df60de337f",
-    "landing.footer.tagline": "7622873e8625"
+    "landing.footer.tagline": "7622873e8625",
+    "settings.theme.name.moonlight": "f61a85a3123e",
+    "settings.theme.name.evergreen": "4407fe2191f6",
+    "settings.theme.desc.moonlight": "7c95dffc3314",
+    "settings.theme.desc.evergreen": "4f306d9ebafa"
   }
 }

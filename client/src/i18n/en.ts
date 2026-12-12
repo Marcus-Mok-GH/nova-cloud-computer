@@ -156,9 +156,13 @@ export const en = {
   "settings.theme.name.daylight": "Daylight",
   "settings.theme.name.leafy": "Leafy",
   "settings.theme.name.midnight": "Midnight",
+  "settings.theme.name.moonlight": "Moonlight",
+  "settings.theme.name.evergreen": "Evergreen",
   "settings.theme.desc.daylight": "Warm neutral with orange accents",
   "settings.theme.desc.leafy": "Fresh green with leafy accents",
   "settings.theme.desc.midnight": "Neutral black with orange accents",
+  "settings.theme.desc.moonlight": "Cool dark neutral with silver-blue accents",
+  "settings.theme.desc.evergreen": "Deep forest green with leafy accents",
 
   // Settings: personalisation
   "settings.personalisation.eyebrow": "Personalisation",

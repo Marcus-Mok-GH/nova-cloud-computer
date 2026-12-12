@@ -284,6 +284,15 @@ describe("boot guard theme application", () => {
     expect(state.style.colorScheme).toBe("dark");
   });
 
+  it("applies the dark twin palettes (moonlight, evergreen) the same way", () => {
+    for (const id of ["moonlight", "evergreen"]) {
+      const state = runBootGuard({ "nova.theme": id });
+      expect(state.attributes["data-theme"]).toBe(id);
+      expect(state.classes.has("dark")).toBe(true);
+      expect(state.style.colorScheme).toBe("dark");
+    }
+  });
+
   it("applies a saved light palette without the dark class", () => {
     const state = runBootGuard({ "nova.theme": "daylight" });
     expect(state.attributes["data-theme"]).toBe("daylight");

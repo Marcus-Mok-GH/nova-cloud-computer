@@ -40,6 +40,7 @@ import { toolSetEnvVar } from "../workspaceTools/envvars";
 import { toolSolveEquation } from "../workspaceTools/equation";
 import { toolBase44 } from "../workspaceTools/codec";
 import { toolGenerateImage } from "../workspaceTools/image";
+import { toolGenerateQr } from "../workspaceTools/qr";
 import {
   toolEditPresentation,
   toolExportPresentation,
@@ -315,6 +316,8 @@ export async function executeWorkspaceTool(
       return toolBase44(ctx);
     case "generate_image":
       return toolGenerateImage(ctx);
+    case "generate_qr":
+      return toolGenerateQr(ctx);
     case "generate_presentation":
       return toolGeneratePresentation(ctx);
     case "edit_presentation":

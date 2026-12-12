@@ -883,6 +883,51 @@ export const WORKSPACE_TOOLS: GatewayToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "generate_qr",
+      description:
+        "Generate a scannable QR code that encodes the given text or URL, save it to the workspace as a PNG, and show it in the chat. Use this whenever the user asks for a QR code (a link, Wi-Fi details, a contact card, plain text) - never generate_image for a code: that is a picture model and will not produce a scannable result. Keep the content short enough to stay scannable (it is capped at 2000 characters); for anything that may be photographed in poor conditions, raise the error correction.",
+      parameters: {
+        type: "object",
+        properties: {
+          content: {
+            type: "string",
+            description:
+              "The exact text or URL to encode, e.g. 'https://nova.app/invite/abc'.",
+          },
+          size: {
+            type: "number",
+            description:
+              "Optional PNG width in pixels (default 512, clamped to 128-2048). Use a larger size for longer content so the modules stay scannable.",
+          },
+          margin: {
+            type: "number",
+            description:
+              "Optional quiet-zone width around the code, in modules (default 2, max 10).",
+          },
+          error_correction: {
+            type: "string",
+            enum: ["L", "M", "Q", "H"],
+            description:
+              "Optional error-correction level (default M). Use H when the code may be damaged or photographed under poor conditions.",
+          },
+          dark_color: {
+            type: "string",
+            description:
+              "Optional foreground hex color for the modules, e.g. '#1f2937' (default black). Keep strong contrast with the background or scanners will fail.",
+          },
+          light_color: {
+            type: "string",
+            description:
+              "Optional background hex color (default white). A transparent background breaks many scanners - keep it light and solid.",
+          },
+        },
+        required: ["content"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "generate_presentation",
       description:
         "Create a polished PowerPoint presentation using the codified presentation design system and save it to workspace Files. Pick ONE preset theme deliberately for this topic and audience - its ink/paper background, accent, safe font pairing and style carry the whole deck; never invent hex colours. Every slide gets a visual element, a mono label motif and an action-style title; alternate dark hero pages with light content pages. Vary the layout across slides (cover, statement, bullets, split, metrics, timeline, quote, closing) and never repeat one layout three times in a row. The tool saves a .deck.json source and an initial editable .pptx. Provide 1-20 slides, each with a short title (12 words or fewer), up to 5 short bullets, optional label/value items for real data and optional speaker notes. After any later edit, call export_presentation.",

@@ -43,11 +43,11 @@
 }
 
 /* ---------------- Nova brand tokens ---------------- */
-/* Palette source: brand/tokens.css. Two palettes ship — the soft light
-   default (`daylight`) and the warm charcoal dark (`midnight`). Applied
-   via the `data-theme` attribute on <html> (see ThemeContext); the dark
-   palette is also paired with the `.dark` class so Tailwind `dark:`
-   variants keep working. */
+/* Palette source: brand/tokens.css. Five palettes ship - two light
+   (`daylight`, `leafy`) and three dark (`midnight`, `moonlight`,
+   `evergreen`), applied via the `data-theme` attribute on <html>
+   (see ThemeContext); every dark palette is also paired with the
+   `.dark` class so Tailwind `dark:` variants keep working. */
 :root {
   /* Surfaces — airy, paper-like */
   --nova-cloud: oklch(0.981 0.0079 73.7);
@@ -211,6 +211,85 @@
   --owner-vm: oklch(0.72 0.18 25);
 }
 
+/* Moonlight palette - the dark twin of daylight. The warm paper becomes a
+   cool indigo ink and the sunrise accent steps into moonlit silver-blue.
+   Pairs with the `.dark` class like every dark theme. */
+[data-theme="moonlight"] {
+  /* Recolor the brand accent tokens so the landing page's dark stage,
+     tabs, trust dots and footer follow the moonlight palette. */
+  --nova-sunrise: oklch(0.82 0.05 245);
+  --nova-ember: oklch(0.68 0.07 245);
+  --nova-ember-strong: oklch(0.58 0.08 250);
+  --nova-glow: oklch(0.88 0.03 240);
+  --nova-mist: oklch(0.21 0.028 250);
+  --background: oklch(0.155 0.016 255);
+  --foreground: oklch(0.94 0.012 245);
+  --card: oklch(0.185 0.018 255);
+  --card-foreground: oklch(0.94 0.012 245);
+  --popover: oklch(0.185 0.018 255);
+  --popover-foreground: oklch(0.94 0.012 245);
+  --primary: var(--nova-sunrise);
+  --primary-foreground: oklch(0.16 0.02 255);
+  --secondary: oklch(0.22 0.022 255);
+  --secondary-foreground: oklch(0.9 0.015 245);
+  --muted: oklch(0.21 0.018 255);
+  --muted-foreground: oklch(0.74 0.02 245);
+  --accent: oklch(0.26 0.045 250);
+  --accent-foreground: oklch(0.88 0.03 240);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.8 0.03 250 / 11%);
+  --input: oklch(0.8 0.03 250 / 16%);
+  --ring: var(--nova-sunrise);
+  --surface: oklch(0.135 0.014 255);
+  --nova-success-fg: var(--nova-success);
+  --nova-warning-fg: var(--nova-warning);
+  --nova-info-fg: var(--nova-info);
+  --owner-coding: oklch(0.7 0.1 250);
+  --owner-research: oklch(0.72 0.12 196);
+  --owner-thinker: oklch(0.74 0.2 300);
+  --owner-vm: oklch(0.72 0.18 25);
+}
+
+/* Evergreen palette - the dark twin of leafy: the same leafy green accents
+   carried over a deep forest surface instead of a pale one. */
+[data-theme="evergreen"] {
+  /* Recolor the brand accent tokens so the landing page's dark stage,
+     tabs, trust dots and footer follow the evergreen palette. */
+  --nova-sunrise: oklch(0.75 0.13 150);
+  --nova-ember: oklch(0.65 0.14 150);
+  --nova-ember-strong: oklch(0.55 0.13 150);
+  --nova-glow: oklch(0.85 0.07 145);
+  --nova-mist: oklch(0.22 0.045 150);
+  --background: oklch(0.19 0.045 150);
+  --foreground: oklch(0.95 0.015 140);
+  --card: oklch(0.225 0.045 150);
+  --card-foreground: oklch(0.95 0.015 140);
+  --popover: oklch(0.225 0.045 150);
+  --popover-foreground: oklch(0.95 0.015 140);
+  --primary: oklch(0.72 0.15 145);
+  --primary-foreground: oklch(0.18 0.04 150);
+  --secondary: oklch(0.26 0.05 150);
+  --secondary-foreground: oklch(0.9 0.02 140);
+  --muted: oklch(0.245 0.045 150);
+  --muted-foreground: oklch(0.72 0.04 145);
+  --accent: oklch(0.3 0.07 145);
+  --accent-foreground: oklch(0.9 0.05 140);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.85 0.04 150 / 11%);
+  --input: oklch(0.85 0.04 150 / 16%);
+  --ring: oklch(0.72 0.15 145);
+  --surface: oklch(0.165 0.04 150);
+  --nova-success-fg: var(--nova-success);
+  --nova-warning-fg: var(--nova-warning);
+  --nova-info-fg: var(--nova-info);
+  --owner-coding: oklch(0.7 0.1 250);
+  --owner-research: oklch(0.72 0.12 196);
+  --owner-thinker: oklch(0.74 0.2 300);
+  --owner-vm: oklch(0.72 0.18 25);
+}
+
 /* ---------- Brand utilities ---------- */
 .nova-display {
   font-family: var(--font-display);
@@ -304,14 +383,18 @@ a,
   -webkit-overflow-scrolling: touch;
 }
 
-/* Leafy theme swaps the brand mark for a dedicated green asset. */
+/* The leaf family (leafy light, evergreen dark) swaps the brand mark for
+   the dedicated green asset; every other theme keeps the portal mark and
+   lets the `.dark` class choose its surface variant. */
 .nova-logo-leafy {
   display: none;
 }
-[data-theme="leafy"] .nova-logo-default {
+[data-theme="leafy"] .nova-logo-default,
+[data-theme="evergreen"] .nova-logo-default {
   display: none !important;
 }
-[data-theme="leafy"] .nova-logo-leafy {
+[data-theme="leafy"] .nova-logo-leafy,
+[data-theme="evergreen"] .nova-logo-leafy {
   display: inline-block;
 }
 
@@ -328,6 +411,14 @@ a,
 [data-theme="midnight"] .landing-shell {
   --landing-ink: var(--nova-sunrise);
   --landing-surface: var(--nova-night-card);
+}
+[data-theme="moonlight"] .landing-shell {
+  --landing-ink: var(--nova-sunrise);
+  --landing-surface: oklch(0.185 0.018 255);
+}
+[data-theme="evergreen"] .landing-shell {
+  --landing-ink: var(--nova-sunrise);
+  --landing-surface: oklch(0.225 0.045 150);
 }
 .landing-shell h1,
 .landing-shell h2 {
@@ -1250,7 +1341,8 @@ html.reveals-ready .is-revealed {
 [data-theme="midnight"] .ios-accent {
   color: var(--nova-sunrise);
 }
-[data-theme="leafy"] .ios-accent {
+[data-theme="leafy"] .ios-accent,
+[data-theme="evergreen"] .ios-accent {
   color: var(--primary);
 }
 .ios-fill {

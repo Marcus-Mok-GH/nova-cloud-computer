@@ -13,11 +13,14 @@ export interface ThemeOption {
   descriptionKey: TranslationKey;
 }
 
-/** Every selectable palette. Keep in sync with the blocks in index.css. */
+/** Every selectable palette. Keep in sync with the blocks in index.css
+ * and the boot guard's DARK/LIGHT maps in client/index.html. */
 export const themes: ThemeOption[] = [
   { id: "daylight", labelKey: "settings.theme.name.daylight", mode: "light", descriptionKey: "settings.theme.desc.daylight" },
   { id: "leafy", labelKey: "settings.theme.name.leafy", mode: "light", descriptionKey: "settings.theme.desc.leafy" },
   { id: "midnight", labelKey: "settings.theme.name.midnight", mode: "dark", descriptionKey: "settings.theme.desc.midnight" },
+  { id: "moonlight", labelKey: "settings.theme.name.moonlight", mode: "dark", descriptionKey: "settings.theme.desc.moonlight" },
+  { id: "evergreen", labelKey: "settings.theme.name.evergreen", mode: "dark", descriptionKey: "settings.theme.desc.evergreen" },
 ];
 
 export const DEFAULT_LIGHT_THEME = "daylight";

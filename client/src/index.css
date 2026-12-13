@@ -149,8 +149,8 @@
   --nova-ember: oklch(0.5 0.15 145);
   --nova-ember-strong: oklch(0.42 0.15 145);
   --nova-glow: oklch(0.85 0.06 145);
-  --nova-mist: oklch(0.94 0.03 145);
-  --background: oklch(0.96 0.03 145);
+  --nova-mist: oklch(0.92 0.03 145);
+  --background: oklch(0.94 0.03 145);
   --foreground: oklch(0.24 0.04 145);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.24 0.04 145);
@@ -158,9 +158,9 @@
   --popover-foreground: oklch(0.24 0.04 145);
   --primary: oklch(0.48 0.17 145);
   --primary-foreground: oklch(0.98 0.01 145);
-  --secondary: oklch(0.93 0.04 145);
+  --secondary: oklch(0.91 0.04 145);
   --secondary-foreground: oklch(0.3 0.05 145);
-  --muted: oklch(0.93 0.04 145);
+  --muted: oklch(0.91 0.04 145);
   --muted-foreground: oklch(0.42 0.06 145);
   --accent: oklch(0.9 0.06 145);
   --accent-foreground: oklch(0.3 0.08 145);
@@ -169,7 +169,7 @@
   --border: oklch(0.87 0.045 145);
   --input: oklch(0.85 0.035 145);
   --ring: oklch(0.5 0.15 145);
-  --surface: oklch(0.93 0.04 145);
+  --surface: oklch(0.91 0.04 145);
   --nova-success-fg: oklch(0.5 0.15 145);
   --nova-warning-fg: oklch(0.64 0.1183 75.9);
   --nova-info-fg: oklch(0.571 0.0756 250.5);
@@ -221,18 +221,18 @@
   --nova-ember: oklch(0.68 0.07 245);
   --nova-ember-strong: oklch(0.58 0.08 250);
   --nova-glow: oklch(0.88 0.03 240);
-  --nova-mist: oklch(0.21 0.028 250);
-  --background: oklch(0.155 0.016 255);
+  --nova-mist: oklch(0.185 0.028 250);
+  --background: oklch(0.13 0.016 255);
   --foreground: oklch(0.94 0.012 245);
-  --card: oklch(0.185 0.018 255);
+  --card: oklch(0.16 0.018 255);
   --card-foreground: oklch(0.94 0.012 245);
-  --popover: oklch(0.185 0.018 255);
+  --popover: oklch(0.16 0.018 255);
   --popover-foreground: oklch(0.94 0.012 245);
   --primary: var(--nova-sunrise);
   --primary-foreground: oklch(0.16 0.02 255);
-  --secondary: oklch(0.22 0.022 255);
+  --secondary: oklch(0.20 0.022 255);
   --secondary-foreground: oklch(0.9 0.015 245);
-  --muted: oklch(0.21 0.018 255);
+  --muted: oklch(0.19 0.018 255);
   --muted-foreground: oklch(0.74 0.02 245);
   --accent: oklch(0.26 0.045 250);
   --accent-foreground: oklch(0.88 0.03 240);
@@ -241,7 +241,7 @@
   --border: oklch(0.8 0.03 250 / 11%);
   --input: oklch(0.8 0.03 250 / 16%);
   --ring: var(--nova-sunrise);
-  --surface: oklch(0.135 0.014 255);
+  --surface: oklch(0.115 0.014 255);
   --nova-success-fg: var(--nova-success);
   --nova-warning-fg: var(--nova-warning);
   --nova-info-fg: var(--nova-info);
@@ -439,7 +439,7 @@ a,
 }
 [data-theme="moonlight"] .landing-shell {
   --landing-ink: var(--nova-sunrise);
-  --landing-surface: oklch(0.185 0.018 255);
+  --landing-surface: oklch(0.16 0.018 255);
 }
 [data-theme="evergreen"] .landing-shell {
   --landing-ink: var(--nova-sunrise);

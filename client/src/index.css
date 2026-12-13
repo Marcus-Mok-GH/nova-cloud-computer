@@ -384,9 +384,11 @@ a,
 }
 
 /* The leaf family (leafy light, evergreen dark) swaps the brand mark for
-   the dedicated green asset; every other theme keeps the portal mark and
-   lets the `.dark` class choose its surface variant. */
-.nova-logo-leafy {
+   the dedicated green asset; moonlight gets its own silver-blue mark; every
+   other theme keeps the portal mark and lets the `.dark` class choose its
+   surface variant. */
+.nova-logo-leafy,
+.nova-logo-moonlight {
   display: none;
 }
 [data-theme="leafy"] .nova-logo-default,
@@ -396,6 +398,20 @@ a,
 [data-theme="leafy"] .nova-logo-leafy,
 [data-theme="evergreen"] .nova-logo-leafy {
   display: inline-block;
+}
+[data-theme="moonlight"] .nova-logo-default {
+  display: none !important;
+}
+[data-theme="moonlight"] .nova-logo-moonlight {
+  display: inline-block;
+}
+/* On the dark surfaces of evergreen and moonlight a hairline keeps the dark
+   logo tile legible against the page background. */
+[data-theme="evergreen"] .nova-logo-leafy {
+  box-shadow: 0 0 0 1px oklch(0.95 0.05 150 / 18%);
+}
+[data-theme="moonlight"] .nova-logo-moonlight {
+  box-shadow: 0 0 0 1px oklch(0.9 0.03 240 / 18%);
 }
 
 /* ---------------- Landing page ----------------

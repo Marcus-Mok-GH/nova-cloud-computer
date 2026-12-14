@@ -707,20 +707,19 @@ export default function Workspace() {
                         return (
                           <div
                             key={row.key}
-                            className="chat-in flex w-full shrink-0 flex-col gap-1.5"
+                            className="chat-in flex w-full shrink-0"
                           >
-                            <TurnTimestamp createdAt={row.createdAt ?? null} />
-                            <div className="flex flex-col items-end gap-1.5">
-                            <div
-                              className="max-w-[92%] rounded-[0.75rem] border border-foreground/[0.12] border-s-[3px] bg-card px-4 py-3 text-[15px] leading-6 text-foreground shadow-sm sm:max-w-[640px] dark:border-white/[0.14]"
-                              style={{ borderInlineStartColor: "var(--primary)" }}
-                            >
-                              {row.content}
-                            </div>
-                            <div className="flex items-center justify-end gap-1.5">
-                              <SpeakMessageButton text={row.content} />
-                              <CopyMessageButton text={row.content} />
-                            </div>
+                            <div className="flex min-w-0 max-w-[68ch] flex-col gap-1">
+                              <div className="min-w-0 break-words text-[15px] leading-6 text-foreground">
+                                {row.content}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <TurnTimestamp createdAt={row.createdAt ?? null} />
+                                <div className="flex items-center gap-1.5">
+                                  <SpeakMessageButton text={row.content} />
+                                  <CopyMessageButton text={row.content} />
+                                </div>
+                              </div>
                             </div>
                           </div>
                         );
@@ -828,8 +827,8 @@ export default function Workspace() {
                   )}
                   {showTyping && (
                     <div className="chat-in flex w-full shrink-0">
-                      <div className="flex min-w-0 max-w-[68ch] items-center gap-2.5">
-                        <WorkingAnimation size={30} />
+                      <div className="flex min-w-0 max-w-[68ch] items-center gap-2.5 px-1">
+                        <WorkingAnimation size={24} />
                         {typingLabel && (
                           <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                             Nova
@@ -928,12 +927,12 @@ export default function Workspace() {
                 onSelect={pickSlashCommand}
                 onActiveIndexChange={setSlashActiveIndex}
               />
-              <div className="rounded-[1rem] border border-foreground/[0.12] bg-card p-2 shadow-[0_14px_45px_rgba(36,40,34,0.10)] transition focus-within:border-primary/55 focus-within:ring-4 focus-within:ring-primary/10 dark:border-white/[0.14] dark:bg-white/[0.06] dark:shadow-[0_14px_45px_rgba(0,0,0,0.25)]">
+              <div className="rounded-2xl border border-foreground/[0.12] bg-card p-3 shadow-[0_14px_45px_rgba(36,40,34,0.10)] transition focus-within:border-primary/55 focus-within:ring-4 focus-within:ring-primary/10 sm:p-4 dark:border-white/[0.14] dark:bg-white/[0.06] dark:shadow-[0_14px_45px_rgba(0,0,0,0.25)]">
                 {queueNotice && (
                   <div
                     data-testid="queue-notice"
                     role="status"
-                    className="mx-2.5 mb-1.5 border-s-2 border-primary bg-primary/[0.06] px-3 py-2 text-xs font-semibold text-foreground"
+                    className="mb-2 border-s-2 border-primary bg-primary/[0.06] px-3 py-2 text-xs font-semibold text-foreground"
                   >
                     {queueNotice}
                   </div>
@@ -942,12 +941,12 @@ export default function Workspace() {
                   <div
                     data-testid="priority-notice"
                     role="status"
-                    className="mx-2.5 mb-1.5 border-s-2 border-emerald-500 bg-emerald-500/[0.08] px-3 py-2 text-xs font-semibold text-foreground"
+                    className="mb-2 border-s-2 border-emerald-500 bg-emerald-500/[0.08] px-3 py-2 text-xs font-semibold text-foreground"
                   >
                     {priorityNotice}
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-2 px-2.5 pb-1.5">
+                <div className="flex items-center justify-between gap-2 pb-1.5">
                   {chatId ? <ModelSelector chatId={chatId} /> : <span />}
                   <span className="hidden font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground sm:inline">
                     Enter to send · / for commands
@@ -978,22 +977,35 @@ export default function Workspace() {
                     event.target.value = "";
                   }}
                 />
-                <div className="flex items-end gap-2 rounded-[0.75rem] border border-foreground/[0.08] bg-background/60 p-2 ps-3.5 dark:border-white/[0.08] dark:bg-white/[0.035]">
+                <div className="flex items-end gap-2">
                   {pendingEnvVarRequest ? (
-                    <EnvVarRequestComposer
-                      key={pendingEnvVarRequest.id}
-                      request={pendingEnvVarRequest}
-                      remaining={pendingEnvVarRequests.length - 1}
-                      busy={fulfillingEnvVarRequest}
-                      onSubmit={value =>
-                        fulfillEnvVarRequest(pendingEnvVarRequest, value)
-                      }
-                      onDismiss={() =>
-                        dismissEnvVarRequest(pendingEnvVarRequest)
-                      }
-                    />
+                    <div className="flex min-w-0 flex-1 items-end">
+                      <EnvVarRequestComposer
+                        key={pendingEnvVarRequest.id}
+                        request={pendingEnvVarRequest}
+                        remaining={pendingEnvVarRequests.length - 1}
+                        busy={fulfillingEnvVarRequest}
+                        onSubmit={value =>
+                          fulfillEnvVarRequest(pendingEnvVarRequest, value)
+                        }
+                        onDismiss={() =>
+                          dismissEnvVarRequest(pendingEnvVarRequest)
+                        }
+                      />
+                    </div>
                   ) : (
                     <>
+                      {!composerBusy && (
+                        <button
+                          type="button"
+                          onClick={() => composerImageInputRef.current?.click()}
+                          disabled={preparingAttachments}
+                          aria-label="Attach images"
+                          className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
+                        >
+                          <ImagePlus className="size-4" />
+                        </button>
+                      )}
                       <Textarea
                         ref={composerRef}
                         value={draft}
@@ -1025,19 +1037,8 @@ export default function Workspace() {
                         }}
                         placeholder="Message Nova"
                         rows={1}
-                        className="max-h-28 min-h-10 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1.5 text-[16px] leading-6 placeholder:text-muted-foreground focus-visible:ring-0 sm:text-[15px]"
+                        className="max-h-28 min-h-10 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1.5 text-[16px] leading-6 placeholder:text-muted-foreground focus-visible:ring-0 sm:text-[15px]"
                       />
-                      {!composerBusy && (
-                        <button
-                          type="button"
-                          onClick={() => composerImageInputRef.current?.click()}
-                          disabled={preparingAttachments}
-                          aria-label="Attach images"
-                          className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
-                        >
-                          <ImagePlus className="size-4" />
-                        </button>
-                      )}
                       {composerBusy ? (
                         <button
                           type="submit"

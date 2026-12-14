@@ -96,7 +96,7 @@ export function TurnTimestamp({
   return (
     <div
       data-testid="turn-timestamp"
-      className="mb-1 flex justify-end pe-0.5"
+      className="flex items-center"
     >
       <span className="shrink-0 font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] tabular-nums text-muted-foreground">
         {time}

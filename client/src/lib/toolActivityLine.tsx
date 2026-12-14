@@ -81,15 +81,15 @@ function MarkdownDetail({
 
 /** Research-style panel: scrolls its own streamed report. */
 const RESEARCH_PANEL_CLASS =
-  "mt-2 max-h-72 w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-xl border border-border/70 bg-background/70 px-3.5 py-3 shadow-inner dark:border-white/10";
+  "mt-2 max-h-72 w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-xl bg-foreground/[0.03] px-3.5 py-3 dark:bg-white/[0.04]";
 
 /** Solver panel: an input/output stack rather than a scroll region. */
 const SOLVE_EQUATION_PANEL_CLASS =
-  "mt-2 flex w-full min-w-0 flex-col gap-2.5 rounded-xl border border-border/70 bg-background/70 px-3.5 py-3 shadow-inner dark:border-white/10";
+  "mt-2 flex w-full min-w-0 flex-col gap-2.5 rounded-xl bg-foreground/[0.03] px-3.5 py-3 dark:bg-white/[0.04]";
 
 /** Frame shared by the headered panels (thinker / editor / edit_file). */
 const framedPanelClass = (maxHeight: string) =>
-  `mt-2 flex ${maxHeight} w-full min-h-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-background/70 shadow-inner dark:border-white/10`;
+  `mt-2 flex ${maxHeight} w-full min-h-0 flex-col overflow-hidden rounded-xl bg-foreground/[0.03] dark:bg-white/[0.04]`;
 
 /** Header strip above a panel body (task/question context). */
 const PANEL_HEADER_CLASS =
@@ -206,8 +206,12 @@ function CollapsibleToolPanel({
         />
       </button>
       {open && (
-        <div data-testid={panelTestId} className={panelClassName}>
-          {children}
+        <div className="tool-panel-anim">
+          <div className="tool-panel-anim-clip">
+            <div data-testid={panelTestId} className={panelClassName}>
+              {children}
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -269,20 +273,24 @@ function PlainToolActivity({ activity }: { activity: ToolActivity }) {
       {open && (
         <div
           data-testid="plain-tool-detail"
-          className="mt-1.5 max-h-64 w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border border-border/70 bg-background/70 px-3 py-2 shadow-inner dark:border-white/10"
+          className="tool-panel-anim mt-1.5 w-full min-w-0"
         >
-          {command && (
-            <div className="min-w-0">
-              <PanelLabel className="mb-0.5">Command</PanelLabel>
-              <MonoPre>{command}</MonoPre>
+          <div className="tool-panel-anim-body">
+            <div className="max-h-64 w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-lg bg-foreground/[0.03] px-3 py-2 dark:bg-white/[0.04]">
+              {command && (
+                <div className="min-w-0">
+                  <PanelLabel className="mb-0.5">Command</PanelLabel>
+                  <MonoPre>{command}</MonoPre>
+                </div>
+              )}
+              {detail && (
+                <div className={command ? "mt-2 min-w-0" : "min-w-0"}>
+                  <PanelLabel className="mb-0.5">Output</PanelLabel>
+                  <MonoPre failed={activity.state === "failed"}>{detail}</MonoPre>
+                </div>
+              )}
             </div>
-          )}
-          {detail && (
-            <div className={command ? "mt-2 min-w-0" : "min-w-0"}>
-              <PanelLabel className="mb-0.5">Output</PanelLabel>
-              <MonoPre failed={activity.state === "failed"}>{detail}</MonoPre>
-            </div>
-          )}
+          </div>
         </div>
       )}
     </div>
@@ -1376,44 +1384,38 @@ export function ToolRunGroup({
       ? "text-red-600 dark:text-red-400"
       : "text-emerald-600 dark:text-emerald-400";
   return (
-    <div
-      data-testid="tool-run-group"
-      className={`flex w-full min-w-0 flex-col border-y border-foreground/[0.10] dark:border-white/[0.10]${
-        running ? " bg-primary/[0.04] dark:bg-primary/[0.05]" : ""
-      }`}
-    >
+    <div data-testid="tool-run-group" className="flex w-full min-w-0 flex-col">
       <button
         type="button"
         onClick={() => setOpen(previous => !previous)}
         aria-expanded={open}
-        className="flex w-full min-w-0 items-center gap-2 px-1 py-2 text-start transition hover:bg-foreground/[0.04] dark:hover:bg-white/[0.05]"
+        className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1 py-1.5 text-start transition hover:bg-foreground/[0.03] dark:hover:bg-white/[0.04]"
       >
         {running ? (
-          <WorkingAnimation size={30} />
+          <WorkingAnimation size={24} />
         ) : (
-          <StatusIcon className={`size-3.5 shrink-0 ${iconClass}`} />
+          <StatusIcon className={`size-4 shrink-0 ${iconClass}`} />
         )}
         {ownerBadge}
         <span
           data-testid="tool-run-group-summary"
-          className={`min-w-0 truncate font-mono text-[11px] font-semibold uppercase tracking-[0.05em] ${
-            summary.running > 0
-              ? "text-foreground"
-              : "text-muted-foreground dark:text-muted-foreground"
+          className={`min-w-0 truncate text-[13px] font-medium leading-5 ${
+            summary.running > 0 ? "text-foreground" : "text-muted-foreground"
           }`}
         >
           {summary.headline}
         </span>
         <ChevronDown
-          className={`ms-auto size-3 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+          className={`ms-auto size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ${open ? "rotate-180" : ""}`}
         />
       </button>
       {open && (
-        <div
-          data-testid="tool-run-group-detail"
-          className="mt-2 flex w-full min-w-0 flex-col border-s border-foreground/[0.08] ps-3 dark:border-white/10"
-        >
-          <StepsDetail activities={activities} />
+        <div data-testid="tool-run-group-detail" className="tool-panel-anim">
+          <div className="tool-panel-anim-body">
+            <div className="mt-1.5 flex w-full min-w-0 flex-col border-s border-foreground/[0.08] ps-3 dark:border-white/[0.08]">
+              <StepsDetail activities={activities} />
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -1455,28 +1457,30 @@ export function LiveActivityCard({
   return (
     <div
       data-testid="live-activity-card"
-      className={`flex w-full min-w-0 flex-col gap-2.5 border-y border-foreground/[0.10] px-1 py-2.5 dark:border-white/[0.10]${
-        working ? " bg-primary/[0.04] dark:bg-primary/[0.05]" : ""
-      }`}
+      className="flex w-full min-w-0 flex-col gap-2"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-1.5">
         {working ? (
-          <WorkingAnimation size={30} />
+          <WorkingAnimation size={24} />
         ) : failed > 0 ? (
-          <TriangleAlert className="size-3.5 shrink-0 text-red-600 dark:text-red-400" />
+          <TriangleAlert className="size-4 shrink-0 text-red-600 dark:text-red-400" />
         ) : (
-          <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
         )}
-        <p className="min-w-0 truncate text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
+        <p
+          className={`min-w-0 truncate text-[13px] font-medium leading-5 ${
+            working ? "text-foreground" : "text-muted-foreground"
+          }`}
+        >
           {label}
         </p>
-        <p className="ms-auto shrink-0 text-[10px] font-medium text-muted-foreground">
+        <p className="ms-auto shrink-0 text-[11px] font-medium text-muted-foreground">
           {pluralize(activities.length, "step")}
           {failed > 0 ? ` · ${failed} failed` : ""}
         </p>
       </div>
       {working && summary.current ? (
-        <p className="min-w-0 truncate text-[13px] font-medium leading-5 text-foreground">
+        <p className="min-w-0 truncate px-1 text-[13px] font-medium leading-5 text-foreground">
           Now: {toolLineText(summary.current)}
         </p>
       ) : null}
@@ -1484,19 +1488,23 @@ export function LiveActivityCard({
         <button
           type="button"
           onClick={() => setShowAll(true)}
-          className="w-fit text-[11px] font-semibold text-muted-foreground transition hover:text-foreground"
+          className="w-fit px-1 text-[11px] font-semibold text-muted-foreground transition hover:text-foreground"
         >
           + {pluralize(hiddenCount, "earlier step")}
         </button>
       )}
-      <div className="flex min-w-0 flex-col gap-2">
-        <OwnerGroupedRows activities={visible} />
+      <div className="tool-panel-anim">
+        <div className="tool-panel-anim-body">
+          <div className="flex min-w-0 flex-col gap-2 px-1">
+            <OwnerGroupedRows activities={visible} />
+          </div>
+        </div>
       </div>
       {showAll && hiddenCount > 0 ? (
         <button
           type="button"
           onClick={() => setShowAll(false)}
-          className="w-fit text-[11px] font-semibold text-muted-foreground transition hover:text-foreground"
+          className="w-fit px-1 text-[11px] font-semibold text-muted-foreground transition hover:text-foreground"
         >
           Show fewer
         </button>

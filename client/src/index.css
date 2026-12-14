@@ -1238,6 +1238,33 @@ html.reveals-ready .is-revealed {
   }
 }
 
+/* Tool-panel expansion: detail bodies open with a smooth grid-row unfold
+   instead of snapping in. Mounts animate; collapses unmount (quiet). */
+@keyframes nova-panel-in {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+.tool-panel-anim {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.tool-panel-anim > .tool-panel-anim-body,
+.tool-panel-anim > .tool-panel-anim-clip {
+  overflow: hidden;
+  min-height: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tool-panel-anim {
+    animation: nova-panel-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
 /* ---------------- Editorial chat workbench ---------------- */
 .chat-editorial-shell {
   isolation: isolate;

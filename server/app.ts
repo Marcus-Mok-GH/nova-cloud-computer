@@ -13,7 +13,7 @@ import { runAutomationForScheduleTask } from "./automations";
 import { createHeartbeatJob, updateHeartbeatJob } from "./_core/heartbeat";
 import { getUserAutomation, createUserAutomation, deleteUserAutomation, listUserAutomations, runUserAutomationForScheduleTask, setUserAutomationScheduleTask, updateUserAutomation, USER_AUTOMATION_CRONS } from "./userAutomations";
 import { automationPlannerRouter } from "./automationPlannerRoute";
-import { findWorkspaceOwnerByTelegramLinkCode, findWorkspaceOwnerByTelegramToken, getTelegramCredentialsForUser, deleteChatForUser, listChatsForUser, updateTelegramChatForUser, createChatForUser, createWorkspaceFileForUser, isUserBanned, cancelActiveAgentVmRunsForUser, requestAgentStopForUser, claimTelegramUpdate, claimAgentRunContinuation, claimRunningProcess, enqueueInferenceQueueItem, getInferenceQueuePosition, cancelWaitingInferenceQueueItemsForUser, activatePriorityWindowForUser } from "./db";
+import { findWorkspaceOwnerByTelegramLinkCode, findWorkspaceOwnerByTelegramToken, getTelegramCredentialsForUser, deleteChatForUser, listChatsForUser, listMessagelessChatsForUser, updateTelegramChatForUser, createChatForUser, createWorkspaceFileForUser, isUserBanned, cancelActiveAgentVmRunsForUser, requestAgentStopForUser, claimTelegramUpdate, claimAgentRunContinuation, claimRunningProcess, enqueueInferenceQueueItem, getInferenceQueuePosition, cancelWaitingInferenceQueueItemsForUser, activatePriorityWindowForUser } from "./db";
 import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";
 import { kickPeakQueue } from "./peakQueueScheduler";
 import { advancePeakQueue } from "./peakQueueWorker";
@@ -57,7 +57,12 @@ const HEALTH_DATABASE_WARNING_INTERVAL_MS = 60_000;
 let lastHealthDatabaseWarningAt = 0;
 
 const MAX_TELEGRAM_CHATS = 100;
-async function pruneChatsIfNeeded(ownerId: number): Promise<void> { const chats = await listChatsForUser(ownerId); if (chats.length > MAX_TELEGRAM_CHATS) { const toDelete = chats.slice(MAX_TELEGRAM_CHATS); await Promise.all(toDelete.map(c => deleteChatForUser(ownerId, c.id))); console.info(`[Telegram webhook] pruned ${toDelete.length} stale chats for owner ${ownerId}`); } }
+/**
+ * Only empty (message-less) chats are ever deleted - a conversation that holds
+ * even one message survives, so the prune can no longer wipe a user's chat
+ * history. (The old behaviour deleted the N oldest chats unconditionally.)
+ */
+async function pruneChatsIfNeeded(ownerId: number): Promise<void> { const chats = await listChatsForUser(ownerId); if (chats.length <= MAX_TELEGRAM_CHATS) return; const excess = chats.length - MAX_TELEGRAM_CHATS; const deletable = await listMessagelessChatsForUser(ownerId, excess); if (deletable.length === 0) { console.info(`[Telegram webhook] chat prune for owner ${ownerId} left ${excess} chats alone: every excess chat contains messages (conversations are never auto-deleted).`); return; } await Promise.all(deletable.map(c => deleteChatForUser(ownerId, c.id))); console.info(`[Telegram webhook] pruned ${deletable.length} empty chats for owner ${ownerId}`); }
 async function getOrCreateLatestTelegramChat(ownerId: number): Promise<string> { const existing = (await listChatsForUser(ownerId))[0]; if (existing) return existing.id; const created = await createChatForUser(ownerId, "Telegram Chat"); if (!created) throw new Error("Nova could not create a Telegram conversation."); return created.id; }
 /**
  * Media type handed to the transcription provider for an upload that carries

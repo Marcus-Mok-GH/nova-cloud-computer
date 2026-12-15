@@ -183,3 +183,28 @@ export async function deleteChatForUser(ownerId: number, chatId: string) {
   await db.delete(chats).where(eq(chats.id, chat.id));
   return true;
 }
+
+/**
+ * The oldest chats in the owner's workspace that hold **no** messages - the
+ * only rows the Telegram prune may delete. A chat that keeps even a single
+ * message is excluded here, so pruning can never cascade-delete a real
+ * conversation (the old behaviour deleted the N oldest chats unconditionally,
+ * wiping their entire message history once a user crossed the cap).
+ */
+export async function listMessagelessChatsForUser(ownerId: number, limit: number) {
+  if (limit <= 0) return [];
+  const workspace = await getOrCreateWorkspace(ownerId);
+  const db = await requireDb();
+  const all = await db
+    .select({ id: chats.id })
+    .from(chats)
+    .where(eq(chats.workspaceId, workspace.id))
+    .orderBy(asc(chats.updatedAt));
+  if (all.length === 0) return [];
+  const messages = await db
+    .select({ chatId: chatMessages.chatId })
+    .from(chatMessages)
+    .where(inArray(chatMessages.chatId, all.map((c) => c.id)));
+  const hasMessages = new Set(messages.map((m) => m.chatId));
+  return all.filter((c) => !hasMessages.has(c.id)).slice(0, limit);
+}

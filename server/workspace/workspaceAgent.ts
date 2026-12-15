@@ -469,8 +469,11 @@ ${
   let byok = false;
   // Whether the failure that ends the run came from the model call itself
   // (a gateway round) rather than from a setup, database, or sandbox step.
-  // Only model-call failures are recorded to the admin notification tab -
-  // `!byok` alone would also capture errors like a failed sandbox wake.
+  // Model-call failures AND the readiness gates that stop a run before any
+  // model round (gateway not configured, unreachable, allowance exhausted)
+  // are recorded to the admin notification tab - `!byok` alone would also
+  // capture errors like a failed sandbox wake, and a BYOK run routes to the
+  // user's own provider, which is never logged.
   let modelCallFailed = false;
   const failedAttempts = new Map<
     string,
@@ -572,6 +575,17 @@ ${
           "Nova's AI is not connected on this workspace yet. An administrator must finish setting it up before chat is available.";
         await options.onChunk?.(reply);
         const message = await persistAssistant(reply);
+        // A readiness gate that stops every built-in model is a model failure
+        // the operator must see: record it so the admin notification tab
+        // alerts instead of staying silent.
+        void recordNovaApiError({
+          ownerId,
+          error: new AiGatewayClientError(
+            "Nova's AI gateway is not configured on this workspace (POLLINATIONS_API_KEY missing or a placeholder).",
+            "configuration"
+          ),
+          isNovaModel: true,
+        }).catch(() => {});
         return { message, actions: [], outOfBudget: false };
       }
       if (
@@ -582,12 +596,33 @@ ${
           "Nova's AI service is temporarily unreachable. Please try again shortly.";
         await options.onChunk?.(reply);
         const message = await persistAssistant(reply);
+        // A dead gateway stops every built-in model; record it so the admin
+        // tab surfaces the outage instead of the operator finding out only
+        // when a user complains.
+        void recordNovaApiError({
+          ownerId,
+          error: new AiGatewayClientError(
+            "Nova's AI gateway is unreachable (health probe failed or the provider is not configured).",
+            "unavailable"
+          ),
+          isNovaModel: true,
+        }).catch(() => {});
         return { message, actions: [], outOfBudget: false };
       }
       if (status.allowance.exhausted) {
         const reply = `Nova's shared request allowance is exhausted (${status.allowance.usedRequests}/${status.allowance.maxRequests} requests used). Please try again later or contact an administrator to raise the cap.`;
         await options.onChunk?.(reply);
         const message = await persistAssistant(reply);
+        // An exhausted allowance blocks every built-in model for this owner;
+        // record it so the operator is told to raise the cap.
+        void recordNovaApiError({
+          ownerId,
+          error: new AiGatewayClientError(
+            `Nova's shared request allowance is exhausted (${status.allowance.usedRequests}/${status.allowance.maxRequests} requests used).`,
+            "allowance_reached"
+          ),
+          isNovaModel: true,
+        }).catch(() => {});
         return { message, actions: [], outOfBudget: false };
       }
     }

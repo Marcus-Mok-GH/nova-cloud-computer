@@ -4981,6 +4981,15 @@ describe("Nova tool-calling workspace agent", () => {
     const result = await runWorkspaceAgent(1, 3, "hello?");
     expect(result.message.content).toContain("not connected");
     expect(chatWithAiGateway).not.toHaveBeenCalled();
+    // A not-configured gateway is a model failure the operator must be told:
+    // it is recorded to the admin notification tab, not just streamed back.
+    expect(recordNovaApiError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerId: 1,
+        isNovaModel: true,
+        error: expect.objectContaining({ kind: "configuration" }),
+      })
+    );
   });
 
   it("reports unreachable gateway when health check fails", async () => {
@@ -5000,6 +5009,15 @@ describe("Nova tool-calling workspace agent", () => {
     const result = await runWorkspaceAgent(1, 3, "hello?");
     expect(result.message.content).toContain("unreachable");
     expect(chatWithAiGateway).not.toHaveBeenCalled();
+    // A down gateway stops every built-in model: record the outage for the
+    // admin notification tab so the operator sees it.
+    expect(recordNovaApiError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerId: 1,
+        isNovaModel: true,
+        error: expect.objectContaining({ kind: "unavailable" }),
+      })
+    );
   });
 
   it("reports allowance exhausted when request cap is reached", async () => {
@@ -5019,6 +5037,15 @@ describe("Nova tool-calling workspace agent", () => {
     const result = await runWorkspaceAgent(1, 3, "hello?");
     expect(result.message.content).toContain("exhausted");
     expect(chatWithAiGateway).not.toHaveBeenCalled();
+    // An exhausted cap blocks every built-in model for the owner: record it
+    // so the operator is told to raise the allowance.
+    expect(recordNovaApiError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerId: 1,
+        isNovaModel: true,
+        error: expect.objectContaining({ kind: "allowance_reached" }),
+      })
+    );
   });
 
   it("returns the allowance message when the workspace cap is reached", async () => {

@@ -405,6 +405,11 @@ async function gatewayFetch(
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,
+        // The Pollinations gateway validates keys via `x-api-key` (or a
+        // `key` query param) and 401s a bare `Authorization: Bearer` header,
+        // so the token rides both schemes: Bearer stays for the routes that
+        // read it, x-api-key for the ones that don't.
+        "x-api-key": token,
         "Content-Type": "application/json",
         ...init.headers,
       },

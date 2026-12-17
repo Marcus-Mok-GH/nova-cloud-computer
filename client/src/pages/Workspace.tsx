@@ -854,9 +854,11 @@ export default function Workspace() {
                           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                           <div>
                             <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
-                              Could not send
+                              {streamError.kind === "reload"
+                                ? "Reply is still loading"
+                                : "Could not send"}
                             </p>
-                            <span>{streamError}</span>
+                            <span>{streamError.message}</span>
                           </div>
                         </div>
                       </div>

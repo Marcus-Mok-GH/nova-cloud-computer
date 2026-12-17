@@ -8,6 +8,11 @@
  */
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+
+type StreamError = {
+  kind: "send" | "reload";
+  message: string;
+};
 import { getNeonAccessToken } from "@/lib/neonAuth";
 import {
   collectChatImageAttachments,
@@ -90,7 +95,7 @@ export function useWorkspaceChat({
   const [draft, setDraft] = useState("");
   const [pendingUserContent, setPendingUserContent] = useState("");
   const [liveEvents, setLiveEvents] = useState<LiveChatEvent[]>([]);
-  const [streamError, setStreamError] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<StreamError | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   // Peak hours defer the turn: the server answers with a queue position and
   // this notice stays up until the deferred run actually starts.
@@ -114,6 +119,7 @@ export function useWorkspaceChat({
   // that chat can stop the reader from receiving a turn it no longer shows.
   const streamAbortRef = useRef<AbortController | null>(null);
   const streamOwnerChatIdRef = useRef<string | undefined>(undefined);
+  const streamAttemptRef = useRef(0);
   // Set the moment Stop is pressed. Deltas that arrive while the server winds
   // the run down are dropped, so the view stops growing the instant the button
   // is hit instead of when the cancel round-trip finally lands.
@@ -203,6 +209,7 @@ export function useWorkspaceChat({
     setPendingUserContent("");
     setLiveEvents([]);
     setIsStreaming(false);
+    setStreamError(null);
     setQueueNotice(null);
     setPriorityNotice(null);
     setSettledWhileAway(false);
@@ -412,13 +419,20 @@ export function useWorkspaceChat({
 
   const refreshMessages = async (): Promise<boolean> => {
     try {
-      await savedMessages.refetch();
-      return !savedMessages.isError;
+      const result = await savedMessages.refetch();
+      return !result.isError;
     } catch {
       return false;
     }
   };
-  const finalizeStream = async (streamChatId: string): Promise<boolean> => {
+  const finalizeStream = async (
+    streamChatId: string,
+    attemptId: number,
+    preserveError = false
+  ): Promise<boolean> => {
+    const ownsAttempt = () =>
+      viewedChatIdRef.current === streamChatId &&
+      streamAttemptRef.current === attemptId;
     // The stream has ended: release the stop hold and show the ledger it was
     // holding back (the run's rows, including the stopped-reply notice, are
     // persisted by the time the stream closes).
@@ -427,8 +441,9 @@ export function useWorkspaceChat({
     // The reader left this conversation while its turn was still streaming.
     // The server's ledger holds the turn and the poller will surface it when
     // that chat is opened again, so do not touch the state on screen now.
-    if (viewedChatIdRef.current !== streamChatId) return true;
+    if (!ownsAttempt()) return true;
     const refreshed = await refreshMessages();
+    if (!ownsAttempt()) return true;
     // The status poll now runs every few seconds, so the run is checked once
     // here as the stream closes - otherwise the composer would keep offering
     // Stop (and hide the reply's follow-up chips) until the next poll.
@@ -444,9 +459,12 @@ export function useWorkspaceChat({
         if (viewedChatIdRef.current === streamChatId) void refreshMessages();
       }, 4_000);
     } else {
-      setStreamError(
-        "Nova replied, but it could not be reloaded yet. Please wait a moment before sending again."
-      );
+      if (!preserveError)
+        setStreamError({
+          kind: "reload",
+          message:
+            "Nova replied, but it could not be reloaded yet. Please wait a moment before sending again.",
+        });
       toast.error(
         "Nova replied, but it could not be reloaded yet. Please wait a moment before sending again."
       );
@@ -472,6 +490,7 @@ export function useWorkspaceChat({
     const controller = new AbortController();
     streamAbortRef.current = controller;
     streamOwnerChatIdRef.current = targetChatId;
+    const attemptId = ++streamAttemptRef.current;
     const toPersist = savedMessages.data ?? [];
     setBaselineMessageId(
       toPersist.length ? Math.max(...toPersist.map(message => message.id)) : 0
@@ -525,7 +544,7 @@ export function useWorkspaceChat({
           if (line.startsWith("data: ")) {
             const data = line.slice(6).trim();
             if (data === "[DONE]") {
-              await finalizeStream(targetChatId);
+              const finalized = await finalizeStream(targetChatId, attemptId);
               // The run consumed credits and may have created or retitled the
               // chat: refresh the sidebar, the archive, and the credit chip
               // directly instead of relying on a background poll.
@@ -534,8 +553,7 @@ export function useWorkspaceChat({
                 utils.workspace.chats.invalidate(),
                 utils.usage.status.invalidate(),
               ]);
-              setStreamError(null);
-              return true;
+              return finalized;
             }
             // A stream that belongs to a chat the reader has navigated away
             // from must not write its events into the current view. Skipping
@@ -581,8 +599,7 @@ export function useWorkspaceChat({
             }
           }
       }
-      await finalizeStream(targetChatId);
-      return true;
+      return await finalizeStream(targetChatId, attemptId);
     } catch (error) {
       // Navigating away (or being superseded) aborts the fetch; the run keeps
       // going on the server and the ledger carries its result, so there is
@@ -592,14 +609,18 @@ export function useWorkspaceChat({
       console.error("Stream error:", error);
       const message =
         error instanceof Error ? error.message : "Failed to send message";
-      await finalizeStream(targetChatId);
-      if (viewedChatIdRef.current === targetChatId) {
+      if (
+        viewedChatIdRef.current === targetChatId &&
+        streamAttemptRef.current === attemptId
+      ) {
         // Keep the optimistic user bubble visible even when the server rejected
         // the request before it could persist the row. If it did persist the
         // row, reconciliation hides this copy and avoids a duplicate.
         setPendingUserContent(content);
-        setStreamError(message);
+        setIsStreaming(false);
+        setStreamError({ kind: "send", message });
       }
+      await finalizeStream(targetChatId, attemptId, true);
       return false;
     } finally {
       if (streamAbortRef.current === controller) {

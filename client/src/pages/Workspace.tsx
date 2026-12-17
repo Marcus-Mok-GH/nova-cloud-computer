@@ -141,6 +141,7 @@ export default function Workspace() {
     agentIsWorking,
     composerBusy,
     pendingUserContent,
+    streamError,
     baselineMessageId,
     liveEvents,
     stopLedgerCutoffId,
@@ -834,6 +835,32 @@ export default function Workspace() {
                             Nova
                           </p>
                         )}
+                      </div>
+                    </div>
+                  )}
+                  {streamError && !agentIsWorking && (
+                    <div
+                      data-testid="stream-error"
+                      role="alert"
+                      className="chat-in flex w-full shrink-0 flex-col"
+                    >
+                      <div className="min-w-0 max-w-[68ch]">
+                        <div className="mb-2 flex items-center gap-2">
+                          <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                            Nova
+                          </p>
+                        </div>
+                        <div className="flex items-start gap-2 break-words border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700 shadow-sm sm:px-5 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-300">
+                          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                          <div>
+                            <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                              {streamError.kind === "reload"
+                                ? "Reply is still loading"
+                                : "Could not send"}
+                            </p>
+                            <span>{streamError.message}</span>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   )}

@@ -90,6 +90,7 @@ export function useWorkspaceChat({
   const [draft, setDraft] = useState("");
   const [pendingUserContent, setPendingUserContent] = useState("");
   const [liveEvents, setLiveEvents] = useState<LiveChatEvent[]>([]);
+  const [streamError, setStreamError] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   // Peak hours defer the turn: the server answers with a queue position and
   // this notice stays up until the deferred run actually starts.
@@ -443,6 +444,9 @@ export function useWorkspaceChat({
         if (viewedChatIdRef.current === streamChatId) void refreshMessages();
       }, 4_000);
     } else {
+      setStreamError(
+        "Nova replied, but it could not be reloaded yet. Please wait a moment before sending again."
+      );
       toast.error(
         "Nova replied, but it could not be reloaded yet. Please wait a moment before sending again."
       );
@@ -473,6 +477,7 @@ export function useWorkspaceChat({
       toPersist.length ? Math.max(...toPersist.map(message => message.id)) : 0
     );
     setPendingUserContent(content);
+    setStreamError(null);
     setLiveEvents([]);
     setQueueNotice(null);
     setPriorityNotice(null);
@@ -529,6 +534,7 @@ export function useWorkspaceChat({
                 utils.workspace.chats.invalidate(),
                 utils.usage.status.invalidate(),
               ]);
+              setStreamError(null);
               return true;
             }
             // A stream that belongs to a chat the reader has navigated away
@@ -584,11 +590,16 @@ export function useWorkspaceChat({
       if ((error as { name?: string } | null)?.name === "AbortError")
         return false;
       console.error("Stream error:", error);
-      if (viewedChatIdRef.current === targetChatId)
-        toast.error(
-          error instanceof Error ? error.message : "Failed to send message"
-        );
+      const message =
+        error instanceof Error ? error.message : "Failed to send message";
       await finalizeStream(targetChatId);
+      if (viewedChatIdRef.current === targetChatId) {
+        // Keep the optimistic user bubble visible even when the server rejected
+        // the request before it could persist the row. If it did persist the
+        // row, reconciliation hides this copy and avoids a duplicate.
+        setPendingUserContent(content);
+        setStreamError(message);
+      }
       return false;
     } finally {
       if (streamAbortRef.current === controller) {
@@ -853,6 +864,7 @@ export function useWorkspaceChat({
     agentIsWorking,
     composerBusy,
     pendingUserContent,
+    streamError,
     baselineMessageId,
     liveEvents,
     stopLedgerCutoffId,

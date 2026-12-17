@@ -858,7 +858,9 @@ export default function Workspace() {
                                 ? "Reply is still loading"
                                 : "Could not send"}
                             </p>
-                            <span>{streamError.message}</span>
+                            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5">
+                              {streamError.message}
+                            </pre>
                           </div>
                         </div>
                       </div>

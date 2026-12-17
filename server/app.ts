@@ -39,6 +39,26 @@ import { readChatImageAttachments, chatImageAttachmentFileName } from "./chatIma
 import { readChatFileAttachments, chatFileAttachmentFileName, chatFileStampedFileName, buildChatUploadContext } from "./chatFiles";
 import { UPLOADS_FOLDER, uploadsFolderId } from "./uploadFolder";
 
+/** Preserve the complete server diagnostic when a chat stream fails. */
+function fullChatErrorLog(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const parts: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; current instanceof Error && depth < 4; depth += 1) {
+    const detail = [
+      `${current.name}: ${current.message}`,
+      current.stack && current.stack !== `${current.name}: ${current.message}`
+        ? current.stack
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    if (detail && !parts.includes(detail)) parts.push(detail);
+    current = (current as Error & { cause?: unknown }).cause;
+  }
+  return parts.join("\n\nCaused by:\n\n") || error.message || "Unknown error";
+}
+
 /**
  * Re-exported so the co-deployed Vercel function can bootstrap the schema from
  * the same prebuilt bundle that already ships and runs in production, instead
@@ -255,7 +275,7 @@ app.post("/api/chat/stream", async (req: express.Request, res: express.Response)
         kickPeakQueue();
         return;
       }
-      await executeWebAgentRun({ ownerId: user.id, chatId: chatIdValue, content: agentContent, uploadContext, ...(images.length ? { imageAttachments: images } : {}), requestStartedAtMs: Date.now(), onEvent: event => writeEvent(event), onChunk: chunk => writeEvent({ choices: [{ delta: { content: chunk } }] }) }); res.write("data: [DONE]\n\n"); res.end(); trackBackgroundWork(autoTitleChatForUser(user.id, chatIdValue).catch(() => {})); } catch (error) { console.error("Chat stream endpoint error", error); if (!res.headersSent) res.status(500).json({ error: "Nova could not start this response. Please retry shortly." }); else res.end(); } });
+      await executeWebAgentRun({ ownerId: user.id, chatId: chatIdValue, content: agentContent, uploadContext, ...(images.length ? { imageAttachments: images } : {}), requestStartedAtMs: Date.now(), onEvent: event => writeEvent(event), onChunk: chunk => writeEvent({ choices: [{ delta: { content: chunk } }] }) }); res.write("data: [DONE]\n\n"); res.end(); trackBackgroundWork(autoTitleChatForUser(user.id, chatIdValue).catch(() => {})); } catch (error) { const errorLog = fullChatErrorLog(error); console.error("Chat stream endpoint error", errorLog); if (!res.headersSent) res.status(500).json({ error: errorLog }); else { writeEvent({ type: "error", error: errorLog }); res.write("data: [DONE]\n\n"); res.end(); } } });
 
 /**
  * Telegram delivers webhook updates one at a time and only sends the next

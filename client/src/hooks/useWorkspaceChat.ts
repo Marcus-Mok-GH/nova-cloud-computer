@@ -582,6 +582,17 @@ export function useWorkspaceChat({
                 );
                 continue;
               }
+              if (
+                parsed.type === "error" ||
+                (typeof (parsed as { error?: unknown }).error === "string" &&
+                  !(parsed as { choices?: unknown }).choices)
+              ) {
+                throw new Error(
+                  typeof (parsed as { error?: unknown }).error === "string"
+                    ? (parsed as { error: string }).error
+                    : "Nova could not complete this response."
+                );
+              }
               if (parsed.type === "tool" && parsed.tool?.id) {
                 setLiveEvents(previous =>
                   upsertLiveToolEvent(previous, parsed.tool!)

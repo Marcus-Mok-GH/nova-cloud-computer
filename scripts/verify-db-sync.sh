@@ -31,7 +31,10 @@ declare -A PRIMARY
 for table in "${TABLES[@]}"; do
   PRIMARY[$table]="$(q "$DATABASE_URL" "SELECT count(*) FROM \"$table\"")"
 done
-PRIMARY_MIGRATIONS="$(q "$DATABASE_URL" "SELECT count(*) FROM drizzle.__drizzle_migrations")"
+# The applied migration position (the newest folderMillis), not the row count:
+# ledgers applied in different batches can hold different numbers of rows while
+# being at the same schema version. The runtime migrator only reads this value.
+PRIMARY_MIGRATIONS="$(q "$DATABASE_URL" "SELECT coalesce(max(created_at)::text, 'none') FROM drizzle.__drizzle_migrations")"
 
 failed=0
 for n in $(seq 1 "$MAX_STANDBY"); do
@@ -47,9 +50,9 @@ for n in $(seq 1 "$MAX_STANDBY"); do
     | sed 's/^/    /'
   PRIMARY_LSN="$(q "$DATABASE_URL" "SELECT pg_current_wal_lsn()")"
 
-  standby_migrations="$(q "$URL" "SELECT count(*) FROM drizzle.__drizzle_migrations" 2>/dev/null || echo "missing")"
+  standby_migrations="$(q "$URL" "SELECT coalesce(max(created_at)::text, 'none') FROM drizzle.__drizzle_migrations" 2>/dev/null || echo "missing")"
   if [ "$standby_migrations" != "$PRIMARY_MIGRATIONS" ]; then
-    echo "    MIGRATIONS differ: primary=$PRIMARY_MIGRATIONS standby=$standby_migrations"
+    echo "    MIGRATIONS differ: primary@$PRIMARY_MIGRATIONS standby@$standby_migrations"
     failed=1
   fi
 

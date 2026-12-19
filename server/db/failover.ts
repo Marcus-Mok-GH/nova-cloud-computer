@@ -58,28 +58,35 @@ export function isTransientDatabaseError(error: unknown): boolean {
 }
 
 /**
- * Pool-level failover between a primary database (Neon) and a hot backup.
+ * Pool-level failover between a primary database (Neon) and a chain of hot
+ * standbys.
  *
- * Why this exists: Neon's free plan suspends the compute when the 5 GB/month
- * data-transfer allowance is exhausted, which drops every connection at once
- * until the next billing cycle. With `BACKUP_DATABASE_URL` configured, the
- * app keeps serving reads AND writes from a second database (replicated via
- * logical replication - see `docs/database-failover.md`) instead of going
- * dark for the rest of the month.
+ * Why this exists: Neon's free plan suspends the compute when the monthly
+ * compute-time or data-transfer allowance is exhausted, which drops every
+ * connection at once until the next billing cycle. With `BACKUP_DATABASE_URL`
+ * (and optionally `BACKUP2_DATABASE_URL`, `BACKUP3_DATABASE_URL`, ...)
+ * configured, the app keeps serving reads AND writes from the next healthy
+ * database (replicated via logical replication - see
+ * `docs/database-failover.md`) instead of going dark for the rest of the
+ * month. A quota that hits one Neon account can take every database in it
+ * down at once, so several standbys, spread across projects, are what keep
+ * the app up.
  *
  * Routing policy:
  *  - everything goes to the primary while it is healthy;
- *  - the first transient connection error marks the primary down for
- *    `cooldownMs` and the failed query is retried once on the backup;
+ *  - the first transient connection error marks a hop down for `cooldownMs`
+ *    and the failed query is retried on the next hop, and so on down the
+ *    chain;
  *  - after the cooldown the next operation tries the primary again, so a
  *    recovered primary resumes traffic without any manual switch;
  *  - non-transient errors (constraint violations, bad SQL) are real answers
  *    from Postgres - they never trigger a failover, on either side;
- *  - an optional second standby (`BACKUP2_DATABASE_URL`) takes the retry when
- *    the backup itself is down (the backup gets the same cooldown), so a
- *    quota that hits every database in one Neon account cannot go dark;
- *  - with no backup configured the facade wraps only the primary and behaves
- *    exactly like the raw pool.
+ *  - hops are tried in order (primary, backup, backup2, backup3, ...); a hop
+ *    that is cooling down is skipped, but the LAST configured hop always
+ *    answers even while cooling, so the chain can never black-hole
+ *    availability;
+ *  - with no standby configured the facade wraps only the primary and
+ *    behaves exactly like the raw pool.
  *
  * Transactions: `connect()` pins one backend for the whole session, so a
  * transaction runs entirely on whichever side was healthy when it started. A
@@ -87,7 +94,14 @@ export function isTransientDatabaseError(error: unknown): boolean {
  * caller - the commit outcome is unknowable, so the facade never replays it.
  */
 
-export type FailoverBackend = "primary" | "backup" | "backup2";
+/** Hop names: `primary`, `backup` (first standby), `backup2`..`backup9`. */
+export type FailoverBackend = "primary" | "backup" | `backup${number}`;
+
+/** One standby in the chain, in failover order. Pools are created lazily. */
+export type FailoverStandby = {
+  backend: Exclude<FailoverBackend, "primary">;
+  create: () => pg.Pool | PoolLike;
+};
 
 /**
  * One hop in the failover chain, as the admin console reports it. `down` is the
@@ -112,7 +126,7 @@ type PoolClientLike = {
 };
 
 /** The sliver of `pg.Pool` the app and Drizzle use (`query`/`connect`/`end`/`on`). */
-type PoolLike = {
+export type PoolLike = {
   query: (text: string, params?: unknown[]) => Promise<unknown>;
   connect: () => Promise<PoolClientLike>;
   end: () => Promise<void>;
@@ -121,18 +135,17 @@ type PoolLike = {
 
 export type FailoverPoolOptions = {
   primary: pg.Pool | PoolLike;
-  /** Lazy factory - the backup pool is not created until the first failover. */
-  backup: () => pg.Pool | PoolLike;
+  /** The standby chain, in failover order (`backup`, `backup2`, ...). */
+  standbys?: FailoverStandby[];
   /**
-   * Optional second standby (`BACKUP2_DATABASE_URL`): a separately
-   * provisioned, cold copy tried when the primary AND the backup are both
-   * unreachable - e.g. a quota that takes every database in one account down.
-   * Lazy like `backup`.
+   * Legacy single-standby options, kept for callers (and tests) that predate
+   * the chain. Used only when `standbys` is not given.
    */
+  backup?: () => pg.Pool | PoolLike;
   backup2?: () => pg.Pool | PoolLike;
-  /** How long the primary stays marked down after a transient failure. */
+  /** How long a hop stays marked down after a transient failure. */
   cooldownMs: number;
-  /** Fired once per failover transition (after the failed request has been retried on the backup). */
+  /** Fired once per failover transition (after the failed request has been retried). */
   onFailover?: () => void;
   /** Fired once when a query/connect succeeds against the primary again after a failover. */
   onPrimaryRecovered?: () => void;
@@ -140,18 +153,22 @@ export type FailoverPoolOptions = {
 
 export const DEFAULT_FAILOVER_COOLDOWN_MS = 60_000;
 
+/** One hop: the primary, or a standby whose pool is created on first use. */
+type Hop = {
+  backend: FailoverBackend;
+  /** null only for the legacy "unconfigured backup2" placeholder. */
+  factory: (() => PoolLike) | null;
+  pool: PoolLike | null;
+  downUntil: number;
+};
+
 export class FailoverPool {
-  private readonly primary: PoolLike;
-  private readonly backupFactory: () => PoolLike;
+  private readonly hops: Hop[];
   private readonly cooldownMs: number;
   private readonly onFailover?: () => void;
   private readonly onPrimaryRecovered?: () => void;
-  private readonly backup2Factory?: () => PoolLike;
-  private backupPool: PoolLike | null = null;
-  private backup2Pool: PoolLike | null = null;
-  private primaryDownUntil = 0;
-  private backupDownUntil = 0;
-  private backupActive = false;
+  private failoverActive = false;
+  private readonly poolListeners: Array<[string, (...args: unknown[]) => void]> = [];
   /**
    * The last transient failure per hop, kept for the admin console. Only the
    * message text survives - the original error can hold connection details we
@@ -163,37 +180,60 @@ export class FailoverPool {
   >();
 
   constructor(options: FailoverPoolOptions) {
+    const standbys: Hop[] = options.standbys
+      ? options.standbys.map(standby => ({
+          backend: standby.backend,
+          factory: () => standby.create() as unknown as PoolLike,
+          pool: null,
+          downUntil: 0,
+        }))
+      : legacyHops(options);
     // pg.Pool's overloaded `on` never satisfies a structural function-property
     // type, so the boundary casts through unknown; the facade only calls the
     // sliver of the API declared in PoolLike.
-    this.primary = options.primary as unknown as PoolLike;
-    this.backupFactory = () => options.backup() as unknown as PoolLike;
-    if (options.backup2) {
-      const factory = options.backup2;
-      this.backup2Factory = () => factory() as unknown as PoolLike;
-    }
+    this.hops = [
+      {
+        backend: "primary",
+        factory: () => options.primary as unknown as PoolLike,
+        pool: options.primary as unknown as PoolLike,
+        downUntil: 0,
+      },
+      ...standbys,
+    ];
     this.cooldownMs = Math.max(1, options.cooldownMs);
     this.onFailover = options.onFailover;
     this.onPrimaryRecovered = options.onPrimaryRecovered;
   }
 
+  /** True when at least one standby hop exists. */
   get hasBackup(): boolean {
-    return true;
+    return this.hops.length > 1;
   }
 
-  private get backup(): PoolLike {
-    if (!this.backupPool) this.backupPool = this.backupFactory();
-    return this.backupPool;
+  private poolAt(index: number): PoolLike {
+    const hop = this.hops[index];
+    if (!hop.factory) throw new Error(`Failover hop ${hop.backend} is not configured.`);
+    if (!hop.pool) {
+      hop.pool = hop.factory();
+      for (const [event, listener] of this.poolListeners) hop.pool.on(event, listener);
+    }
+    return hop.pool;
   }
 
-  private get backup2(): PoolLike | null {
-    if (!this.backup2Factory) return null;
-    if (!this.backup2Pool) this.backup2Pool = this.backup2Factory();
-    return this.backup2Pool;
-  }
-
-  private backupIsDown(): boolean {
-    return Date.now() < this.backupDownUntil;
+  /**
+   * Index of the first hop that would answer right now: the first configured
+   * hop whose cooldown has expired, or the LAST configured hop when every hop
+   * is cooling down (the last hop always answers).
+   */
+  private firstAvailableIndex(now: number = Date.now()): number {
+    const index = this.hops.findIndex(
+      hop => hop.factory !== null && now >= hop.downUntil
+    );
+    if (index !== -1) return index;
+    for (let i = this.hops.length - 1; i >= 0; i -= 1) {
+      if (this.hops[i].factory !== null) return i;
+    }
+    return 0;
   }
 
   private recordError(backend: FailoverBackend, error: unknown) {
@@ -203,53 +243,36 @@ export class FailoverPool {
     });
   }
 
-  private markBackupDown(error: unknown) {
-    this.backupDownUntil = Date.now() + this.cooldownMs;
-    this.recordError("backup", error);
+  private markDown(index: number, error: unknown) {
+    const hop = this.hops[index];
+    hop.downUntil = Date.now() + this.cooldownMs;
+    this.recordError(hop.backend, error);
+    const hasNext = this.hops.slice(index + 1).some(next => next.factory !== null);
+    const label = hop.backend === "primary" ? "Primary" : `Standby ${hop.backend}`;
+    const action = hasNext ? "trying the next hop" : "no hop left after it";
     console.warn(
-      `[Database] Backup unreachable, failing over to the second backup for ~${Math.round(
+      `[Database] ${label} unreachable, ${action} for ~${Math.round(
         this.cooldownMs / 1000
       )}s:`,
       error instanceof Error ? error.message : error
     );
-  }
-
-  private markBackupRecovered() {
-    this.backupDownUntil = 0;
-  }
-
-  private primaryIsDown(): boolean {
-    return Date.now() < this.primaryDownUntil;
-  }
-
-  private markPrimaryDown(error: unknown) {
-    this.primaryDownUntil = Date.now() + this.cooldownMs;
-    this.recordError("primary", error);
-    console.warn(
-      `[Database] Primary unreachable, failing over to the backup for ~${Math.round(
-        this.cooldownMs / 1000
-      )}s:`,
-      error instanceof Error ? error.message : error
-    );
-    if (!this.backupActive) {
-      this.backupActive = true;
+    if (index === 0 && !this.failoverActive) {
+      this.failoverActive = true;
       this.onFailover?.();
     }
   }
 
-  private markPrimaryRecovered() {
-    this.primaryDownUntil = 0;
-    if (this.backupActive) {
-      this.backupActive = false;
+  private markUp(index: number) {
+    this.hops[index].downUntil = 0;
+    if (index === 0 && this.failoverActive) {
+      this.failoverActive = false;
       this.onPrimaryRecovered?.();
     }
   }
 
   /** Which backend a query would use right now - reported by /api/health. */
   get activeBackend(): FailoverBackend {
-    if (!this.primaryIsDown()) return "primary";
-    if (!this.backupIsDown() || !this.backup2Factory) return "backup";
-    return "backup2";
+    return this.hops[this.firstAvailableIndex()].backend;
   }
 
   /**
@@ -260,98 +283,76 @@ export class FailoverPool {
    */
   get backendStates(): FailoverBackendState[] {
     const now = Date.now();
-    const stateFor = (
-      backend: FailoverBackend,
-      configured: boolean,
-      downUntil: number
-    ): FailoverBackendState => {
-      const lastError = this.lastErrors.get(backend);
+    return this.hops.map(hop => {
+      const lastError = this.lastErrors.get(hop.backend);
       return {
-        backend,
-        configured,
-        down: now < downUntil,
-        cooldownRemainingMs: Math.max(0, downUntil - now),
+        backend: hop.backend,
+        configured: hop.factory !== null,
+        down: now < hop.downUntil,
+        cooldownRemainingMs: Math.max(0, hop.downUntil - now),
         lastError: lastError?.message ?? null,
         lastErrorAt: lastError?.at ?? null,
       };
-    };
-    return [
-      stateFor("primary", true, this.primaryDownUntil),
-      stateFor("backup", true, this.backupDownUntil),
-      stateFor("backup2", Boolean(this.backup2Factory), this.backupDownUntil),
-    ];
+    });
   }
 
   /**
-   * Runs one operation against the standby chain while the primary is known
-   * down: the backup first (unless its own cooldown is still running), then
-   * the second backup. Without a second backup the backup answers even while
-   * its cooldown runs - two hops must never black-hole availability.
+   * Runs one operation down the chain: from the first available hop, each
+   * transient failure moves on to the next hop, and a non-transient error is
+   * the answer and is thrown straight away.
    */
-  private async onStandby<T>(operation: (pool: PoolLike) => Promise<T>): Promise<T> {
-    if (!this.backupIsDown()) {
+  private async run<T>(operation: (pool: PoolLike) => Promise<T>): Promise<T> {
+    let lastError: unknown;
+    for (let index = this.firstAvailableIndex(); index < this.hops.length; index += 1) {
+      if (!this.hops[index].factory) continue;
       try {
-        const result = await operation(this.backup);
-        this.markBackupRecovered();
+        const result = await operation(this.poolAt(index));
+        this.markUp(index);
         return result;
       } catch (error) {
         if (!isTransientDatabaseError(error)) throw error;
-        this.markBackupDown(error);
-        const standby = this.backup2;
-        if (standby) return operation(standby);
-        throw error;
+        this.markDown(index, error);
+        lastError = error;
       }
     }
-    const standby = this.backup2;
-    // Two hops only: the backup answers even while its own cooldown runs.
-    if (!standby) return operation(this.backup);
-    return operation(standby);
+    // Unreachable while at least the primary hop exists, but keeps the type
+    // honest instead of returning undefined.
+    throw lastError ?? new Error("No database hop is configured.");
   }
 
   async query(text: string, params?: unknown[]): Promise<unknown> {
-    if (this.primaryIsDown()) {
-      return this.onStandby(pool => pool.query(text, params));
-    }
-    try {
-      const result = await this.primary.query(text, params);
-      this.markPrimaryRecovered();
-      return result;
-    } catch (error) {
-      if (!isTransientDatabaseError(error)) throw error;
-      this.markPrimaryDown(error);
-      return this.onStandby(pool => pool.query(text, params));
-    }
+    return this.run(pool => pool.query(text, params));
   }
 
   async connect(): Promise<PoolClientLike> {
-    if (this.primaryIsDown()) {
-      return this.onStandby(pool => pool.connect());
-    }
-    try {
-      const client = await this.primary.connect();
-      this.markPrimaryRecovered();
-      return client;
-    } catch (error) {
-      if (!isTransientDatabaseError(error)) throw error;
-      this.markPrimaryDown(error);
-      return this.onStandby(pool => pool.connect());
-    }
+    return this.run(pool => pool.connect());
   }
 
   async end(): Promise<void> {
-    await Promise.all([
-      this.primary.end(),
-      this.backupPool?.end(),
-      this.backup2Pool?.end(),
-    ]);
+    await Promise.all(
+      this.hops.filter(hop => hop.pool).map(hop => hop.pool?.end())
+    );
   }
 
   on(event: string, listener: (...args: unknown[]) => void): this {
-    this.primary.on(event, listener);
-    this.backupPool?.on(event, listener);
-    this.backup2Pool?.on(event, listener);
+    this.poolListeners.push([event, listener]);
+    for (const hop of this.hops) hop.pool?.on(event, listener);
     return this;
   }
+}
+
+/** Standbys from the legacy single/double-standby options. */
+function legacyHops(options: FailoverPoolOptions): Hop[] {
+  const hops: Hop[] = [];
+  if (options.backup) {
+    hops.push({ backend: "backup", factory: options.backup as unknown as () => PoolLike, pool: null, downUntil: 0 });
+  }
+  hops.push(
+    options.backup2
+      ? { backend: "backup2", factory: options.backup2 as unknown as () => PoolLike, pool: null, downUntil: 0 }
+      : { backend: "backup2", factory: null, pool: null, downUntil: 0 }
+  );
+  return hops;
 }
 
 /** Reads `NOVA_DB_FAILOVER_COOLDOWN_MS`, falling back to the default. */

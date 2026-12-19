@@ -18,6 +18,7 @@
  */
 
 import pg from "pg";
+import { configuredChainUrls } from "./chain";
 import { getActiveBackend, getBackendStates, resolveSsl } from "./core";
 import type { FailoverBackend, FailoverBackendState } from "./failover";
 
@@ -54,18 +55,7 @@ export type DatabaseStatus = {
 
 /** Connection strings for the configured chain, in failover order. */
 function configuredUrls(): Array<{ backend: FailoverBackend; url: string }> {
-  const entries: Array<{ backend: FailoverBackend; url: string | undefined }> = [
-    {
-      backend: "primary",
-      url: process.env.DATABASE_URL?.trim() || process.env.DATABASE_URL_UNPOOLED?.trim(),
-    },
-    { backend: "backup", url: process.env.BACKUP_DATABASE_URL?.trim() },
-    { backend: "backup2", url: process.env.BACKUP2_DATABASE_URL?.trim() },
-  ];
-  return entries.filter(
-    (entry): entry is { backend: FailoverBackend; url: string } =>
-      Boolean(entry.url)
-  );
+  return configuredChainUrls().map(hop => ({ backend: hop.backend, url: hop.url }));
 }
 
 /** The host of a connection string, with no user, password or database name. */

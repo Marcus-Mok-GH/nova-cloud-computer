@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createRequire } from "node:module";
 import { Readable } from "node:stream";
+import { neonAuthBackupBaseUrls } from "../server/_core/neonAuthUrls.js";
 import {
   isSupportBotRequestPath,
   isSupportBotStreamRequestPath,
@@ -192,12 +193,10 @@ export function getNeonAuthBaseUrls() {
   const primary = process.env.NEON_AUTH_BASE_URL?.trim().replace(/\/$/, "");
   if (!primary) return [];
   // Primary first: an expired/402 primary must not leak to the caller when a
-  // backup endpoint is configured. Empty or duplicate entries are ignored, so
-  // the chain stays [primary, backup, second backup] with unique origins.
-  const extras = [
-    process.env.NEON_AUTH_BACKUP_BASE_URL?.trim().replace(/\/$/, ""),
-    process.env.NEON_AUTH_BACKUP2_BASE_URL?.trim().replace(/\/$/, ""),
-  ].filter((url): url is string => Boolean(url) && url !== primary);
+  // backup endpoint is configured. Every NEON_AUTH_BACKUP*_BASE_URL is
+  // appended in order; empty or duplicate entries are ignored, so the chain
+  // stays [primary, backup, backup2, ...] with unique origins.
+  const extras = neonAuthBackupBaseUrls().filter(url => url !== primary);
   const distinct = [...new Set(extras)];
   return distinct.length ? [primary, ...distinct] : [primary];
 }

@@ -5,6 +5,9 @@ const VARS = [
   "NEON_AUTH_BASE_URL",
   "NEON_AUTH_BACKUP_BASE_URL",
   "NEON_AUTH_BACKUP2_BASE_URL",
+  "NEON_AUTH_BACKUP3_BASE_URL",
+  "NEON_AUTH_BACKUP4_BASE_URL",
+  "NEON_AUTH_BACKUP5_BASE_URL",
 ];
 
 describe("getNeonAuthBaseUrls", () => {
@@ -12,14 +15,20 @@ describe("getNeonAuthBaseUrls", () => {
     for (const name of VARS) delete process.env[name];
   });
 
-  it("walks primary -> backup -> second backup", () => {
+  it("walks primary -> backup -> backup2 -> backup3 ...", () => {
     process.env.NEON_AUTH_BASE_URL = "https://p.example";
     process.env.NEON_AUTH_BACKUP_BASE_URL = "https://b.example";
     process.env.NEON_AUTH_BACKUP2_BASE_URL = "https://b2.example";
+    process.env.NEON_AUTH_BACKUP3_BASE_URL = "https://b3.example";
+    process.env.NEON_AUTH_BACKUP4_BASE_URL = "https://b4.example";
+    process.env.NEON_AUTH_BACKUP5_BASE_URL = "https://b5.example";
     expect(getNeonAuthBaseUrls()).toEqual([
       "https://p.example",
       "https://b.example",
       "https://b2.example",
+      "https://b3.example",
+      "https://b4.example",
+      "https://b5.example",
     ]);
   });
 

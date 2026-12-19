@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
+import { configuredChainUrls, configuredStandbyUrls } from "./chain";
 import { FailoverPool, failoverCooldownMsFromEnv, isTransientDatabaseError, type FailoverBackend, type FailoverBackendState } from "./failover";
 import { ensureReconciliationState, reconcileDatabases, verifyReconciliation } from "./reconciliation";
 
@@ -118,10 +119,8 @@ function createPool(connectionString: string): pg.Pool {
 }
 
 export function resolveDirectUrls(): { primary: string | null; backup: string | null } {
-  return {
-    primary: process.env.DATABASE_URL_UNPOOLED?.trim() || process.env.DATABASE_URL?.trim() || null,
-    backup: process.env.BACKUP_DATABASE_URL_UNPOOLED?.trim() || process.env.BACKUP_DATABASE_URL?.trim() || null,
-  };
+  const [primary, backup] = configuredChainUrls();
+  return { primary: primary?.directUrl ?? null, backup: backup?.directUrl ?? null };
 }
 
 function reconciliationEnabled(): boolean {
@@ -178,16 +177,15 @@ export async function getDb(): Promise<Database | null> {
     if (!connectionString) return null;
     try {
       const primaryPool = createPool(connectionString);
-      const backupConnectionString = process.env.BACKUP_DATABASE_URL?.trim();
-      const backup2ConnectionString = process.env.BACKUP2_DATABASE_URL?.trim();
-      const useReconcile = Boolean(backupConnectionString && reconciliationEnabled());
-      _pool = backupConnectionString
+      const standbys = configuredStandbyUrls();
+      const useReconcile = Boolean(standbys.length && reconciliationEnabled());
+      _pool = standbys.length
         ? (new FailoverPool({
             primary: primaryPool,
-            backup: () => createPool(backupConnectionString),
-            ...(backup2ConnectionString
-              ? { backup2: () => createPool(backup2ConnectionString) }
-              : {}),
+            standbys: standbys.map(standby => ({
+              backend: standby.backend as Exclude<FailoverBackend, "primary">,
+              create: () => createPool(standby.url),
+            })),
             cooldownMs: failoverCooldownMsFromEnv(),
             onFailover: useReconcile ? () => scheduleReconciliation("failover") : undefined,
             onPrimaryRecovered: useReconcile ? () => scheduleReconciliation("failback") : undefined,
@@ -228,9 +226,7 @@ export function getActiveBackend(): FailoverBackend {
  * on a request path - reachability itself comes from `dbStatus.ts`.
  */
 export function getBackendStates(): FailoverBackendState[] {
-  const configured: FailoverBackend[] = ["primary"];
-  if (process.env.BACKUP_DATABASE_URL?.trim()) configured.push("backup");
-  if (process.env.BACKUP2_DATABASE_URL?.trim()) configured.push("backup2");
+  const configured = configuredChainUrls().map(hop => hop.backend);
   const live = _pool instanceof FailoverPool ? _pool.backendStates : [];
   return configured.map(backend => {
     const state = live.find(entry => entry.backend === backend);
@@ -269,7 +265,7 @@ export type DatabaseHealth = {
   ok: boolean;
   latencyMs: number;
   error?: string;
-  backend?: "primary" | "backup" | "backup2";
+  backend?: FailoverBackend;
 };
 
 export async function pingDatabase(timeoutMs: number = DEFAULT_CONNECTION_TIMEOUT_MS): Promise<DatabaseHealth> {

@@ -350,27 +350,48 @@ describe("resolveNeonAuthVerificationConfigList", () => {
     ]);
   });
 
-  it("keeps a second backup as a third, distinct candidate", () => {
-    const list = resolveNeonAuthVerificationConfigList(PRIMARY, BACKUP, SECOND);
-    expect(list.map(c => c.baseUrl)).toEqual([PRIMARY, BACKUP, SECOND]);
-    expect(list.map(c => c.issuer)).toEqual([PRIMARY, BACKUP, SECOND]);
+  it("keeps every backup as a distinct candidate, in failover order", () => {
+    const THIRD = "https://third.example";
+    const FOURTH = "https://fourth.example";
+    const list = resolveNeonAuthVerificationConfigList(PRIMARY, [BACKUP, SECOND, THIRD, FOURTH]);
+    expect(list.map(c => c.baseUrl)).toEqual([PRIMARY, BACKUP, SECOND, THIRD, FOURTH]);
+    expect(list.map(c => c.issuer)).toEqual([PRIMARY, BACKUP, SECOND, THIRD, FOURTH]);
   });
 
   it("drops empty and duplicate backup origins, never the primary", () => {
     expect(
-      resolveNeonAuthVerificationConfigList(PRIMARY, PRIMARY, SECOND).map(c => c.baseUrl)
+      resolveNeonAuthVerificationConfigList(PRIMARY, [PRIMARY, SECOND]).map(c => c.baseUrl)
     ).toEqual([PRIMARY, SECOND]);
     expect(
-      resolveNeonAuthVerificationConfigList(PRIMARY, "", undefined).map(c => c.baseUrl)
+      resolveNeonAuthVerificationConfigList(PRIMARY, ["", undefined]).map(c => c.baseUrl)
     ).toEqual([PRIMARY]);
     expect(
-      resolveNeonAuthVerificationConfigList(PRIMARY, BACKUP, BACKUP).map(c => c.baseUrl)
+      resolveNeonAuthVerificationConfigList(PRIMARY, [BACKUP, BACKUP]).map(c => c.baseUrl)
     ).toEqual([PRIMARY, BACKUP]);
     expect(
-      resolveNeonAuthVerificationConfigList(PRIMARY, BACKUP, SECOND + "/").map(
+      resolveNeonAuthVerificationConfigList(PRIMARY, [BACKUP, SECOND + "/"]).map(
         c => c.baseUrl
       )
     ).toEqual([PRIMARY, BACKUP, SECOND]);
+  });
+});
+
+describe("neonAuthBackupBaseUrls", () => {
+  it("reads NEON_AUTH_BACKUP_BASE_URL and every numbered backup, trimmed", async () => {
+    const { neonAuthBackupBaseUrls } = await import("./neonAuthUrls");
+    const env = {
+      NEON_AUTH_BACKUP_BASE_URL: "https://backup.example/",
+      NEON_AUTH_BACKUP2_BASE_URL: "https://backup2.example",
+      NEON_AUTH_BACKUP3_BASE_URL: "  https://backup3.example/  ",
+      NEON_AUTH_BACKUP4_BASE_URL: "https://backup4.example",
+    } as NodeJS.ProcessEnv;
+    expect(neonAuthBackupBaseUrls(env)).toEqual([
+      "https://backup.example",
+      "https://backup2.example",
+      "https://backup3.example",
+      "https://backup4.example",
+    ]);
+    expect(neonAuthBackupBaseUrls({} as NodeJS.ProcessEnv)).toEqual([]);
   });
 });
 

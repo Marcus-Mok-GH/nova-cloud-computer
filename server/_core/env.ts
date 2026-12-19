@@ -1,3 +1,5 @@
+import { neonAuthBackupBaseUrls } from "./neonAuthUrls";
+
 type NeonAuthVerificationOverrides = {
   issuer?: string;
   audience?: string;
@@ -12,8 +14,7 @@ type NeonAuthVerificationOverrides = {
  */
 export function resolveNeonAuthVerificationConfigList(
   primaryBaseUrl: string | undefined,
-  backupBaseUrl: string | undefined = undefined,
-  secondBackupBaseUrl: string | undefined = undefined,
+  backupBaseUrls: readonly (string | undefined)[] = [],
   overrides: NeonAuthVerificationOverrides = {},
 ): ReturnType<typeof resolveNeonAuthVerificationConfig>[] {
   const primary = resolveNeonAuthVerificationConfig(primaryBaseUrl, overrides);
@@ -22,7 +23,7 @@ export function resolveNeonAuthVerificationConfigList(
   // Keep the primary first so normal traffic validates with the primary
   // issuer; each backup remains a separate verification candidate for
   // failover signups (deduplicated, primary excluded).
-  const extras = [backupBaseUrl, secondBackupBaseUrl]
+  const extras = backupBaseUrls
     .map(url => url?.trim().replace(/\/$/, "") ?? "")
     .filter((url, index, all) => Boolean(url) && url !== normalizedPrimary && all.indexOf(url) === index);
   if (!extras.length) return [primary];
@@ -62,8 +63,7 @@ const neonAuthVerification = resolveNeonAuthVerificationConfig(process.env.NEON_
 
 const neonAuthVerificationList = resolveNeonAuthVerificationConfigList(
   process.env.NEON_AUTH_BASE_URL,
-  process.env.NEON_AUTH_BACKUP_BASE_URL,
-  process.env.NEON_AUTH_BACKUP2_BASE_URL,
+  neonAuthBackupBaseUrls(),
   {
     issuer: process.env.NEON_AUTH_ISSUER,
     audience: process.env.NEON_AUTH_AUDIENCE,
@@ -221,6 +221,8 @@ export const ENV = {
   neonAuthBaseUrl: neonAuthVerification.baseUrl,
   neonAuthBackupBaseUrl: process.env.NEON_AUTH_BACKUP_BASE_URL?.trim().replace(/\/$/, "") ?? "",
   neonAuthBackup2BaseUrl: process.env.NEON_AUTH_BACKUP2_BASE_URL?.trim().replace(/\/$/, "") ?? "",
+  /** Every configured standby Neon Auth endpoint, in failover order. */
+  neonAuthBackupBaseUrls: neonAuthBackupBaseUrls(),
   neonAuthIssuer: neonAuthVerification.issuer,
   neonAuthAudience: neonAuthVerification.audience,
   neonAuthJwksUrl: neonAuthVerification.jwksUrl,

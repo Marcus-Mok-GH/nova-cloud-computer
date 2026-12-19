@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
-# Bootstraps logical replication from the primary Postgres (DATABASE_URL) to a
-# standby (BACKUP_DATABASE_URL) for Nova database failover. Idempotent:
-# re-running skips objects that already exist. See docs/database-failover.md.
+# Bootstraps logical replication from the primary Postgres (DATABASE_URL) to
+# one or more standbys for Nova database failover. Idempotent: re-running skips
+# objects that already exist. See docs/database-failover.md.
+#
+# Usage:
+#   DATABASE_URL=<primary direct URL> \
+#   BACKUP_DATABASE_URL=<standby 1> [BACKUP2_DATABASE_URL=<standby 2> ...] \
+#   scripts/setup-db-replication.sh [NUMBER ...]
+#
+#   scripts/setup-db-replication.sh            # every configured BACKUP*_DATABASE_URL
+#   scripts/setup-db-replication.sh 3 4        # only BACKUP3_DATABASE_URL and BACKUP4_DATABASE_URL
+#
+# Naming: standby 1 is `nova_backup` (slot `nova_backup_slot`, subscription
+# `nova_backup_sub`); standby N (N >= 2) is `nova_backupN`. All standbys share
+# one publication on the primary (`nova_backup_pub`) and each has its own slot.
 set -euo pipefail
 
 PUBLICATION="nova_backup_pub"
-SLOT="nova_backup_slot"
-SUBSCRIPTION="nova_backup_sub"
+MAX_STANDBY=9
 
 require_tool() { command -v "$1" >/dev/null 2>&1 || { echo "missing required tool: $1" >&2; exit 1; }; }
 require_tool psql
@@ -14,11 +25,33 @@ require_tool pg_dump
 require_tool pg_isready
 
 : "${DATABASE_URL:?set DATABASE_URL to the primary direct (un-pooled) connection string}"
-: "${BACKUP_DATABASE_URL:?set BACKUP_DATABASE_URL to the standby connection string}"
+
+standby_url_var() { if [ "$1" -eq 1 ]; then echo "BACKUP_DATABASE_URL"; else echo "BACKUP${1}_DATABASE_URL"; fi; }
+standby_direct_var() { if [ "$1" -eq 1 ]; then echo "BACKUP_DATABASE_URL_UNPOOLED"; else echo "BACKUP${1}_DATABASE_URL_UNPOOLED"; fi; }
+standby_name() { if [ "$1" -eq 1 ]; then echo "nova_backup"; else echo "nova_backup$1"; fi; }
+
+# Which standbys to set up: the arguments, or every configured one.
+numbers=()
+if [ "$#" -gt 0 ]; then
+  numbers=("$@")
+else
+  for n in $(seq 1 "$MAX_STANDBY"); do
+    var="$(standby_url_var "$n")"
+    if [ -n "${!var:-}" ]; then numbers+=("$n"); fi
+  done
+fi
+if [ "${#numbers[@]}" -eq 0 ]; then
+  echo "No standbys configured. Set BACKUP_DATABASE_URL (and optionally BACKUP2..BACKUP9_DATABASE_URL)." >&2
+  exit 1
+fi
 
 echo "==> Checking connectivity"
 pg_isready -d "$DATABASE_URL" >/dev/null
-pg_isready -d "$BACKUP_DATABASE_URL" >/dev/null
+for n in "${numbers[@]}"; do
+  var="$(standby_url_var "$n")"
+  : "${!var:?set $var to the standby connection string}"
+  pg_isready -d "${!var}" >/dev/null
+done
 
 echo "==> Enabling logical replication on the primary (project-owner connection required)"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET wal_level = logical;" || {
@@ -28,38 +61,49 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET wal_level = logical
 # Neon applies wal_level changes without a restart; the publication check below
 # fails loudly if it has not taken effect yet.
 
-echo "==> Creating publication $PUBLICATION on the primary"
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_publication WHERE pubname = '$PUBLICATION'" | grep -q "^1$" || psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE PUBLICATION $PUBLICATION FOR ALL TABLES"
+echo "==> Ensuring publication $PUBLICATION on the primary"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_publication WHERE pubname = '$PUBLICATION'" | grep -q "^1$" \
+  || psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE PUBLICATION $PUBLICATION FOR ALL TABLES"
 
-echo "==> Creating replication slot $SLOT on the primary"
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_replication_slots WHERE slot_name = '$SLOT'" | grep -q "^1$" || psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT pg_create_logical_replication_slot('$SLOT', 'pgoutput')"
+for n in "${numbers[@]}"; do
+  URL_VAR="$(standby_url_var "$n")"
+  URL="${!URL_VAR}"
+  NAME="$(standby_name "$n")"
+  SLOT="${NAME}_slot"
+  SUB="${NAME}_sub"
 
-echo "==> Applying schema to the standby (data copy happens via the subscription)"
-pg_dump --schema-only --no-owner --no-privileges "$DATABASE_URL" | grep -v -E "^(CREATE|ALTER|DROP) (PUBLICATION|SUBSCRIPTION)" | psql "$BACKUP_DATABASE_URL" -v ON_ERROR_STOP=1 -q
+  echo
+  echo "==> Standby $n ($NAME)"
 
-echo "==> Creating subscription $SUBSCRIPTION on the standby"
-psql "$BACKUP_DATABASE_URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_subscription WHERE subname = '$SUBSCRIPTION'" | grep -q "^1$" || psql "$BACKUP_DATABASE_URL" -v PRIMARY_URL="$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE SUBSCRIPTION $SUBSCRIPTION CONNECTION :'PRIMARY_URL' PUBLICATION $PUBLICATION WITH (create_slot = false, slot_name = '$SLOT')"
+  echo "--> Ensuring replication slot $SLOT on the primary"
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_replication_slots WHERE slot_name = '$SLOT'" | grep -q "^1$" \
+    || psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT pg_create_logical_replication_slot('$SLOT', 'pgoutput')"
 
-echo "==> Verifying subscription state"
-psql "$BACKUP_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT subname, subenabled FROM pg_subscription WHERE subname = '$SUBSCRIPTION'"
+  echo "--> Applying schema to the standby (the initial data copy happens via the subscription)"
+  pg_dump --schema-only --no-owner --no-privileges "$DATABASE_URL" \
+    | grep -v -E "^(CREATE|ALTER|DROP) (PUBLICATION|SUBSCRIPTION)" \
+    | psql "$URL" -v ON_ERROR_STOP=1 -q
 
-echo "Done. Set BACKUP_DATABASE_URL in the Vercel project and redeploy."
-echo "Note: run future schema migrations against the standby too; DDL does not replicate."
+  echo "--> Ensuring subscription $SUB on the standby"
+  psql "$URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_subscription WHERE subname = '$SUB'" | grep -q "^1$" \
+    || psql "$URL" -v PRIMARY_URL="$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE SUBSCRIPTION $SUB CONNECTION :'PRIMARY_URL' PUBLICATION $PUBLICATION WITH (create_slot = false, slot_name = '$SLOT', application_name = '$SUB')"
+  # A subscription that was disabled (or whose worker stopped) is re-enabled.
+  psql "$URL" -v ON_ERROR_STOP=1 -c "ALTER SUBSCRIPTION $SUB ENABLE" >/dev/null
 
-echo "==> Creating publication $PUBLICATION on the primary"
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_publication WHERE pubname = '$PUBLICATION'" | grep -q "^1$" || psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE PUBLICATION $PUBLICATION FOR ALL TABLES"
+  echo "--> Verifying $SUB (waiting up to 120s for the initial copy to finish)"
+  for _ in $(seq 1 60); do
+    STATE="$(psql "$URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT subenabled || '|' || coalesce(received_lsn::text, 'null') FROM pg_subscription LEFT JOIN pg_stat_subscription ON subid = oid WHERE subname = '$SUB'")"
+    if [ "${STATE##*|}" != "null" ]; then break; fi
+    sleep 2
+  done
+  psql "$URL" -v ON_ERROR_STOP=1 -c "SELECT subname, subenabled, received_lsn, last_msg_receipt_time FROM pg_subscription LEFT JOIN pg_stat_subscription ON subid = oid WHERE subname = '$SUB'"
+done
 
-echo "==> Creating replication slot $SLOT on the primary"
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_replication_slots WHERE slot_name = '$SLOT'" | grep -q "^1$" || psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT pg_create_logical_replication_slot('$SLOT', 'pgoutput')"
+echo
+echo "==> Replication state on the primary"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT application_name, state, sent_lsn, replay_lsn FROM pg_stat_replication ORDER BY application_name"
 
-echo "==> Applying schema to the standby (data copy happens via the subscription)"
-pg_dump --schema-only --no-owner --no-privileges "$DATABASE_URL" | grep -v -E "^(CREATE|ALTER|DROP) (PUBLICATION|SUBSCRIPTION)" | psql "$BACKUP_DATABASE_URL" -v ON_ERROR_STOP=1 -q
-
-echo "==> Creating subscription $SUBSCRIPTION on the standby"
-psql "$BACKUP_DATABASE_URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_subscription WHERE subname = '$SUBSCRIPTION'" | grep -q "^1$" || psql "$BACKUP_DATABASE_URL" -v PRIMARY_URL="$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE SUBSCRIPTION $SUBSCRIPTION CONNECTION :'PRIMARY_URL' PUBLICATION $PUBLICATION WITH (create_slot = false, slot_name = '$SLOT')"
-
-echo "==> Verifying subscription state"
-psql "$BACKUP_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT subname, subenabled FROM pg_subscription WHERE subname = '$SUBSCRIPTION'"
-
-echo "Done. Set BACKUP_DATABASE_URL in the Vercel project and redeploy."
-echo "Note: run future schema migrations against the standby too; DDL does not replicate."
+echo
+echo "Done. Set the matching BACKUP*_DATABASE_URL variables in the Vercel project (Production) and redeploy."
+echo "Note: run future schema migrations against every standby too; DDL does not replicate."
+echo "Run scripts/verify-db-sync.sh to compare every standby with the primary."

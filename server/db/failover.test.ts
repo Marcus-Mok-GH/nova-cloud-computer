@@ -371,3 +371,194 @@ describe("failoverCooldownMsFromEnv", () => {
     expect(failoverCooldownMsFromEnv()).toBe(5000);
   });
 });
+
+describe("FailoverPool with a long standby chain (BACKUP..BACKUP5)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-06T12:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const chain = (pools: ReturnType<typeof makePool>[]) =>
+    pools.slice(1).map((pool, index) => ({
+      backend: index === 0 ? ("backup" as const) : (`backup${index + 1}` as const),
+      create: () => pool,
+    }));
+
+  it("walks the whole chain when every earlier hop fails transiently", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const standbys = [1, 2, 3, 4].map(() =>
+      makePool({ query: vi.fn().mockRejectedValue(transientError()) })
+    );
+    const last = makePool();
+    const pools = [primary, ...standbys, last];
+    const pool = new FailoverPool({ primary, standbys: chain(pools), cooldownMs: 60_000 });
+
+    const result = await pool.query("select 1");
+
+    expect(result).toEqual({ rows: [{ ok: 1 }] });
+    for (const standby of [...standbys, last]) expect(standby.query).toHaveBeenCalledTimes(1);
+    expect(pool.activeBackend).toBe("backup5");
+  });
+
+  it("reports one state per hop, with the cooldown and error of every failed hop", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup2 = makePool();
+    const pool = new FailoverPool({
+      primary,
+      standbys: [
+        { backend: "backup", create: () => backup },
+        { backend: "backup2", create: () => backup2 },
+      ],
+      cooldownMs: 60_000,
+    });
+
+    await pool.query("select 1");
+    const states = pool.backendStates;
+
+    expect(states.map(state => state.backend)).toEqual(["primary", "backup", "backup2"]);
+    expect(states.every(state => state.configured)).toBe(true);
+    expect(states[0]).toMatchObject({ down: true, cooldownRemainingMs: 60_000, lastError: "connection reset" });
+    expect(states[1]).toMatchObject({ down: true, cooldownRemainingMs: 60_000, lastError: "connection reset" });
+    expect(states[2]).toMatchObject({ down: false, cooldownRemainingMs: 0, lastError: null });
+  });
+
+  it("skips every cooling hop and only probes the primary again after the cooldown", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup2 = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup3 = makePool();
+    const pool = new FailoverPool({
+      primary,
+      standbys: [
+        { backend: "backup", create: () => backup },
+        { backend: "backup2", create: () => backup2 },
+        { backend: "backup3", create: () => backup3 },
+      ],
+      cooldownMs: 60_000,
+    });
+
+    await pool.query("select 1");
+    await pool.query("select 2");
+    // Primary, backup and backup2 each failed once; backup3 answers both.
+    expect(backup.query).toHaveBeenCalledTimes(1);
+    expect(backup2.query).toHaveBeenCalledTimes(1);
+    expect(backup3.query).toHaveBeenCalledTimes(2);
+    expect(pool.activeBackend).toBe("backup3");
+
+    vi.advanceTimersByTime(60_001);
+    primary.query.mockResolvedValue({ rows: [{ ok: 1 }] });
+    const result = await pool.query("select 3");
+    expect(result).toEqual({ rows: [{ ok: 1 }] });
+    expect(pool.activeBackend).toBe("primary");
+    expect(backup3.query).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets the last hop answer even while its own cooldown runs", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup2 = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const pool = new FailoverPool({
+      primary,
+      standbys: [
+        { backend: "backup", create: () => backup },
+        { backend: "backup2", create: () => backup2 },
+      ],
+      cooldownMs: 60_000,
+    });
+
+    await expect(pool.query("select 1")).rejects.toThrow("connection reset");
+    await expect(pool.query("select 2")).rejects.toThrow("connection reset");
+    // Two cooling standbys: the last one is the only hop left to try.
+    expect(backup2.query).toHaveBeenCalledTimes(2);
+  });
+
+  it("creates each standby pool lazily, only once the hop is actually needed", async () => {
+    const primary = makePool();
+    const factories = [vi.fn(() => makePool()), vi.fn(() => makePool()), vi.fn(() => makePool())];
+    const pool = new FailoverPool({
+      primary,
+      standbys: factories.map((create, index) => ({
+        backend: index === 0 ? ("backup" as const) : (`backup${index + 1}` as const),
+        create,
+      })),
+      cooldownMs: 60_000,
+    });
+
+    await pool.query("select 1");
+    for (const factory of factories) expect(factory).not.toHaveBeenCalled();
+  });
+
+  it("drains every created pool on end(), never the ones that were never created", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValueOnce(transientError()) });
+    const backup = makePool({ query: vi.fn().mockRejectedValueOnce(transientError()) });
+    const backup2 = makePool();
+    const never = makePool();
+    const pool = new FailoverPool({
+      primary,
+      standbys: [
+        { backend: "backup", create: () => backup },
+        { backend: "backup2", create: () => backup2 },
+        { backend: "backup3", create: () => never },
+      ],
+      cooldownMs: 60_000,
+    });
+    await pool.query("select 1");
+    await pool.end();
+
+    expect(primary.end).toHaveBeenCalledTimes(1);
+    expect(backup.end).toHaveBeenCalledTimes(1);
+    expect(backup2.end).toHaveBeenCalledTimes(1);
+    expect(never.end).not.toHaveBeenCalled();
+  });
+
+  it("never fails over on a non-transient error from a standby", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool({ query: vi.fn().mockRejectedValue(integrityError()) });
+    const backup2 = makePool();
+    const pool = new FailoverPool({
+      primary,
+      standbys: [
+        { backend: "backup", create: () => backup },
+        { backend: "backup2", create: () => backup2 },
+      ],
+      cooldownMs: 60_000,
+    });
+
+    await expect(pool.query("insert ...")).rejects.toMatchObject({ code: "23505" });
+    expect(backup2.query).not.toHaveBeenCalled();
+  });
+
+  it("fires onFailover once and onPrimaryRecovered once across a full outage and recovery", async () => {
+    const onFailover = vi.fn();
+    const onPrimaryRecovered = vi.fn();
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup2 = makePool();
+    const pool = new FailoverPool({
+      primary,
+      standbys: [
+        { backend: "backup", create: () => backup },
+        { backend: "backup2", create: () => backup2 },
+      ],
+      cooldownMs: 60_000,
+      onFailover,
+      onPrimaryRecovered,
+    });
+
+    await pool.query("select 1");
+    await pool.query("select 2");
+    expect(onFailover).toHaveBeenCalledTimes(1);
+    expect(onPrimaryRecovered).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(60_001);
+    primary.query.mockResolvedValue({ rows: [{ ok: 1 }] });
+    await pool.query("select 3");
+    expect(onPrimaryRecovered).toHaveBeenCalledTimes(1);
+    expect(onFailover).toHaveBeenCalledTimes(1);
+  });
+});

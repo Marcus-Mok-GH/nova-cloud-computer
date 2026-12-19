@@ -21,6 +21,7 @@ vi.mock("drizzle-orm/node-postgres", () => ({ drizzle: drizzleMock }));
 
 import {
   closeDatabase,
+  getBackendStates,
   getDatabasePool,
   getDb,
   isTransientDatabaseError,
@@ -37,6 +38,10 @@ const envKeys = [
   "NOVA_DB_CONNECT_TIMEOUT_MS",
   "NOVA_DB_STATEMENT_TIMEOUT_MS",
   "BACKUP_DATABASE_URL",
+  "BACKUP2_DATABASE_URL",
+  "BACKUP3_DATABASE_URL",
+  "BACKUP4_DATABASE_URL",
+  "BACKUP5_DATABASE_URL",
   "NOVA_DB_FAILOVER_COOLDOWN_MS",
   "VERCEL",
 ] as const;
@@ -93,6 +98,34 @@ describe("Postgres connection pool", () => {
   it("does not create a pool when no database URL is configured", async () => {
     await expect(getDb()).resolves.toBeNull();
     expect(poolConstructor).not.toHaveBeenCalled();
+  });
+
+  it("reports every configured BACKUP*_DATABASE_URL hop, in order", async () => {
+    process.env.DATABASE_URL = "postgres://pooler.example/nova";
+    process.env.BACKUP_DATABASE_URL = "postgres://backup.example/nova";
+    process.env.BACKUP2_DATABASE_URL = "postgres://backup2.example/nova";
+    process.env.BACKUP3_DATABASE_URL = "postgres://backup3.example/nova";
+    process.env.BACKUP4_DATABASE_URL = "postgres://backup4.example/nova";
+    process.env.BACKUP5_DATABASE_URL = "postgres://backup5.example/nova";
+
+    await getDb();
+
+    expect(getBackendStates().map(state => state.backend)).toEqual([
+      "primary",
+      "backup",
+      "backup2",
+      "backup3",
+      "backup4",
+      "backup5",
+    ]);
+    // Only the primary pool exists until a failover actually needs a standby.
+    expect(poolConstructor).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports just the primary when no standby is configured", async () => {
+    process.env.DATABASE_URL = "postgres://pooler.example/nova";
+    await getDb();
+    expect(getBackendStates().map(state => state.backend)).toEqual(["primary"]);
   });
 
   it("probes Postgres and releases its checked-out client", async () => {

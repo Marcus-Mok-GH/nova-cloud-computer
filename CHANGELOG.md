@@ -1,3 +1,20 @@
+2026-12-17 - feat(db): fail over across a chain of backup databases
+
+The failover pool now walks a whole chain of standbys instead of a fixed
+primary -> backup -> backup2: `BACKUP_DATABASE_URL` plus `BACKUP2_DATABASE_URL`
+through `BACKUP9_DATABASE_URL` (each with an optional `_UNPOOLED` twin) are
+read by the new `server/db/chain.ts`, and `/api/health` and the admin console
+name the hop that answered (`backup`, `backup2`, ... `backup9`). Every hop has
+its own cooldown, a cooling hop is skipped, and the last configured hop keeps
+answering, so a chain of any length never black-holes availability. The Neon
+Auth proxy and the JWKS verifier follow the same order through
+`NEON_AUTH_BACKUP_BASE_URL` and `NEON_AUTH_BACKUP2..9_BASE_URL`. The old
+`backup`/`backup2` constructor options remain as sugar for `standbys`.
+`scripts/setup-db-replication.sh` now bootstraps every configured standby
+(per-standby slot and subscription, `nova_backup`, `nova_backup2`, ...), and
+the new `scripts/verify-db-sync.sh` compares every standby's row counts and
+migration ledger with the primary and reports replication lag.
+
 2026-12-06 - fix(admin): make the admin console usable at phone width
 
 Measured at 390/360/320px, three rows of the admin console were wider than a

@@ -40,10 +40,10 @@ describe("shared model catalogue - effort options", () => {
     expect(modelIsUnlocked("pro", "pro")).toBe(true);
   });
 
-  it("pins Nova Lite to its own Pollinations model", () => {
+  it("pins Nova Lite to OpenAI GPT-6 Luna", () => {
     const lite = getChatModelById(FREE_CHAT_MODEL_ID)!;
     expect(lite.tier).toBe("free");
-    expect(lite.upstreamModel).toBe("community/YoannDev90/vercel-nemotron-3.5-lightning:free");
+    expect(lite.upstreamModel).toBe("openai/gpt-6-luna");
   });
 
   it("offers every effort mode on every reasoning-capable model", () => {

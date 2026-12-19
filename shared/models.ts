@@ -85,9 +85,10 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     label: "Nova Lite",
     description: "Nova's built-in model - fast, free for everyone.",
     tier: "free",
-    // The free tier pins its own Pollinations model id; the gateway still
-    // keeps its primary -> fallback chain behind it as the safety net.
-    upstreamModel: "community/YoannDev90/vercel-nemotron-3.5-lightning:free",
+    // Nova Lite uses the requested OpenAI GPT-6 Luna upstream model; the
+    // gateway still keeps its primary -> fallback chain behind it as the
+    // safety net.
+    upstreamModel: "openai/gpt-6-luna",
     efforts: NOVA_EFFORTS,
   },
   {

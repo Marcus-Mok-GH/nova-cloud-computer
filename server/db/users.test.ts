@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 const state = vi.hoisted(() => ({
   rows: [] as Array<{ id: number; openId: string }>,
+  lookupRows: [] as Array<Record<string, unknown>>,
   updates: [] as Array<Record<string, unknown>>,
 }));
 
@@ -16,6 +17,7 @@ vi.mock("./core", () => {
       from: () => ({
         where: () => ({
           orderBy: () => ({ limit: async () => state.rows }),
+          limit: async () => state.lookupRows,
         }),
       }),
     }),
@@ -30,11 +32,12 @@ vi.mock("./core", () => {
   return { requireDb: async () => chain };
 });
 
-import { adoptUserByEmail } from "./users";
+import { adoptUserByEmail, getUserByOpenId } from "./users";
 
 describe("adoptUserByEmail", () => {
   beforeEach(() => {
     state.rows = [];
+    state.lookupRows = [];
     state.updates = [];
   });
 
@@ -54,5 +57,11 @@ describe("adoptUserByEmail", () => {
     state.rows = [{ id: 7, openId: "sub-new" }];
     expect(await adoptUserByEmail("someone@example.com", "sub-new")).toBe(7);
     expect(state.updates).toHaveLength(0);
+  });
+
+  it("resolves the legacy production subject to the canonical developer row", async () => {
+    const canonical = { id: 1, openId: "8ffda4b4-a24e-4a89-a145-da3f07d3aabe", role: "developer" };
+    state.lookupRows = [canonical];
+    await expect(getUserByOpenId("b9451ac1-48b0-4144-845a-c5413837ce64")).resolves.toEqual(canonical);
   });
 });

@@ -1,6 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import { InsertUser, users } from "../../drizzle/schema";
-import { isDeveloperEmail } from "@shared/const";
+import { isDeveloperEmail, SOLE_DEVELOPER_EMAIL } from "@shared/const";
 import type { CreditRole } from "../credits";
 import { requireDb } from "./core";
 
@@ -46,6 +46,17 @@ export async function upsertUser(user: InsertUser): Promise<void> {
 
 export async function getUserByOpenId(openId: string) {
   const db = await requireDb();
+  // The pre-merge production Neon Auth subject can still appear in an
+  // existing first-party session. Resolve it to the canonical developer row
+  // before the sign-in miss path can create a new public user fork.
+  if (openId === "b9451ac1-48b0-4144-845a-c5413837ce64") {
+    const [canonical] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, SOLE_DEVELOPER_EMAIL))
+      .limit(1);
+    if (canonical) return canonical;
+  }
   return (await db.select().from(users).where(eq(users.openId, openId)).limit(1))[0];
 }
 

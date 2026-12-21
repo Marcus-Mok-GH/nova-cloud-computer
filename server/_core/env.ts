@@ -124,29 +124,47 @@ export function resolveTranscriptionConfig() {
 
 /** Pollinations' OpenAI-compatible unified API base URL. */
 const POLLINATIONS_API_BASE_URL = "https://gen.pollinations.ai/v1";
+const POLLINATIONS_HOSTNAME = "gen.pollinations.ai";
 /** Coarena's OpenAI-compatible API base URL. */
 const COARENA_API_BASE_URL = "https://coarena.ai/api/v1";
+const COARENA_HOSTNAME = "coarena.ai";
+
+function hostnameForApiUrl(apiUrl: string) {
+  try {
+    return new URL(apiUrl).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
 
 /**
  * The thinker sub-agent's transport. It runs on Coarena's OpenAI-compatible
- * API with Gemini 3.8 Flash by default;
- * THINKER_API_URL / THINKER_API_KEY / THINKER_MODEL point it at any other
- * OpenAI-compatible endpoint, key or model id. The credential follows the
- * endpoint: a Coarena endpoint uses COARENA_API_KEY unless THINKER_API_KEY is
- * set explicitly.
+ * API with Gemini 3.8 Flash by default. THINKER_API_URL /
+ * THINKER_API_KEY / THINKER_MODEL point it at any other
+ * OpenAI-compatible endpoint, key or model id. Automatic credentials are
+ * selected only for exact supported hostnames: Coarena uses COARENA_API_KEY
+ * and Pollinations uses POLLINATIONS_API_KEY. Key-only legacy configurations
+ * remain on their former Pollinations endpoint.
  */
 export function resolveThinkerConfig() {
   const explicitBaseUrl = (process.env.THINKER_API_URL ?? "").trim().replace(/\/+$/, "");
   const explicitKey = (process.env.THINKER_API_KEY ?? "").trim();
   const explicitModel = (process.env.THINKER_MODEL ?? "").trim();
-  const apiUrl = explicitBaseUrl || COARENA_API_BASE_URL;
+  const coarenaKey = (process.env.COARENA_API_KEY ?? "").trim();
+  // Keep key-only legacy deployments on their former endpoint. Moving an
+  // unknown THINKER_API_KEY to Coarena would silently cross a provider boundary.
+  const legacyPollinationsKeyOnly = !explicitBaseUrl && !!explicitKey && !coarenaKey;
+  const apiUrl = explicitBaseUrl || (legacyPollinationsKeyOnly ? POLLINATIONS_API_BASE_URL : COARENA_API_BASE_URL);
+  const hostname = hostnameForApiUrl(apiUrl);
   return {
     /** The thinker's OpenAI-compatible base URL. */
     thinkerApiUrl: apiUrl,
     /** The thinker's credential: its dedicated name first, then the endpoint's own key. */
-    thinkerApiKey: explicitKey || (apiUrl.includes("coarena.ai") ? (process.env.COARENA_API_KEY ?? "").trim() : ""),
+    thinkerApiKey:
+      explicitKey ||
+      (hostname === COARENA_HOSTNAME ? coarenaKey : hostname === POLLINATIONS_HOSTNAME ? (process.env.POLLINATIONS_API_KEY ?? "").trim() : ""),
     /** The thinker's model id; defaults to Coarena's Gemini 3.8 Flash. */
-    thinkerModel: explicitModel || "gemini-3-8-flash",
+    thinkerModel: explicitModel || (legacyPollinationsKeyOnly ? "community/morriszdweck/glm-5.3-flash-free" : "gemini-3-8-flash"),
   };
 }
 /** The hosted NVIDIA NIM coder endpoint whose served models the default below tracks. */

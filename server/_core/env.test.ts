@@ -396,7 +396,7 @@ describe("neonAuthBackupBaseUrls", () => {
 });
 
 describe("resolveThinkerConfig", () => {
-  const names = ["THINKER_API_URL", "THINKER_API_KEY", "THINKER_MODEL", "POLLINATIONS_API_KEY"] as const;
+  const names = ["THINKER_API_URL", "THINKER_API_KEY", "THINKER_MODEL", "COARENA_API_KEY", "POLLINATIONS_API_KEY"] as const;
   const saved = Object.fromEntries(names.map((name) => [name, process.env[name]])) as Record<string, string | undefined>;
 
   beforeEach(() => {
@@ -410,12 +410,12 @@ describe("resolveThinkerConfig", () => {
     }
   });
 
-  it("defaults to Pollinations' unified API with the community reasoning model", () => {
-    process.env.POLLINATIONS_API_KEY = "sk-poll";
+  it("defaults to Coarena with Gemini 3.8 Flash", () => {
+    process.env.COARENA_API_KEY = "ca-" + "c".repeat(40);
     expect(resolveThinkerConfig()).toEqual({
-      thinkerApiUrl: "https://gen.pollinations.ai/v1",
-      thinkerApiKey: "sk-poll",
-      thinkerModel: "community/morriszdweck/glm-5.3-flash-free",
+      thinkerApiUrl: "https://coarena.ai/api/v1",
+      thinkerApiKey: "ca-" + "c".repeat(40),
+      thinkerModel: "gemini-3-8-flash",
     });
   });
 
@@ -430,9 +430,36 @@ describe("resolveThinkerConfig", () => {
     });
   });
 
-  it("sends no credential to a non-Pollinations endpoint unless one is named", () => {
+  it("preserves the Pollinations credential for an explicit Pollinations endpoint", () => {
+    process.env.THINKER_API_URL = "https://gen.pollinations.ai/v1";
+    process.env.POLLINATIONS_API_KEY = "sk-pollinations";
+    process.env.THINKER_MODEL = "community/reasoning-model";
+    expect(resolveThinkerConfig()).toEqual({
+      thinkerApiUrl: "https://gen.pollinations.ai/v1",
+      thinkerApiKey: "sk-pollinations",
+      thinkerModel: "community/reasoning-model",
+    });
+  });
+
+  it("keeps key-only legacy thinker deployments on Pollinations", () => {
+    process.env.THINKER_API_KEY = "sk-legacy-thinker";
+    process.env.COARENA_API_KEY = "ca-" + "c".repeat(40);
+    expect(resolveThinkerConfig()).toEqual({
+      thinkerApiUrl: "https://gen.pollinations.ai/v1",
+      thinkerApiKey: "sk-legacy-thinker",
+      thinkerModel: "community/morriszdweck/glm-5.3-flash-free",
+    });
+  });
+
+  it("sends no Coarena credential to a non-Coarena endpoint unless one is named", () => {
     process.env.THINKER_API_URL = "https://thinker.example.com/v1";
-    process.env.POLLINATIONS_API_KEY = "sk-poll";
+    process.env.COARENA_API_KEY = "ca-" + "c".repeat(40);
+    expect(resolveThinkerConfig().thinkerApiKey).toBe("");
+  });
+
+  it("does not select the Coarena credential from a hostname substring", () => {
+    process.env.THINKER_API_URL = "https://proxy.example/coarena.ai/v1";
+    process.env.COARENA_API_KEY = "ca-" + "c".repeat(40);
     expect(resolveThinkerConfig().thinkerApiKey).toBe("");
   });
 });

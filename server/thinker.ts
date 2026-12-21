@@ -1,8 +1,7 @@
 /** Nova's thinking specialist delegate.
  *
- * The heavy lifting is done by a reasoning model served through Pollinations'
- * unified API (https://gen.pollinations.ai) - an OpenAI-compatible endpoint,
- * so the shared specialist transport below is used with the thinker's own
+ * The heavy lifting is done by Gemini 3.8 Flash served through Coarena's
+ * OpenAI-compatible endpoint, so the shared specialist transport below is used with the thinker's own
  * base URL, credential and model id (see `resolveThinkerConfig`). The calling
  * agent - Nova's main model - is a fast supervisor that routes and verifies;
  * when a problem needs sustained reasoning rather than lookup or computation
@@ -44,7 +43,7 @@ export type ThinkerResult = {
  * @param context Optional supporting material - the code, data, constraints,
  *   prior reasoning or conversation state the question depends on.
  * Rejects when the task is empty or the thinker's provider is not configured
- * (the operator must set POLLINATIONS_API_KEY).
+ * (the operator must set COARENA_API_KEY or the explicit THINKER_* overrides).
  */
 export async function runThinkerTask(
   question: string,

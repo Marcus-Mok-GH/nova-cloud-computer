@@ -2,8 +2,8 @@
  * OpenAI-compatible chat client for Nova's specialist sub-agents.
  *
  * The transport speaks plain OpenAI chat completions, so any compatible
- * provider can serve a specialist. The thinker runs on Pollinations' unified
- * API with its own base URL, credential and model (see
+ * provider can serve a specialist. The thinker runs on Coarena's Gemini 3.8
+ * Flash with its own base URL, credential and model (see
  * `resolveThinkerConfig`); personal agents use the shared NVIDIA NIM defaults;
  * and the coder (Nova's editor) passes its own endpoint and key - Pollinations'
  * unified API by default. Nova's own model is served by its built-in AI

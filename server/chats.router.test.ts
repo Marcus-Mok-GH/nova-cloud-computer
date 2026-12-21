@@ -103,11 +103,11 @@ describe("chats model + effort router", () => {
   it("stores a Plus model on an active Plus plan", async () => {
     getModelAccessForUser.mockResolvedValue("plus");
     const caller = appRouter.createCaller(contextFor(userRow(7)));
-    await caller.chats.create({ title: "Task", model: "gemini-4-hydrogen" });
+    await caller.chats.create({ title: "Task", model: "grok-4.7" });
     expect(createChatForUser).toHaveBeenCalledWith(
       7,
       "Task",
-      "gemini-4-hydrogen",
+      "grok-4.7",
       null
     );
   });
@@ -115,7 +115,7 @@ describe("chats model + effort router", () => {
   it("refuses a Plus model on free and a Pro model on Plus", async () => {
     const freeCaller = appRouter.createCaller(contextFor(userRow(8)));
     await expect(
-      freeCaller.chats.create({ title: "Task", model: "gemini-4-hydrogen" })
+      freeCaller.chats.create({ title: "Task", model: "grok-4.7" })
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 
     getModelAccessForUser.mockResolvedValue("plus");
@@ -160,21 +160,20 @@ describe("chats model + effort router", () => {
     );
   });
 
-  it("drops a deeper effort on an auto-only model", async () => {
+  it("stores a deeper effort on the reasoning-capable Grok model", async () => {
     getModelAccessForUser.mockResolvedValue("plus");
     const caller = appRouter.createCaller(contextFor(userRow(6)));
-    // Gemini 4 Hydrogen takes no reasoning field upstream, so only auto is
-    // offered and any deeper level stores as auto (null).
+    // Pollinations-backed Grok 4.7 supports the full reasoning range.
     await caller.chats.create({
       title: "Task",
-      model: "gemini-4-hydrogen",
+      model: "grok-4.7",
       effort: "high",
     });
     expect(createChatForUser).toHaveBeenCalledWith(
       6,
       "Task",
-      "gemini-4-hydrogen",
-      null
+      "grok-4.7",
+      "high"
     );
   });
 
@@ -213,7 +212,7 @@ describe("chats model + effort router", () => {
   it("reports the effective plan in chats.models: an active Plus plan reads plus", async () => {
     getChatForUser.mockResolvedValueOnce({
       id: "c1",
-      model: "gemini-4-hydrogen",
+      model: "grok-4.7",
       effort: null,
     });
     getModelAccessForUser.mockResolvedValueOnce("plus");

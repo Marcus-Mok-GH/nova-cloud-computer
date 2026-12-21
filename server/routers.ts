@@ -180,7 +180,7 @@ async function resolveChatModelAndEffort(
       : "auto";
   const offered = effortOptionsForModelId(catalogueEntry.id);
   const effortToStore = effort !== "auto" && offered.includes(effort) ? effort : null;
-  const modelToStore = modelId === FREE_CHAT_MODEL_ID ? null : modelId;
+  const modelToStore = catalogueEntry.id === FREE_CHAT_MODEL_ID ? null : catalogueEntry.id;
   return { model: modelToStore, effort: effortToStore };
 }
 /**
@@ -1000,7 +1000,7 @@ export const appRouter = router({
       const modelAccess = await getModelAccessForUser(ctx.user.id);
       return {
         models: getChatModels(),
-        current: chat.model ?? FREE_CHAT_MODEL_ID,
+        current: getChatModelById(chat.model)?.id ?? FREE_CHAT_MODEL_ID,
         effort: chat.effort ?? "auto",
         plan: modelAccess === "pro" ? ("paid" as const) : modelAccess,
       };
@@ -1024,10 +1024,10 @@ export const appRouter = router({
           message: modelUpgradeMessage(catalogueEntry.tier),
         });
       }
-      const stored = modelId === FREE_CHAT_MODEL_ID ? null : modelId;
+      const stored = catalogueEntry.id === FREE_CHAT_MODEL_ID ? null : catalogueEntry.id;
       const updated = await setChatModelForUser(ctx.user.id, input.chatId, stored);
       if (!updated) throwIfNotFound(updated, "conversation");
-      return { success: true as const, model: updated.model ?? FREE_CHAT_MODEL_ID };
+      return { success: true as const, model: getChatModelById(updated.model)?.id ?? FREE_CHAT_MODEL_ID };
     }),
     runStatus: protectedProcedure.input(z.object({ chatId: z.string().trim().min(1).max(24) })).query(async ({ ctx, input }) => {
       const chat = await getChatForUser(ctx.user.id, input.chatId);

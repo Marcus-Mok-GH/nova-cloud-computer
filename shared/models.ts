@@ -59,6 +59,11 @@ export type ChatModel = {
 
 export const FREE_CHAT_MODEL_ID = "nova-pro";
 
+/** Public IDs retired from the catalogue but retained for persisted chats. */
+const LEGACY_CHAT_MODEL_ALIASES: Readonly<Record<string, string>> = {
+  "gemini-4-hydrogen": "grok-4.7",
+};
+
 /**
  * Shown under every model picker. Nova Lite / Nova Ultra are this product's own
  * labels - they are unrelated to Amazon's Nova foundation models.
@@ -116,14 +121,13 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     efforts: NOVA_EFFORTS,
   },
   {
-    id: "gemini-4-hydrogen",
-    label: "Gemini 4 Hydrogen",
+    id: "grok-4.7",
+    label: "Grok 4.7",
     description:
-      "Google's Gemini 4 Hydrogen - a 1M-token context with vision and tool calling, free on APInex.",
+      "xAI's Grok 4.7 via Pollinations AI - long-context reasoning with vision and tool calling.",
     tier: "plus",
-    upstreamModel: "free/gemini-4-hydrogen",
-    // APInex receives no reasoning field, so no deeper level can take effect.
-    efforts: AUTO_ONLY_EFFORTS,
+    upstreamModel: "x-ai/grok-4.7",
+    efforts: NOVA_EFFORTS,
   },
   {
     id: "gpt-6-luna",
@@ -241,7 +245,10 @@ function withEfforts(models: ChatModel[]): ChatModel[] {
 /** Looks up a catalogue entry by its public id. */
 export function getChatModelById(modelId: string | null | undefined, models: ChatModel[] = getChatModels()) {
   if (!modelId) return undefined;
-  return models.find(model => model.id === modelId);
+  const exact = models.find(model => model.id === modelId);
+  if (exact) return exact;
+  const replacementId = LEGACY_CHAT_MODEL_ALIASES[modelId];
+  return replacementId ? models.find(model => model.id === replacementId) : undefined;
 }
 
 /** The effort options a single model offers (always includes `auto`). */

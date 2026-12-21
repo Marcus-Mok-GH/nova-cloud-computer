@@ -124,27 +124,29 @@ export function resolveTranscriptionConfig() {
 
 /** Pollinations' OpenAI-compatible unified API base URL. */
 const POLLINATIONS_API_BASE_URL = "https://gen.pollinations.ai/v1";
+/** Coarena's OpenAI-compatible API base URL. */
+const COARENA_API_BASE_URL = "https://coarena.ai/api/v1";
 
 /**
- * The thinker sub-agent's transport. It runs on Pollinations' unified API
- * (https://gen.pollinations.ai) with a community reasoning model by default;
+ * The thinker sub-agent's transport. It runs on Coarena's OpenAI-compatible
+ * API with Gemini 3.8 Flash by default;
  * THINKER_API_URL / THINKER_API_KEY / THINKER_MODEL point it at any other
  * OpenAI-compatible endpoint, key or model id. The credential follows the
- * endpoint: a Pollinations endpoint uses POLLINATIONS_API_KEY unless
- * THINKER_API_KEY is set explicitly.
+ * endpoint: a Coarena endpoint uses COARENA_API_KEY unless THINKER_API_KEY is
+ * set explicitly.
  */
 export function resolveThinkerConfig() {
   const explicitBaseUrl = (process.env.THINKER_API_URL ?? "").trim().replace(/\/+$/, "");
   const explicitKey = (process.env.THINKER_API_KEY ?? "").trim();
   const explicitModel = (process.env.THINKER_MODEL ?? "").trim();
-  const apiUrl = explicitBaseUrl || POLLINATIONS_API_BASE_URL;
+  const apiUrl = explicitBaseUrl || COARENA_API_BASE_URL;
   return {
     /** The thinker's OpenAI-compatible base URL. */
     thinkerApiUrl: apiUrl,
     /** The thinker's credential: its dedicated name first, then the endpoint's own key. */
-    thinkerApiKey: explicitKey || (apiUrl.includes("gen.pollinations.ai") ? (process.env.POLLINATIONS_API_KEY ?? "").trim() : ""),
-    /** The thinker's model id; defaults to the Pollinations community reasoning model. */
-    thinkerModel: explicitModel || "community/morriszdweck/glm-5.3-flash-free",
+    thinkerApiKey: explicitKey || (apiUrl.includes("coarena.ai") ? (process.env.COARENA_API_KEY ?? "").trim() : ""),
+    /** The thinker's model id; defaults to Coarena's Gemini 3.8 Flash. */
+    thinkerModel: explicitModel || "gemini-3-8-flash",
   };
 }
 /** The hosted NVIDIA NIM coder endpoint whose served models the default below tracks. */
@@ -256,13 +258,13 @@ export const ENV = {
   /**
    * The editor sub-agent's (the coder's) endpoint, model id and credential -
    * see resolveCoderConfig. It defaults to Pollinations' unified API serving
-   * z-ai/glm-5.3-flash; the thinker below keeps running on NVIDIA
-   * NIM, so each specialist reads its own transport.
+   * z-ai/glm-5.3-flash; the thinker below runs on Coarena's Gemini 3.8 Flash,
+   * so each specialist reads its own transport.
    */
   ...resolveCoderConfig(),
   /**
-   * The reasoning model the thinker sub-agent calls on Pollinations' unified
-   * API (see resolveThinkerConfig). THINKER_MODEL overrides it with a
+   * The reasoning model the thinker sub-agent calls on Coarena (see
+   * resolveThinkerConfig). THINKER_MODEL overrides it with a
    * smarter or cheaper reasoning model; THINKER_API_URL / THINKER_API_KEY
    * move the thinker to another OpenAI-compatible provider.
    */

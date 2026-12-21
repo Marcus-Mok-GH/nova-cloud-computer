@@ -23,28 +23,28 @@ function renderControls() {
 }
 
 describe("PromptModelControls", () => {
-  it("shows a fixed effort instead of a menu on an auto-only model", () => {
+  it("shows an effort menu on the reasoning-capable Grok 4.7 model", () => {
     const html = renderToStaticMarkup(
       <PromptModelControls
         models={
           [
             {
-              id: "gemini-4-hydrogen",
-              label: "Gemini 4 Hydrogen",
+              id: "grok-4.7",
+              label: "Grok 4.7",
               tier: "plus",
+              efforts: ["auto", "low", "medium", "high", "max"],
             },
           ] as unknown as ChatModel[]
         }
         plan="plus"
-        selectedModelId="gemini-4-hydrogen"
+        selectedModelId="grok-4.7"
         selectedEffortId="auto"
         onModelChange={() => {}}
         onEffortChange={() => {}}
       />
     );
-    // No dropdown promises Low..Max on a model that never receives an effort.
-    expect(html).not.toContain('aria-label="Choose effort"');
-    expect(html).toContain('aria-label="Effort fixed"');
+    expect(html).toContain('aria-label="Choose effort"');
+    expect(html).not.toContain('aria-label="Effort fixed"');
   });
 
   it("caps a long model label with truncation instead of letting it stretch", () => {

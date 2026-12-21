@@ -116,14 +116,13 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     efforts: NOVA_EFFORTS,
   },
   {
-    id: "gemini-4-hydrogen",
-    label: "Gemini 4 Hydrogen",
+    id: "grok-4.7",
+    label: "Grok 4.7",
     description:
-      "Google's Gemini 4 Hydrogen - a 1M-token context with vision and tool calling, free on APInex.",
+      "xAI's Grok 4.7 via Pollinations AI - long-context reasoning with vision and tool calling.",
     tier: "plus",
-    upstreamModel: "free/gemini-4-hydrogen",
-    // APInex receives no reasoning field, so no deeper level can take effect.
-    efforts: AUTO_ONLY_EFFORTS,
+    upstreamModel: "x-ai/grok-4.7",
+    efforts: NOVA_EFFORTS,
   },
   {
     id: "gpt-6-luna",

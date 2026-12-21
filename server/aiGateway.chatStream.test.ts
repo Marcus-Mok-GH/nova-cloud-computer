@@ -534,9 +534,10 @@ describe("AI gateway chat stream handling", () => {
     expect(reasoningParamsForModel("gpt-6-luna", "max")).toEqual({
       reasoning_effort: "xhigh",
     });
-    // APInex's free record publishes no reasoning parameters, so nothing is
-    // sent; an undocumented field would be a permanent 400 there.
-    expect(reasoningParamsForModel("free/gemini-4-hydrogen", "max")).toEqual({});
+    // Pollinations accepts xhigh as the deepest reasoning effort.
+    expect(reasoningParamsForModel("x-ai/grok-4.7", "max")).toEqual({
+      reasoning_effort: "xhigh",
+    });
   });
 
   it("abandons a wedged streamed primary after the header timeout and falls back", async () => {

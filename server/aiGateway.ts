@@ -126,15 +126,9 @@ const POLLINATIONS_API_BASE_URL = "https://gen.pollinations.ai/v1";
  */
 const COARENA_API_BASE_URL = "https://coarena.ai/api/v1";
 const COARENA_MODELS = new Set(["gemini-3-8-flash", "gpt-6-luna"]);
-/**
- * APInex's OpenAI-compatible endpoint: the upstream for the Plus-and-Pro
- * Gemini 4 Hydrogen slot (see shared/models.ts). Like Coarena, only the model
- * ids named here leave the Pollinations gateway; routing reads each request's
- * own body, so a Pollinations fallback hop behind an APInex model crosses back
- * automatically.
- */
+/** APInex's OpenAI-compatible endpoint for models that explicitly use it. */
 const APINEX_API_BASE_URL = "https://api.apinex.bond/v1";
-const APINEX_MODELS = new Set(["free/gemini-4-hydrogen"]);
+const APINEX_MODELS = new Set<string>();
 
 /** The primary model Nova's built-in gateway serves. */
 export const POLLINATIONS_CHAT_MODEL = "openai/gpt-6-luna";

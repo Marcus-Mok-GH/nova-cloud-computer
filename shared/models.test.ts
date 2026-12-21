@@ -31,10 +31,10 @@ describe("shared model catalogue - effort options", () => {
     expect(model.upstreamModel).toBe("deepseek/deepseek-v4.1-flash-1017");
   });
 
-  it("adds Gemini 4 Hydrogen as a Plus-tier APInex free-record model", () => {
-    const model = getChatModelById("gemini-4-hydrogen")!;
+  it("adds Grok 4.7 as a Plus-tier Pollinations model", () => {
+    const model = getChatModelById("grok-4.7")!;
     expect(model.tier).toBe("plus");
-    expect(model.upstreamModel).toBe("free/gemini-4-hydrogen");
+    expect(model.upstreamModel).toBe("x-ai/grok-4.7");
   });
 
   it("unlocks each tier only from its own plan level", () => {
@@ -55,7 +55,6 @@ describe("shared model catalogue - effort options", () => {
   it("offers every effort mode on every reasoning-capable model", () => {
     const models = getChatModels();
     for (const model of models) {
-      if (model.id === "gemini-4-hydrogen") continue;
       expect(effortOptionsForModelId(model.id, models)).toEqual([
         "auto",
         "low",
@@ -66,12 +65,11 @@ describe("shared model catalogue - effort options", () => {
     }
   });
 
-  it("offers auto alone on Gemini 4 Hydrogen, which takes no reasoning field", () => {
+  it("offers every effort mode on Grok 4.7", () => {
     const models = getChatModels();
-    const hydrogen = getChatModelById("gemini-4-hydrogen", models)!;
-    // APInex is sent no reasoning_effort, so deeper levels would do nothing.
-    expect(hydrogen.efforts).toEqual(["auto"]);
-    expect(effortOptionsForModelId("gemini-4-hydrogen", models)).toEqual(["auto"]);
+    const grok = getChatModelById("grok-4.7", models)!;
+    expect(grok.efforts).toEqual(CHAT_EFFORT_OPTIONS);
+    expect(effortOptionsForModelId("grok-4.7", models)).toEqual(CHAT_EFFORT_OPTIONS);
   });
 
   it("always includes auto in a model's effort options", () => {

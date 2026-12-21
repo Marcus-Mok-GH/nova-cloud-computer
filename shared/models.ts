@@ -101,10 +101,10 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
   },
   {
     id: "deepseek-v4.1-flash",
-    label: "DeepSeek V4.1 Flash 1017",
-    description: "DeepSeek's V4.1 Flash - fast, strong coding and reasoning.",
+    label: "Pollinations AI · DeepSeek V4.1 Flash 1017",
+    description: "Pollinations AI-hosted DeepSeek V4.1 Flash - fast, strong coding and reasoning.",
     tier: "pro",
-    upstreamModel: "deepseek/deepseek-v4.1-flash",
+    upstreamModel: "deepseek/deepseek-v4.1-flash-1017",
     efforts: NOVA_EFFORTS,
   },
   {

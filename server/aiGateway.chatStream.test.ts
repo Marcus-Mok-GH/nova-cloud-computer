@@ -519,7 +519,7 @@ describe("AI gateway chat stream handling", () => {
       thinking: { type: "enabled" },
       reasoning_effort: "xhigh",
     });
-    expect(reasoningParamsForModel("deepseek/deepseek-v4.1-flash", "max")).toEqual({
+    expect(reasoningParamsForModel("deepseek/deepseek-v4.1-flash-1017", "max")).toEqual({
       reasoning_effort: "xhigh",
     });
     // Bare GLM ids (BYOK against Zhipu) and Coarena's Gemini keep "max";

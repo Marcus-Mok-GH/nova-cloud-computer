@@ -25,6 +25,12 @@ describe("shared model catalogue - effort options", () => {
     expect(ultra.upstreamModel).toBe("minimax/minimax-m3.1-flash");
   });
 
+  it("routes the DeepSeek Flash slot through Pollinations AI", () => {
+    const model = getChatModelById("deepseek-v4.1-flash")!;
+    expect(model.label).toContain("Pollinations AI");
+    expect(model.upstreamModel).toBe("deepseek/deepseek-v4.1-flash-1017");
+  });
+
   it("adds Gemini 4 Hydrogen as a Plus-tier APInex free-record model", () => {
     const model = getChatModelById("gemini-4-hydrogen")!;
     expect(model.tier).toBe("plus");

@@ -10,6 +10,24 @@ describe("MarkdownText", () => {
     expect(render("Just a normal sentence.")).toContain("Just a normal sentence.");
   });
 
+  it("renders displayed LaTeX-style math with superscripts and spacing", () => {
+    const html = render("\\[\nA^x+B^y=C^z,\\qquad x,y,z>2,\n\\]");
+    expect(html).toContain('role="math"');
+    expect(html).toContain(">A<sup");
+    expect(html).toContain(">x</sup>");
+    expect(html).toContain(">y</sup>");
+    expect(html).toContain(">z</sup>");
+    expect(html).toContain("mx-4");
+    expect(html).toContain("x,y,z&gt;2,");
+  });
+
+  it("renders inline math without interpreting its operators as Markdown", () => {
+    const html = render("The result is \\(A^{n+1}\\) and $x^2$.");
+    expect(html).toContain(">n+1</sup>");
+    expect(html).toContain(">2</sup>");
+    expect(html).not.toContain("<em");
+  });
+
   it("renders bold and italics", () => {
     const html = render("This is **bold** and *italic* and __strong__ and ~~struck~~.");
     expect(html).toContain('class="font-bold">bold</strong>');

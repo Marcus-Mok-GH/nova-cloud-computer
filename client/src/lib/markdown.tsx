@@ -6,7 +6,8 @@ import { HighlightedCode, type HighlightLanguage } from "@/lib/syntaxHighlight";
  * Supports: **bold**, __bold__, *italic*, ~~strike~~, `inline code`,
  * fenced ``` code blocks (syntax highlighted), # headings, bullet and
  * numbered lists, > blockquotes, --- rules, [links](url), bare URLs and
- * GFM tables (| a | b | + delimiter row).
+ * GFM tables (| a | b | + delimiter row), plus a small safe LaTeX subset for
+ * display/inline math (\[...\], \( ... \), $$...$$, $...$) including superscripts.
  * Everything else renders as plain, safe text (no HTML injection).
  */
 
@@ -20,13 +21,45 @@ const fenceAliases: Record<string, HighlightLanguage> = {
   sql: "sql", yaml: "yaml", yml: "yaml", md: "markdown", markdown: "markdown", php: "php",
 };
 
-// Order matters: inline code first, then bold, strike, italic, links, bare URLs.
+// Order matters: inline code first, then math, bold, strike, italic, links, bare URLs.
 // Italic/bold/strike require non-space edges so plain asterisks in prose
 // (e.g. "2 * 3 * 4") and snake_case words are left alone.
-const INLINE_TOKEN = /(`[^`\n]+`)|(\*\*(?:\S(?:[^*\n]*?\S)?)\*\*)|(__(?:\S(?:[^_\n]*?\S)?)__)|(~~(?:\S(?:[^~\n]*?\S)?)~~)|(\*(?:\S(?:[^*\n]*?\S)?)\*)|(\[[^\]\n]+\]\((?:https?:\/\/|mailto:)[^\s)]+\))|(https?:\/\/[^\s<>()\[\]]+)/g;
+const INLINE_TOKEN = /(`[^`\n]+`)|(\\\([^\n]+?\\\))|(\$[^\$\n]+\$)|(\*\*(?:\S(?:[^*\n]*?\S)?)\*\*)|(__(?:\S(?:[^_\n]*?\S)?)__)|(~~(?:\S(?:[^~\n]*?\S)?)~~)|(\*(?:\S(?:[^*\n]*?\S)?)\*)|(\[[^\]\n]+\]\((?:https?:\/\/|mailto:)[^\s)]+\))|(https?:\/\/[^\s<>()\[\]]+)/g;
 
 const BARE_URL = /^https?:\/\//;
 const LINK_TOKEN = /^\[([^\]]+)\]\((.+)\)$/;
+
+function renderMath(expression: string, keyPrefix: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const source = expression
+    .replace(/\\qquad/g, "\u0000qquad\u0000")
+    .replace(/\\quad/g, "\u0000quad\u0000")
+    .replace(/\\,/g, "\u0000thinspace\u0000");
+  const token = /\u0000(qquad|quad|thinspace)\u0000|\^((?:\{[^{}]*\})|[^\s+={}()<>]|\d+)/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  let index = 0;
+  while ((match = token.exec(source)) !== null) {
+    if (match.index > cursor) nodes.push(source.slice(cursor, match.index));
+    index += 1;
+    if (match[1]) {
+      const width = match[1] === "qquad" ? "mx-4" : match[1] === "quad" ? "mx-2" : "mx-0.5";
+      nodes.push(<span key={`${keyPrefix}-${index}`} className={`inline-block ${width}`} aria-hidden="true" />);
+    } else {
+      const value = match[2].startsWith("{") ? match[2].slice(1, -1) : match[2];
+      nodes.push(<sup key={`${keyPrefix}-${index}`} className="text-[0.72em] leading-none">{renderMath(value, `${keyPrefix}-${index}`)}</sup>);
+    }
+    cursor = token.lastIndex;
+  }
+  if (cursor < source.length) nodes.push(source.slice(cursor));
+  return nodes;
+}
+
+function mathSource(token: string): string | null {
+  if (token.startsWith("\\(") && token.endsWith("\\)")) return token.slice(2, -2);
+  if (token.startsWith("$") && token.endsWith("$")) return token.slice(1, -1);
+  return null;
+}
 
 function safeHref(href: string): string | null {
   return /^(https?:\/\/|mailto:)/i.test(href) ? href : null;
@@ -46,7 +79,10 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
     const token = match[0];
     n += 1;
     const key = `${keyPrefix}-i${n}`;
-    if (token.startsWith("`")) {
+    const math = mathSource(token);
+    if (math !== null) {
+      nodes.push(<span key={key} className="font-serif italic">{renderMath(math, key)}</span>);
+    } else if (token.startsWith("`")) {
       nodes.push(<code key={key} className="rounded-sm bg-neutral-200/80 px-1 py-0.5 font-mono text-[0.85em] dark:bg-white/10">{token.slice(1, -1)}</code>);
     } else if (token.startsWith("**") || token.startsWith("__")) {
       nodes.push(<strong key={key} className="font-bold">{token.slice(2, -2)}</strong>);
@@ -216,6 +252,10 @@ function CodeBlock({ code, tag }: { code: string; tag: string }) {
 const isDelimiterOnly = (line: string) =>
   line.includes("|") && DELIMITER_ROW.test(line);
 
+function MathBlock({ expression }: { expression: string }) {
+  return <div className="overflow-x-auto py-1 text-center font-serif text-[1.05em] italic" role="math">{renderMath(expression.replace(/\s*\n\s*/g, " ").trim(), "math")}</div>;
+}
+
 export function MarkdownText({ text }: { text: string }) {
   const lines = (text ?? "").replace(/\r\n/g, "\n").split("\n");
   const blocks: React.ReactNode[] = [];
@@ -225,6 +265,25 @@ export function MarkdownText({ text }: { text: string }) {
 
   while (i < lines.length) {
     const line = lines[i];
+
+    // Display math: \[...\] or $$...$$. Keep it separate from Markdown so
+    // operators and backslashes are treated as math instead of emphasis.
+    const displayStart = /^\s*(\\\[|\$\$)\s*(.*?)(?:\s*(\\\]|\$\$))?\s*$/.exec(line);
+    if (displayStart) {
+      const opener = displayStart[1];
+      const closer = opener === "\\[" ? "\\]" : "$$";
+      const expression: string[] = [displayStart[2]];
+      i += 1;
+      if (!displayStart[3]) {
+        while (i < lines.length && !lines[i].trim().endsWith(closer)) { expression.push(lines[i]); i += 1; }
+        if (i < lines.length) {
+          expression.push(lines[i].replace(new RegExp(`\\s*${closer}\\s*$`), ""));
+          i += 1;
+        }
+      }
+      blocks.push(<MathBlock key={nextKey()} expression={expression.join("\n")} />);
+      continue;
+    }
 
     // Fenced code block (an unclosed fence still renders, for streaming).
     const fence = /^\s*```\s*([A-Za-z0-9+#-]*)\s*$/.exec(line);

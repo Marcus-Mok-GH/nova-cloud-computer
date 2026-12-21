@@ -443,6 +443,7 @@ describe("resolveThinkerConfig", () => {
 
   it("keeps key-only legacy thinker deployments on Pollinations", () => {
     process.env.THINKER_API_KEY = "sk-legacy-thinker";
+    process.env.COARENA_API_KEY = "ca-" + "c".repeat(40);
     expect(resolveThinkerConfig()).toEqual({
       thinkerApiUrl: "https://gen.pollinations.ai/v1",
       thinkerApiKey: "sk-legacy-thinker",

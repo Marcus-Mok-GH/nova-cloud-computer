@@ -153,7 +153,7 @@ export function resolveThinkerConfig() {
   const coarenaKey = (process.env.COARENA_API_KEY ?? "").trim();
   // Keep key-only legacy deployments on their former endpoint. Moving an
   // unknown THINKER_API_KEY to Coarena would silently cross a provider boundary.
-  const legacyPollinationsKeyOnly = !explicitBaseUrl && !!explicitKey && !coarenaKey;
+  const legacyPollinationsKeyOnly = !explicitBaseUrl && !!explicitKey;
   const apiUrl = explicitBaseUrl || (legacyPollinationsKeyOnly ? POLLINATIONS_API_BASE_URL : COARENA_API_BASE_URL);
   const hostname = hostnameForApiUrl(apiUrl);
   return {

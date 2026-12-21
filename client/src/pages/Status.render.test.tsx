@@ -18,7 +18,7 @@ const sampleReport: ServiceStatusReport = {
     { id: "sandbox", name: "Workspace sandbox", state: "offline", detail: "Temporarily unavailable", latencyMs: null },
     // An internal/backend service: must never reach the rendered UI.
     { id: "database", name: "Neon database", state: "offline", detail: "DEFAULT_TELEGRAM_BOT_TOKEN is not set on this server", latencyMs: null },
-    { id: "inference", name: "Inference gateway (Mistral)", state: "offline", detail: "fetch failed to https://api.mistral.ai/v1/chat/completions", latencyMs: null },
+    { id: "inference", name: "Internal service", state: "offline", detail: "fetch failed to https://hidden-backend.invalid/v1/chat/completions", latencyMs: null },
   ],
 };
 
@@ -37,9 +37,9 @@ describe("filterPublicServices", () => {
     expect(visible.map(service => service.id)).toEqual(["web", "data", "ai", "telegram", "connectors", "sandbox"]);
     const text = visible.map(service => `${service.name}: ${service.detail}`).join("\n");
     expect(text).not.toContain("Neon");
-    expect(text).not.toContain("Mistral");
+    expect(text).not.toContain("hidden backend");
     expect(text).not.toContain("DEFAULT_TELEGRAM_BOT_TOKEN");
-    expect(text).not.toContain("api.mistral.ai");
+    expect(text).not.toContain("hidden-backend.invalid");
   });
 
   it("returns an empty list for a report that only contains internal services", () => {
@@ -65,7 +65,7 @@ describe("Status page", () => {
 
   it("never mentions internal backend services in its own copy", () => {
     const markup = renderToStaticMarkup(<Status />);
-    for (const banned of ["Neon", "Mistral", "gateway", "database", "E2B", "COMPOSIO", "status endpoint"]) {
+    for (const banned of ["Neon", "hidden backend", "internal service", "database", "E2B", "COMPOSIO", "status endpoint"]) {
       expect(markup).not.toContain(banned);
     }
   });

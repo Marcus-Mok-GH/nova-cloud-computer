@@ -83,7 +83,7 @@ describe("Workspace settings page", () => {
     expect(markup).toContain("you can connect again any time");
     expect(markup).not.toContain("Connect Telegram");
     expect(markup).toContain("Use your own AI provider");
-    expect(markup).toContain("Nova built-in AI");
+    expect(markup).not.toContain("Nova managed AI service");
     expect(markup).toContain("Add your own provider");
     expect(markup).toContain("Test connection");
     expect(markup).toContain("Tell Nova what to automate");
@@ -100,8 +100,8 @@ describe("Workspace settings page", () => {
     expect(markup).toContain("Connect Vercel");
     expect(markup).toContain("Enter");
     expect(markup).not.toContain("Open Telegram");
-    expect(markup).not.toContain("Codebuff");
-    expect(markup).not.toContain("codebuff-api-key");
+    expect(markup).not.toContain("provider-specific controls");
+    expect(markup).not.toContain("provider-specific-api-key");
   });
 
   it("renders profile settings with Log out and Delete my account controls", () => {

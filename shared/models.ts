@@ -22,12 +22,11 @@ export type ModelAccessTier = "free" | "plus" | "pro";
 
 /**
  * The deep-thinking effort levels a model can expose. `auto` is always
- * present: it resolves from the request text at send time. Pollinations and
- * Coarena honour `reasoning_effort` (each Pollinations id lists it in
- * supported_parameters; both Coarena entries probed live 2026-11-15), so a
- * picked level is sent rather than stripped. A route that documents no
- * reasoning field (APInex) offers `auto` only, so the picker never promises
- * a depth that is stripped before the request leaves Nova.
+ * present: it resolves from the request text at send time. Reasoning-capable
+ * upstream routes honour `reasoning_effort`, so a picked level is sent rather
+ * than stripped. A route that documents no reasoning field offers `auto` only,
+ * so the picker never promises a depth that is stripped before the request
+ * leaves Nova.
  */
 export type EffortId = "auto" | "low" | "medium" | "high" | "max";
 
@@ -106,8 +105,8 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
   },
   {
     id: "deepseek-v4.1-flash",
-    label: "Pollinations AI · DeepSeek V4.1 Flash 1017",
-    description: "Pollinations AI-hosted DeepSeek V4.1 Flash - fast, strong coding and reasoning.",
+    label: "DeepSeek V4.1 Flash 1017",
+    description: "DeepSeek V4.1 Flash - fast, strong coding and reasoning.",
     tier: "pro",
     upstreamModel: "deepseek/deepseek-v4.1-flash-1017",
     efforts: NOVA_EFFORTS,
@@ -124,7 +123,7 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     id: "grok-4.7",
     label: "Grok 4.7",
     description:
-      "xAI's Grok 4.7 via Pollinations AI - long-context reasoning with vision and tool calling.",
+      "xAI's Grok 4.7 - long-context reasoning with vision and tool calling.",
     tier: "plus",
     upstreamModel: "x-ai/grok-4.7",
     efforts: NOVA_EFFORTS,

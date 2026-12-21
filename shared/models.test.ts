@@ -25,13 +25,13 @@ describe("shared model catalogue - effort options", () => {
     expect(ultra.upstreamModel).toBe("minimax/minimax-m3.1-flash");
   });
 
-  it("routes the DeepSeek Flash slot through Pollinations AI", () => {
+  it("routes the DeepSeek Flash slot to its upstream model", () => {
     const model = getChatModelById("deepseek-v4.1-flash")!;
-    expect(model.label).toContain("Pollinations AI");
+    expect(model.label).toBe("DeepSeek V4.1 Flash 1017");
     expect(model.upstreamModel).toBe("deepseek/deepseek-v4.1-flash-1017");
   });
 
-  it("adds Grok 4.7 as a Plus-tier Pollinations model", () => {
+  it("adds Grok 4.7 as a Plus-tier model", () => {
     const model = getChatModelById("grok-4.7")!;
     expect(model.tier).toBe("plus");
     expect(model.upstreamModel).toBe("x-ai/grok-4.7");

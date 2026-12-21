@@ -168,14 +168,13 @@ function AccountManagementCard() {
 }
 
 /**
- * BYOK: choose between Nova's built-in AI gateway and the workspace's own
- * OpenAI-compatible providers (user-supplied API keys, encrypted at rest).
+ * BYOK: manage workspace-owned OpenAI-compatible providers.
+ * User-supplied API keys are encrypted at rest and never exposed to the UI.
  */
 function ModelProviderCard() {
   const utils = trpc.useUtils();
   const { t } = useTranslation();
   const settings = trpc.workspace.modelSettings.useQuery(undefined, { retry: false });
-  const gatewayStatus = trpc.ai.status.useQuery(undefined, { retry: false });
   const [name, setName] = useState(""); const [modelId, setModelId] = useState(""); const [baseUrl, setBaseUrl] = useState(""); const [apiKey, setApiKey] = useState(""); const [supportsImageInput, setSupportsImageInput] = useState(false);
   const [testMessage, setTestMessage] = useState<string | null>(null); const [testOk, setTestOk] = useState<boolean | null>(null);
   const invalidate = async () => { await Promise.all([utils.workspace.modelSettings.invalidate(), utils.workspace.dashboard.invalidate()]); };
@@ -184,13 +183,11 @@ function ModelProviderCard() {
   const testCustom = trpc.models.testCustom.useMutation({ onSuccess: result => { setTestOk(true); setTestMessage(result.message); }, onError: error => { setTestOk(false); setTestMessage(error.message); } });
   const updateSettings = trpc.workspace.updateSettings.useMutation({ onSuccess: async () => { await invalidate(); toast.success(t("settings.byok.updated")); }, onError: error => toast.error(error.message) });
   const customModels = settings.data?.customModels ?? [];
-  const usingCustom = settings.data?.activeProvider === "custom" && settings.data?.activeCustomModelId !== null;
   const formComplete = name.trim().length > 0 && modelId.trim().length > 0 && baseUrl.trim().length > 0 && apiKey.trim().length > 0;
   const submitProvider = () => { if (!formComplete) { toast.error(t("settings.byok.fillAll")); return; } createCustom.mutate({ name: name.trim(), modelId: modelId.trim(), baseUrl: baseUrl.trim(), compatibility: "openai", apiKey: apiKey.trim(), supportsImageInput }); };
   const testProvider = () => { setTestOk(null); setTestMessage(null); testCustom.mutate({ baseUrl: baseUrl.trim(), apiKey: apiKey.trim(), modelId: modelId.trim() }); };
   return <section className="rise-in rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-7"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"><div><p className="text-[10px] font-bold uppercase tracking-[.14em] text-muted-foreground">{t("settings.byok.eyebrow")}</p><h2 className="mt-1 text-xl font-bold tracking-tight">{t("settings.byok.title")}</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{t("settings.byok.body")}</p></div><div className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary ring-1 ring-primary/15"><KeyRound size={24} /></div></div>
     <div className="mt-6 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-muted/20 p-4"><div className="min-w-0"><p className="text-sm font-bold">{t("settings.byok.builtin.name")}</p><p className="truncate text-xs text-muted-foreground">{gatewayStatus.data?.model ? t("settings.byok.builtin.descWithModel", { model: gatewayStatus.data.model }) : t("settings.byok.builtin.desc")}</p></div>{!usingCustom ? <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"><Check size={14} /> {t("common.active")}</span> : <Button variant="outline" onClick={() => updateSettings.mutate({ activeProvider: "mistral", activeCustomModelId: null })} disabled={updateSettings.isPending}>{updateSettings.isPending && <Loader2 className="animate-spin" size={15} />} {t("settings.byok.builtin.use")}</Button>}</div>
       {customModels.map(model => <div key={model.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-muted/20 p-4"><div className="min-w-0"><p className="truncate text-sm font-bold">{model.name} <span className="font-normal text-muted-foreground">({model.modelId})</span></p><p className="truncate text-xs text-muted-foreground">{model.baseUrl}{model.supportsImageInput ? ` · ${t("settings.byok.imageInput.tag")}` : ""}</p></div><div className="flex items-center gap-2">{settings.data?.activeCustomModelId === model.id ? <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"><Check size={14} /> {t("common.active")}</span> : <Button variant="outline" onClick={() => updateSettings.mutate({ activeProvider: "custom", activeCustomModelId: model.id })} disabled={updateSettings.isPending}>{updateSettings.isPending && <Loader2 className="animate-spin" size={15} />} {t("settings.byok.provider.use")}</Button>}<Button variant="ghost" size="icon" aria-label={t("settings.byok.provider.remove.aria", { name: model.name })} onClick={() => { if (window.confirm(t("settings.byok.provider.remove.confirm", { name: model.name }))) deleteCustom.mutate({ id: model.id }); }} disabled={deleteCustom.isPending} className="text-muted-foreground hover:text-destructive"><Trash2 size={16} /></Button></div></div>)}
       {customModels.length === 0 && <p className="rounded-2xl border border-dashed bg-muted/10 p-4 text-xs text-muted-foreground">{t("settings.byok.empty")}</p>}
     </div>

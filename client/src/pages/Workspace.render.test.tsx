@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Workspace from "./Workspace";
-import { AI_UNAVAILABLE_PREFIX } from "@shared/const";
+import { AI_UNAVAILABLE_PREFIX, LEGACY_AI_UNAVAILABLE_PREFIX } from "@shared/const";
 
 const state = vi.hoisted(() => ({
   computer: {
@@ -36,7 +36,7 @@ const state = vi.hoisted(() => ({
       configured: false,
       reachable: false,
       providerConfigured: false,
-      provider: "mistral",
+      provider: "hidden backend",
       model: "chat-medium-latest",
       allowance: {
         usedRequests: 0,
@@ -271,7 +271,7 @@ describe("Workspace rendered browser states", () => {
         configured: false,
         reachable: false,
         providerConfigured: false,
-        provider: "mistral",
+        provider: "hidden backend",
         model: "chat-medium-latest",
         allowance: {
           usedRequests: 0,
@@ -493,7 +493,7 @@ describe("Workspace rendered browser states", () => {
         configured: true,
         reachable: true,
         providerConfigured: true,
-        provider: "mistral",
+        provider: "hidden backend",
         model: "chat-medium-latest",
         allowance: {
           usedRequests: 12,
@@ -512,9 +512,9 @@ describe("Workspace rendered browser states", () => {
     expect(markup).not.toContain("Workspace folders");
     expect(markup).not.toContain("Tools on hand");
     expect(markup).not.toContain("Describe a safe workspace task");
-    expect(markup).not.toContain("Ask Mistral");
+    expect(markup).not.toContain("Ask internal service");
     expect(markup).not.toContain("Run in agent VM");
-    expect(markup).not.toContain("Codebuff");
+    expect(markup).not.toContain("provider-specific controls");
   });
 
   it("renders an unavailable-AI persisted message as an explicit error without exposing backend internals", () => {
@@ -522,7 +522,7 @@ describe("Workspace rendered browser states", () => {
       {
         id: 1,
         role: "assistant",
-        content: `${AI_UNAVAILABLE_PREFIX}fetch failed to https://api.mistral.ai/v1/chat/completions: connection reset`,
+        content: `${AI_UNAVAILABLE_PREFIX}fetch failed to https://hidden-backend.invalid/v1/chat/completions: connection reset`,
       },
     ];
     const markup = renderChat();
@@ -531,8 +531,8 @@ describe("Workspace rendered browser states", () => {
     expect(markup).toContain("could not");
     // The raw detail after the marker may name an internal service or
     // endpoint - it is never rendered.
-    expect(markup).not.toContain("api.mistral.ai");
-    expect(markup).not.toContain("inference gateway");
+    expect(markup).not.toContain("hidden-backend.invalid");
+    expect(markup).not.toContain("internal service");
     expect(markup).not.toContain("connection reset");
 
     // Messages persisted under the legacy marker are sanitized the same way.
@@ -541,13 +541,13 @@ describe("Workspace rendered browser states", () => {
         id: 1,
         role: "assistant",
         content:
-          "Mistral inference gateway error: fetch failed to https://api.mistral.ai/v1/chat/completions: connection reset",
+          `${LEGACY_AI_UNAVAILABLE_PREFIX}fetch failed to https://hidden-backend.invalid/v1/chat/completions: connection reset`,
       },
     ];
     const legacyMarkup = renderChat();
     expect(legacyMarkup).toContain('data-testid="assistant-error"');
-    expect(legacyMarkup).not.toContain("api.mistral.ai");
-    expect(legacyMarkup).not.toContain("inference gateway");
+    expect(legacyMarkup).not.toContain("hidden-backend.invalid");
+    expect(legacyMarkup).not.toContain("internal service");
 
     // A plain assistant reply never matches the error marker.
     state.chatMessages = [
@@ -597,7 +597,7 @@ describe("Workspace rendered browser states", () => {
       {
         id: 1,
         role: "assistant",
-        content: `${AI_UNAVAILABLE_PREFIX}fetch failed to https://api.mistral.ai/v1/chat/completions: connection reset`,
+        content: `${AI_UNAVAILABLE_PREFIX}fetch failed to https://hidden-backend.invalid/v1/chat/completions: connection reset`,
       },
     ];
     const markup = renderChat();
@@ -612,7 +612,7 @@ describe("Workspace rendered browser states", () => {
       {
         id: 1,
         role: "assistant",
-        content: `${AI_UNAVAILABLE_PREFIX}fetch failed to https://api.mistral.ai/v1/chat/completions: connection reset`,
+        content: `${AI_UNAVAILABLE_PREFIX}fetch failed to https://hidden-backend.invalid/v1/chat/completions: connection reset`,
       },
     ];
     const markup = renderChat();

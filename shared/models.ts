@@ -100,7 +100,9 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     label: "Nova Ultra",
     description: "Nova's most capable model for hard problems and long tasks.",
     tier: "pro",
-    upstreamModel: "minimax/minimax-m3.1-flash",
+    // The server resolves this special route through Pollinations' decision
+    // API, then dispatches the request to one of Ultra's four candidates.
+    upstreamModel: "pollinations/decision-router",
     efforts: NOVA_EFFORTS,
   },
   {

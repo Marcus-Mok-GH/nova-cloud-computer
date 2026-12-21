@@ -147,6 +147,17 @@ export const POLLINATIONS_CHAT_MODEL = "openai/gpt-6-luna";
  */
 export const POLLINATIONS_FALLBACK_MODEL = "z-ai/glm-5.3-flash";
 
+/** The special shared-catalogue id resolved by the Pollinations decision API. */
+export const NOVA_ULTRA_ROUTER_MODEL = "pollinations/decision-router";
+
+/** Candidate models the Ultra router is allowed to select. */
+export const NOVA_ULTRA_CANDIDATE_MODELS = [
+  "deepseek/deepseek-v4.1-flash-1017",
+  "z-ai/glm-5.3-flash",
+  "openai/gpt-6-luna",
+  "x-ai/grok-4.7",
+] as const;
+
 /** One hop of the primary-first chain every built-in inference request walks. */
 export type GatewayChainEntry = {
   model: string;
@@ -180,6 +191,16 @@ export function chatModelChain(explicitModel?: string): GatewayChainEntry[] {
   if (alreadyLeading) return base;
   const rest = base.filter(entry => entry.model !== requested);
   return [{ model: requested }, ...rest];
+}
+
+/** Builds Ultra's controlled candidate chain after the decision API chooses its first hop. */
+export function novaUltraModelChain(selectedModel: string): GatewayChainEntry[] {
+  const selected = NOVA_ULTRA_CANDIDATE_MODELS.includes(
+    selectedModel as (typeof NOVA_ULTRA_CANDIDATE_MODELS)[number]
+  )
+    ? selectedModel
+    : NOVA_ULTRA_CANDIDATE_MODELS[2];
+  return [selected, ...NOVA_ULTRA_CANDIDATE_MODELS.filter(model => model !== selected)].map(model => ({ model }));
 }
 
 /**
@@ -986,6 +1007,68 @@ export type GatewayChatMessage = {
   }>;
 };
 
+const NOVA_ULTRA_DECISION_LABELS = {
+  deepseek: NOVA_ULTRA_CANDIDATE_MODELS[0],
+  glm: NOVA_ULTRA_CANDIDATE_MODELS[1],
+  gpt: NOVA_ULTRA_CANDIDATE_MODELS[2],
+  grok: NOVA_ULTRA_CANDIDATE_MODELS[3],
+} as const;
+
+/**
+ * Ask Pollinations' decision service to choose Ultra's first model hop. The
+ * choice labels are deliberately opaque and the criteria names the only four
+ * permitted destinations, so the router cannot select an arbitrary catalogue
+ * model. A failure is intentionally non-fatal: the caller uses GPT-6 Luna as
+ * the deterministic fallback and still has the remaining three hops.
+ */
+export async function chooseNovaUltraModel(messages: GatewayChatMessage[]): Promise<string> {
+  const fallback = NOVA_ULTRA_CANDIDATE_MODELS[2];
+  const baseUrl = configuredGatewayUrl();
+  const token = configuredGatewayToken();
+  if (!baseUrl || !token) return fallback;
+  const state = JSON.stringify(messages).slice(-12_000);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${baseUrl.replace(/\/v1\/?$/, "")}/alpha/decisions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "x-api-key": token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        state,
+        questions: {
+          model: {
+            type: "choice",
+            instructions: "Choose the best model for this request. Prefer DeepSeek for coding and technical analysis, GLM for tool-heavy or structured reasoning, GPT for general high-quality answers, and Grok for broad context, current-events, or creative work.",
+            criteria: {
+              deepseek: "DeepSeek V4.1 Flash 1017: coding, debugging, and technical analysis",
+              glm: "GLM 5.3 Flash: tool-heavy, structured, and agentic reasoning",
+              gpt: "GPT 6 Luna: general-purpose high-quality reasoning and writing",
+              grok: "Grok 4.7: broad-context, current-events, and creative requests",
+            },
+          },
+        },
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return fallback;
+    const payload = (await response.json().catch(() => undefined)) as {
+      answers?: { model?: { choice?: unknown } };
+    } | undefined;
+    const choice = payload?.answers?.model?.choice;
+    return typeof choice === "string" && choice in NOVA_ULTRA_DECISION_LABELS
+      ? NOVA_ULTRA_DECISION_LABELS[choice as keyof typeof NOVA_ULTRA_DECISION_LABELS]
+      : fallback;
+  } catch {
+    return fallback;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export type GatewayChatResult = {
   text: string;
   toolCalls: GatewayToolCall[];
@@ -1312,13 +1395,13 @@ export async function chatWithAiGateway(
       "allowance_reached"
     );
   }
-  // Routing chain: an explicit per-call model (the chat's selected model)
-  // leads, with the default primary → fallback chain behind it as the safety
-  // net. A catalogue entry may pin its own upstream id at any tier (Nova Lite
-  // does); an unknown id falls through to the built-in chain. The allowance
-  // was claimed once above, so a fallback hop reuses the same claim without
-  // double-charging.
-  const chain = chatModelChain(selectedModel?.upstreamModel);
+  // Routing chain: Ultra asks Pollinations' decision service to choose the
+  // first hop from its four-model pool, then keeps the other three as ordered
+  // transient-failure fallbacks. Other catalogue entries retain the normal
+  // explicit-model -> built-in-chain behavior.
+  const chain = selectedModel?.id === "nova-ultra"
+    ? novaUltraModelChain(await chooseNovaUltraModel(messages))
+    : chatModelChain(selectedModel?.upstreamModel);
   let streamedBeforeFallback = false;
   const trackingOnChunk = options.onChunk
     ? (chunk: string) => {

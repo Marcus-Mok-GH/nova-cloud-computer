@@ -226,6 +226,21 @@ describe("AI gateway client", () => {
     expect(postedModels()).toEqual([POLLINATIONS_CHAT_MODEL]);
   });
 
+  it("uses Pollinations decisions to route Nova Ultra within its four-model pool", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ answers: { model: { choice: "deepseek" } } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "DeepSeek reply" } }], model: "deepseek/deepseek-v4.1-flash-1017" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "Fix this TypeScript bug" }], { model: "nova-ultra" });
+    expect(result).toMatchObject({ text: "DeepSeek reply", model: "deepseek/deepseek-v4.1-flash-1017" });
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${MIRROR_URL.replace(/\/v1$/, "")}/alpha/decisions`, expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({ Authorization: `Bearer ${API_KEY}` }),
+    }));
+    expect(postedModels()).toEqual(["deepseek/deepseek-v4.1-flash-1017"]);
+  });
+
   it("routes the Gemini slot to Coarena with its own credential", async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 200 }))

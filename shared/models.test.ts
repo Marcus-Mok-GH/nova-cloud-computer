@@ -19,10 +19,10 @@ describe("shared model catalogue - effort options", () => {
     expect(ultra.efforts).toEqual(CHAT_EFFORT_OPTIONS);
   });
 
-  it("maps nova-ultra to Pollinations MiniMax M3.1 Flash", () => {
+  it("maps nova-ultra to the Pollinations decision router", () => {
     const ultra = getChatModelById("nova-ultra")!;
     expect(ultra.tier).toBe("pro");
-    expect(ultra.upstreamModel).toBe("minimax/minimax-m3.1-flash");
+    expect(ultra.upstreamModel).toBe("pollinations/decision-router");
   });
 
   it("routes the DeepSeek Flash slot to its upstream model", () => {

@@ -128,7 +128,7 @@ const COARENA_API_BASE_URL = "https://coarena.ai/api/v1";
 const COARENA_MODELS = new Set(["gemini-3-8-flash", "gpt-6-luna"]);
 /** APInex's OpenAI-compatible endpoint for models that explicitly use it. */
 const APINEX_API_BASE_URL = "https://api.apinex.bond/v1";
-const APINEX_MODELS = new Set<string>();
+const APINEX_MODELS = new Set(["free/gemini-4-hydrogen"]);
 
 /** The primary model Nova's built-in gateway serves. */
 export const POLLINATIONS_CHAT_MODEL = "openai/gpt-6-luna";

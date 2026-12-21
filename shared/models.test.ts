@@ -37,6 +37,10 @@ describe("shared model catalogue - effort options", () => {
     expect(model.upstreamModel).toBe("x-ai/grok-4.7");
   });
 
+  it("resolves the retired Gemini Hydrogen ID to Grok 4.7", () => {
+    expect(getChatModelById("gemini-4-hydrogen")?.id).toBe("grok-4.7");
+  });
+
   it("unlocks each tier only from its own plan level", () => {
     expect(modelIsUnlocked("free", "free")).toBe(true);
     expect(modelIsUnlocked("plus", "free")).toBe(false);

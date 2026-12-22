@@ -157,10 +157,35 @@ describe("DashboardLayout single-menu check", () => {
   });
 });
 
+describe("DashboardLayout chat workspace top bar", () => {
+  it("removes the global top bar on the chat workspace", () => {
+    mockUser = { name: "Test", email: "t@t.com", role: "user" };
+    mockPath = "/app";
+    const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
+    expect(html).not.toContain("<header");
+    expect(html).not.toContain('aria-label="Your plan"');
+    expect(html).not.toContain('aria-label="Account menu"');
+    expect(html).not.toContain('aria-label="Open workspace menu"');
+    // the navigation starts at the top edge, not below the 3.5rem bar
+    expect(html).not.toContain("3.5rem");
+    expect(html).toContain("top-[env(safe-area-inset-top)]");
+  });
+
+  it("keeps the global top bar on the other pages", () => {
+    mockUser = { name: "Test", email: "t@t.com", role: "user" };
+    mockPath = "/app/chats";
+    const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
+    expect(html).toContain("<header");
+    expect(html).toContain('aria-label="Your plan"');
+    expect(html).toContain('aria-label="Account menu"');
+    expect(html).toContain("top-[calc(3.5rem+env(safe-area-inset-top))]");
+  });
+});
+
 describe("DashboardLayout plan badge", () => {
   it("shows Pro beside the wordmark for a paid account, in the display serif", () => {
     mockUser = { name: "Test", email: "t@t.com", role: "user" };
-    mockPath = "/app";
+    mockPath = "/app/billing";
     mockSubscription = { plan: "paid", proAccess: true };
     const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
     expect(html).toContain('aria-label="Your plan"');
@@ -174,7 +199,7 @@ describe("DashboardLayout plan badge", () => {
 
   it("shows Free beside the wordmark for a free account", () => {
     mockUser = { name: "Test", email: "t@t.com", role: "user" };
-    mockPath = "/app";
+    mockPath = "/app/billing";
     mockSubscription = { plan: "free" };
     const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
     expect(html).toContain('aria-label="Your plan"');
@@ -184,7 +209,7 @@ describe("DashboardLayout plan badge", () => {
 
   it("shows Admin beside the wordmark for an admin account, even on a free subscription", () => {
     mockUser = { name: "Owner", email: "owner@example.com", role: "admin" };
-    mockPath = "/app";
+    mockPath = "/app/billing";
     mockSubscription = { plan: "free", proAccess: true };
     const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
     expect(html).toContain('aria-label="Your plan"');
@@ -196,7 +221,7 @@ describe("DashboardLayout plan badge", () => {
 
   it("shows no admin tier to a standard user", () => {
     mockUser = { name: "Test", email: "t@t.com", role: "user" };
-    mockPath = "/app";
+    mockPath = "/app/billing";
     mockSubscription = { plan: "paid", proAccess: true };
     const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
     expect(html).not.toContain(">Admin<");
@@ -204,7 +229,7 @@ describe("DashboardLayout plan badge", () => {
 
   it("renders no plan label until the plan is known, so a paying account never flashes Free", () => {
     mockUser = { name: "Test", email: "t@t.com", role: "user" };
-    mockPath = "/app";
+    mockPath = "/app/billing";
     mockSubscription = null;
     const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
     expect(html).toContain('aria-label="Your plan"');

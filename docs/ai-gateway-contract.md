@@ -21,6 +21,8 @@ A credential must be at least 32 characters to count as configured, and the base
 
 Every chat turn - text, tool-calling, or with image attachments - first tries the primary `openai/gpt-6-luna` model (tool calling and image input listed on the provider's catalogue; 1.05M-token context). When the primary fails transiently (rate-limited/overloaded, unreachable/timeout, or an empty completion), the same request is retried against the `z-ai/glm-5.3-flash` fallback, the cheaper flash-tier candidate on Pollinations (same 1M-token context, image input, and tool calling). Permanent failures (bad request, bad credential, exhausted allowance/usage, user stop) surface as-is without a fallback attempt. One inference-allowance claim and one daily-usage claim cover all attempts.
 
+Nova Ultra first asks Pollinations' `/alpha/decisions` endpoint to choose among DeepSeek V4.1 Flash 1017, GLM 5.3 Flash, GPT-6 Luna, and Grok 4.7. On a transient completion failure, it tries the remaining candidates. `POLLINATIONS_FALLBACK_MODEL=none`/`disabled` turns off Ultra retries as well; a custom value is tried as the first recovery model before the remaining candidates. If the decision service is unavailable or returns an unknown choice, GPT-6 Luna is the deterministic first hop.
+
 ## Gateway contract
 
 | Concern | Decision |

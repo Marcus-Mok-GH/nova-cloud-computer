@@ -193,14 +193,27 @@ export function chatModelChain(explicitModel?: string): GatewayChainEntry[] {
   return [{ model: requested }, ...rest];
 }
 
-/** Builds Ultra's controlled candidate chain after the decision API chooses its first hop. */
+/** Builds Ultra's candidate chain after the decision API chooses its first hop. */
 export function novaUltraModelChain(selectedModel: string): GatewayChainEntry[] {
+  const configuredFallback = process.env.POLLINATIONS_FALLBACK_MODEL?.trim();
+  const normalizedFallback = configuredFallback?.toLowerCase();
+  // Keep the documented deployment controls effective for Nova Ultra too:
+  // disabling fallback leaves only the selected hop; a custom fallback gets
+  // first recovery priority before the remaining decision candidates.
+  if (normalizedFallback === "none" || normalizedFallback === "disabled" || normalizedFallback === "off") {
+    return [{ model: NOVA_ULTRA_CANDIDATE_MODELS.includes(selectedModel as (typeof NOVA_ULTRA_CANDIDATE_MODELS)[number])
+      ? selectedModel
+      : NOVA_ULTRA_CANDIDATE_MODELS[2] }];
+  }
   const selected = NOVA_ULTRA_CANDIDATE_MODELS.includes(
     selectedModel as (typeof NOVA_ULTRA_CANDIDATE_MODELS)[number]
   )
     ? selectedModel
     : NOVA_ULTRA_CANDIDATE_MODELS[2];
-  return [selected, ...NOVA_ULTRA_CANDIDATE_MODELS.filter(model => model !== selected)].map(model => ({ model }));
+  const configured = configuredFallback && configuredFallback !== selected
+    ? [configuredFallback]
+    : [];
+  return [selected, ...configured, ...NOVA_ULTRA_CANDIDATE_MODELS.filter(model => model !== selected && model !== configuredFallback)].map(model => ({ model }));
 }
 
 /**
@@ -1021,13 +1034,35 @@ const NOVA_ULTRA_DECISION_LABELS = {
  * model. A failure is intentionally non-fatal: the caller uses GPT-6 Luna as
  * the deterministic fallback and still has the remaining three hops.
  */
-export async function chooseNovaUltraModel(messages: GatewayChatMessage[]): Promise<string> {
+export async function chooseNovaUltraModel(
+  messages: GatewayChatMessage[],
+  externalSignal?: AbortSignal
+): Promise<string> {
   const fallback = NOVA_ULTRA_CANDIDATE_MODELS[2];
   const baseUrl = configuredGatewayUrl();
   const token = configuredGatewayToken();
   if (!baseUrl || !token) return fallback;
-  const state = JSON.stringify(messages).slice(-12_000);
+  const state = messages
+    .map(message => {
+      const content = message.content;
+      const text = typeof content === "string"
+        ? content
+        : Array.isArray(content)
+        ? content
+              .flatMap(part => part.type === "text" ? [part.text] : [])
+              .join("\n")
+          : "";
+      return text.trim() ? `${message.role}: ${text}` : "";
+    })
+    .filter(Boolean)
+    .join("\n")
+    .slice(-12_000);
   const controller = new AbortController();
+  const abortWithCaller = () => controller.abort();
+  if (externalSignal?.aborted) {
+    throw new AiGatewayClientError("This reply was stopped with /stop.", "stopped");
+  }
+  externalSignal?.addEventListener("abort", abortWithCaller, { once: true });
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const response = await fetch(`${baseUrl.replace(/\/v1\/?$/, "")}/alpha/decisions`, {
@@ -1054,18 +1089,26 @@ export async function chooseNovaUltraModel(messages: GatewayChatMessage[]): Prom
       }),
       signal: controller.signal,
     });
-    if (!response.ok) return fallback;
+    if (!response.ok) {
+      console.warn(`[AI gateway] Nova Ultra decision request failed (HTTP ${response.status}); using ${fallback}`);
+      await response.body?.cancel().catch(() => {});
+      return fallback;
+    }
     const payload = (await response.json().catch(() => undefined)) as {
       answers?: { model?: { choice?: unknown } };
     } | undefined;
     const choice = payload?.answers?.model?.choice;
-    return typeof choice === "string" && choice in NOVA_ULTRA_DECISION_LABELS
+    return typeof choice === "string" && Object.hasOwn(NOVA_ULTRA_DECISION_LABELS, choice)
       ? NOVA_ULTRA_DECISION_LABELS[choice as keyof typeof NOVA_ULTRA_DECISION_LABELS]
       : fallback;
   } catch {
+    if (externalSignal?.aborted) {
+      throw new AiGatewayClientError("This reply was stopped with /stop.", "stopped");
+    }
     return fallback;
   } finally {
     clearTimeout(timeout);
+    externalSignal?.removeEventListener("abort", abortWithCaller);
   }
 }
 
@@ -1399,8 +1442,8 @@ export async function chatWithAiGateway(
   // first hop from its four-model pool, then keeps the other three as ordered
   // transient-failure fallbacks. Other catalogue entries retain the normal
   // explicit-model -> built-in-chain behavior.
-  const chain = selectedModel?.id === "nova-ultra"
-    ? novaUltraModelChain(await chooseNovaUltraModel(messages))
+  const chain = selectedModel?.upstreamModel === NOVA_ULTRA_ROUTER_MODEL
+    ? novaUltraModelChain(await chooseNovaUltraModel(messages, options.signal))
     : chatModelChain(selectedModel?.upstreamModel);
   let streamedBeforeFallback = false;
   const trackingOnChunk = options.onChunk

@@ -55,12 +55,13 @@ export function isNimConfigured(apiKey?: string) {
 }
 
 /**
- * NIM-served models with a documented deep-reasoning parameter. Kimi K3 (the
- * default thinker model) takes `reasoning_effort: "max"` in the OpenAI-style
- * payload (per NVIDIA's own kimi-k3 example); K2.5+ thinking models accept
- * the same field. Other NIM models (and self-hosted endpoints serving
- * anything else) get no extra fields, so a strict endpoint can never be
- * broken by an unknown parameter.
+ * NIM-served models with a documented deep-reasoning parameter. Kimi K3 takes
+ * `reasoning_effort: "max"` in the OpenAI-style payload (per NVIDIA's own
+ * kimi-k3 example); K2.5+ thinking models accept the same field. The default
+ * thinker (`gemini-3-8-flash` on Coarena) receives no NIM-specific reasoning
+ * field. Other NIM models (and self-hosted endpoints serving anything else)
+ * also get no extra fields, so a strict endpoint cannot be broken by an
+ * unknown parameter.
  */
 const NIM_REASONING_MODEL_PATTERN = /kimi-k(3|[2-9]\.[5-9])/i;
 

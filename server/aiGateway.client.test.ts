@@ -24,6 +24,9 @@ const {
   resetAiGatewayHealthCache,
   POLLINATIONS_CHAT_MODEL,
   POLLINATIONS_FALLBACK_MODEL,
+  NOVA_ULTRA_CANDIDATE_MODELS,
+  NOVA_ULTRA_ROUTER_MODEL,
+  novaUltraModelChain,
   AiGatewayClientError,
 } = await import("./aiGateway");
 
@@ -224,6 +227,87 @@ describe("AI gateway client", () => {
     const result = await chatWithAiGateway(7, [{ role: "user", content: "hello" }], {});
     expect(result).toMatchObject({ text: "chat reply", model: POLLINATIONS_CHAT_MODEL });
     expect(postedModels()).toEqual([POLLINATIONS_CHAT_MODEL]);
+  });
+
+  it("uses Pollinations decisions to route Nova Ultra within its four-model pool", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ answers: { model: { choice: "deepseek" } } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "DeepSeek reply" } }], model: "deepseek/deepseek-v4.1-flash-1017" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "Fix this TypeScript bug" }], { model: "nova-ultra" });
+    expect(result).toMatchObject({ text: "DeepSeek reply", model: "deepseek/deepseek-v4.1-flash-1017" });
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${MIRROR_URL.replace(/\/v1$/, "")}/alpha/decisions`, expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({ Authorization: `Bearer ${API_KEY}` }),
+    }));
+    expect(postedModels()).toEqual(["deepseek/deepseek-v4.1-flash-1017"]);
+  });
+
+  it("honors Nova Ultra's configured fallback override and disable switch", () => {
+    process.env.POLLINATIONS_FALLBACK_MODEL = "custom/recovery-model";
+    expect(novaUltraModelChain(NOVA_ULTRA_CANDIDATE_MODELS[0]).map(entry => entry.model)).toEqual([
+      NOVA_ULTRA_CANDIDATE_MODELS[0],
+      "custom/recovery-model",
+      NOVA_ULTRA_CANDIDATE_MODELS[1],
+      NOVA_ULTRA_CANDIDATE_MODELS[2],
+      NOVA_ULTRA_CANDIDATE_MODELS[3],
+    ]);
+
+    process.env.POLLINATIONS_FALLBACK_MODEL = "disabled";
+    expect(novaUltraModelChain(NOVA_ULTRA_CANDIDATE_MODELS[0])).toEqual([
+      { model: NOVA_ULTRA_CANDIDATE_MODELS[0] },
+    ]);
+  });
+
+  it("treats inherited decision labels as unknown and falls back to GPT-6 Luna", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ answers: { model: { choice: "toString" } } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "GPT fallback" } }], model: NOVA_ULTRA_CANDIDATE_MODELS[2] }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hello" }], { model: "nova-ultra" });
+    expect(result.model).toBe(NOVA_ULTRA_CANDIDATE_MODELS[2]);
+    expect(postedModels()).toEqual([NOVA_ULTRA_CANDIDATE_MODELS[2]]);
+  });
+
+  it("cancels the decision request and returns a stopped error when the caller aborts", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockImplementationOnce((_url: string | URL | Request, init?: RequestInit) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      }));
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const result = chatWithAiGateway(7, [{ role: "user", content: "hello" }], { model: "nova-ultra", signal: controller.signal });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ kind: "stopped" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  });
+
+  it("dispatches the router sentinel through decision selection", async () => {
+    const previousCatalogue = process.env.NOVA_CHAT_MODELS_JSON;
+    process.env.NOVA_CHAT_MODELS_JSON = JSON.stringify([
+      { id: "nova-pro", label: "Nova Lite", description: "free", tier: "free" },
+      { id: "ultra-alias", label: "Ultra", description: "test router alias", tier: "pro", upstreamModel: NOVA_ULTRA_ROUTER_MODEL },
+    ]);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ answers: { model: { choice: "glm" } } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "routed" } }], model: NOVA_ULTRA_CANDIDATE_MODELS[1] }), { status: 200 }));
+    globalThis.fetch = fetchMock;
+
+    try {
+      const result = await chatWithAiGateway(7, [{ role: "user", content: "hello" }], { model: "ultra-alias" });
+      expect(result.model).toBe(NOVA_ULTRA_CANDIDATE_MODELS[1]);
+      expect(String(fetchMock.mock.calls[1][0])).toContain("/alpha/decisions");
+    } finally {
+      if (previousCatalogue === undefined) delete process.env.NOVA_CHAT_MODELS_JSON;
+      else process.env.NOVA_CHAT_MODELS_JSON = previousCatalogue;
+    }
   });
 
   it("routes the Gemini slot to Coarena with its own credential", async () => {

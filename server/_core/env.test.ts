@@ -419,6 +419,15 @@ describe("resolveThinkerConfig", () => {
     });
   });
 
+  it("keeps Pollinations-only deployments on the Pollinations thinker route", () => {
+    process.env.POLLINATIONS_API_KEY = "sk-pollinations";
+    expect(resolveThinkerConfig()).toEqual({
+      thinkerApiUrl: "https://gen.pollinations.ai/v1",
+      thinkerApiKey: "sk-pollinations",
+      thinkerModel: "community/morriszdweck/glm-5.3-flash-free",
+    });
+  });
+
   it("honors the dedicated endpoint, key and model overrides", () => {
     process.env.THINKER_API_URL = "https://thinker.example.com/v1/";
     process.env.THINKER_API_KEY = "sk-thinker";

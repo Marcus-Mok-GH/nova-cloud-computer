@@ -158,17 +158,15 @@ describe("DashboardLayout single-menu check", () => {
 });
 
 describe("DashboardLayout chat workspace top bar", () => {
-  it("removes the global top bar on the chat workspace", () => {
+  it("keeps the global top bar on the chat workspace", () => {
     mockUser = { name: "Test", email: "t@t.com", role: "user" };
     mockPath = "/app";
     const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
-    expect(html).not.toContain("<header");
-    expect(html).not.toContain('aria-label="Your plan"');
-    expect(html).not.toContain('aria-label="Account menu"');
-    expect(html).not.toContain('aria-label="Open workspace menu"');
-    // the navigation starts at the top edge, not below the 3.5rem bar
-    expect(html).not.toContain("3.5rem");
-    expect(html).toContain("top-[env(safe-area-inset-top)]");
+    expect(html).toContain("<header");
+    expect(html).toContain('aria-label="Your plan"');
+    expect(html).toContain('aria-label="Account menu"');
+    expect(html).toContain('aria-label="Open workspace menu"');
+    expect(html).toContain("top-[calc(3.5rem+env(safe-area-inset-top))]");
   });
 
   it("keeps the global top bar on the other pages", () => {

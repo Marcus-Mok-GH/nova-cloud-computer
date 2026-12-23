@@ -16,6 +16,7 @@ import {
   isInternalChatMessage,
   latestFollowUpSuggestions,
   parseFollowUpMessage,
+  pendingUserContentForChat,
   type LiveChatEvent,
   type PersistedChatMessage,
   type ToolActivity,
@@ -116,6 +117,17 @@ describe("chatWorkflowMode", () => {
         { id: 2, role: "assistant", content: "hello" },
       ])
     ).toBe("build");
+  });
+});
+
+describe("pendingUserContentForChat", () => {
+  it("keeps a submitted message visible in its destination chat during navigation", () => {
+    const pending = { chatId: "new-chat", content: "Build me a website" };
+    expect(pendingUserContentForChat(pending, "new-chat")).toBe(
+      "Build me a website"
+    );
+    expect(pendingUserContentForChat(pending, "another-chat")).toBe("");
+    expect(pendingUserContentForChat(pending, undefined)).toBe("");
   });
 });
 

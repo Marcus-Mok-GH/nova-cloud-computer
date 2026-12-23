@@ -201,6 +201,8 @@ export type ToolActivity = {
    * so the picture stays visible after a reload. Absent for other tools.
    */
   image?: string;
+  /** Bounded, validated preview_file payload. */
+  preview?: { name: string; path: string; mimeType: string; content: string; truncated: boolean };
   /**
    * Live-only accumulation of every progress note a running tool streamed,
    * oldest first, so long-running sub-agents (research_web, editor) can
@@ -394,6 +396,28 @@ function nextToolActivityId(
  */
 const MAX_EMBEDDED_TOOL_IMAGE_CHARS = 6_000_000;
 
+function parseFilePreview(value: unknown): ToolActivity["preview"] {
+  if (!value || typeof value !== "object") return undefined;
+  const preview = value as Record<string, unknown>;
+  const isImage = typeof preview.mimeType === "string" && preview.mimeType.startsWith("image/");
+  const maximum = isImage ? MAX_EMBEDDED_TOOL_IMAGE_CHARS : 40_000;
+  if (
+    typeof preview.name !== "string" || preview.name.length > 240 ||
+    typeof preview.path !== "string" || preview.path.length > 1_000 ||
+    typeof preview.mimeType !== "string" || preview.mimeType.length > 120 ||
+    typeof preview.content !== "string" || preview.content.length > maximum ||
+    typeof preview.truncated !== "boolean"
+  ) return undefined;
+  if (isImage && !/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(preview.content)) return undefined;
+  return {
+    name: preview.name,
+    path: preview.path,
+    mimeType: preview.mimeType,
+    content: preview.content,
+    truncated: preview.truncated,
+  };
+}
+
 export function parsePersistedToolActivity(
   content: string,
   createdAt?: string | Date | null
@@ -432,6 +456,7 @@ export function parsePersistedToolActivity(
         parsed.image.length <= MAX_EMBEDDED_TOOL_IMAGE_CHARS
         ? parsed.image
         : undefined,
+      preview: parseFilePreview(parsed.preview),
     };
   } catch {
     return null;

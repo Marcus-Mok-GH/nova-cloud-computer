@@ -103,6 +103,35 @@ export async function toolReadFile(ctx: ToolCtx): Promise<ToolExecution> {
   };
 }
 
+/** Read-only user-facing preview. Content is capped before it is persisted. */
+export async function toolPreviewFile(ctx: ToolCtx): Promise<ToolExecution> {
+  const { computer, args, folderRows } = ctx;
+  const file = resolveFile(computer, args.file);
+  if (!file)
+    return { ok: false, result: fileNotFoundResult(computer, args.file) };
+  const path =
+    workspaceRelativePathOf(folderRows, file.name, file.folderId ?? null) ??
+    file.name;
+  const mimeType = String(file.mimeType || "text/plain").toLowerCase();
+  const raw = String(file.content ?? "");
+  const isImage =
+    mimeType.startsWith("image/") &&
+    /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(raw);
+  const contentLimit = isImage ? 5_500_000 : 40_000;
+  if (mimeType.startsWith("image/") && !isImage)
+    return {
+      ok: false,
+      result: `Cannot preview ${file.name}: its stored image data is not a supported PNG, JPEG, GIF, or WebP data URI.`,
+    };
+  const content = raw.slice(0, contentLimit);
+  const truncated = raw.length > contentLimit;
+  return {
+    ok: true,
+    result: `Preview ready: ${path}${truncated ? " (content truncated in preview)" : ""}.`,
+    preview: { name: file.name, path, mimeType, content, truncated },
+  };
+}
+
 export async function toolEditFile(ctx: ToolCtx): Promise<ToolExecution> {
   const { computer, args, str, folderRows, mirror, gate, ownerId } = ctx;
   const file = resolveFile(computer, args.file, { strict: true });

@@ -174,6 +174,24 @@ export const WORKSPACE_TOOLS: GatewayToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "preview_file",
+      description:
+        "Show a workspace file to the user in a preview panel. Use this when presenting or asking the user to review a file. Supports text and image files; this tool is read-only.",
+      parameters: {
+        type: "object",
+        properties: {
+          file: {
+            type: "string",
+            description: 'File name, id, or workspace path (e.g. "folder-name/index.html").',
+          },
+        },
+        required: ["file"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "edit_file",
       description:
         "Replace the entire content of an existing workspace file. Read the file first when unsure about its current content.",

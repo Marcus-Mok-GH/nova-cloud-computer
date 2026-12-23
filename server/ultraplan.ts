@@ -62,6 +62,7 @@ const ULTRAPLAN_TOOL_ALLOWLIST = new Set([
   "follow_up",
   "list_workspace",
   "read_file",
+  "preview_file",
   "search_memories",
   "read_memory",
   "read_skill",

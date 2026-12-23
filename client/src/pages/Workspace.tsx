@@ -33,6 +33,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Check,
   CornerDownLeft,
   History,
   ImagePlus,
@@ -119,6 +120,7 @@ export default function Workspace() {
   const utils = trpc.useUtils();
   const [, setLocation] = useLocation();
   const search = useSearch();
+  const [approvalInstruction, setApprovalInstruction] = useState("");
   const chatId =
     typeof window === "undefined"
       ? undefined
@@ -521,7 +523,22 @@ export default function Workspace() {
         title: "Build mode - Nova is carrying out the approved plan.",
       },
     };
-    const modeBadge = workflowBadge[chatWorkflowMode(persisted)];
+    const currentMode = chatWorkflowMode(persisted);
+    const modeBadge = workflowBadge[currentMode];
+    const lastUserIndex = rows.reduce(
+      (latest, row, index) => row.kind === "user" ? index : latest,
+      -1
+    );
+    const approvalReady =
+      currentMode === "plan" &&
+      !agentIsWorking &&
+      !composerBusy &&
+      lastReplyIndex > lastUserIndex;
+    const submitApproval = (message: string) => {
+      if (!chatId || !message.trim()) return;
+      void sendMessage(chatId, message.trim());
+      setApprovalInstruction("");
+    };
     return (
       <DashboardLayout>
         <section
@@ -794,6 +811,39 @@ export default function Workspace() {
                                     }
                                   />
                                 )}
+                              </div>
+                            )}
+                            {approvalReady && index === lastReplyIndex && (
+                              <div data-testid="plan-approval-controls" className="mt-4 flex max-w-[68ch] flex-col gap-3 rounded-xl border border-primary/25 bg-primary/[0.04] p-4">
+                                <p className="text-sm font-medium text-foreground">Plan ready for your approval</p>
+                                <button
+                                  type="button"
+                                  disabled={!accessActive}
+                                  onClick={() => submitApproval("I approve the plan. Please implement it now.")}
+                                  className="inline-flex w-fit items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+                                >
+                                  <Check className="size-4" /> Approve plan
+                                </button>
+                                <form
+                                  onSubmit={event => {
+                                    event.preventDefault();
+                                    const instruction = approvalInstruction.trim();
+                                    if (instruction)
+                                      submitApproval(`I approve the plan. Please implement it with these additional instructions: ${instruction}`);
+                                  }}
+                                  className="flex flex-col gap-2 sm:flex-row"
+                                >
+                                  <Textarea
+                                    value={approvalInstruction}
+                                    onChange={event => setApprovalInstruction(event.target.value)}
+                                    placeholder="Add instructions before approving…"
+                                    aria-label="Additional plan instructions"
+                                    className="min-h-16 flex-1"
+                                  />
+                                  <Button type="submit" disabled={!accessActive || !approvalInstruction.trim()} className="self-end sm:self-stretch">
+                                    Submit & approve
+                                  </Button>
+                                </form>
                               </div>
                             )}
                             {/* Tappable next actions the newest reply offered:

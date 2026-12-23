@@ -32,6 +32,20 @@ const toolActivity: ToolActivity = {
 
 const persistedToolMessage = `${TOOL_ACTIVITY_MESSAGE_PREFIX}${JSON.stringify(toolActivity)}`;
 
+describe("file preview activity payload", () => {
+  it("accepts bounded text and raster image previews and rejects invalid payloads", () => {
+    const parse = (preview: unknown) => parsePersistedToolActivity(
+      `${TOOL_ACTIVITY_MESSAGE_PREFIX}${JSON.stringify({ id: "p1", name: "preview_file", state: "completed", args: {}, preview })}`
+    )?.preview;
+    expect(parse({ name: "notes.md", path: "docs/notes.md", mimeType: "text/markdown", content: "# Notes", truncated: false })).toEqual({
+      name: "notes.md", path: "docs/notes.md", mimeType: "text/markdown", content: "# Notes", truncated: false,
+    });
+    expect(parse({ name: "photo.png", path: "photo.png", mimeType: "image/png", content: "data:image/png;base64,AAAA", truncated: false })?.content).toBe("data:image/png;base64,AAAA");
+    expect(parse({ name: "x", path: "x", mimeType: "text/plain", content: "x".repeat(40_001), truncated: false })).toBeUndefined();
+    expect(parse({ name: "x", path: "x", mimeType: "image/svg+xml", content: "data:image/svg+xml;base64,AAAA", truncated: false })).toBeUndefined();
+  });
+});
+
 describe("dedupeToolActivityMessages", () => {
   const tool = (id: number, state: string) => ({
     id,

@@ -509,6 +509,11 @@ ${
   const ultraplan = options.emailReply
     ? null
     : parseUltraplanCommand(content);
+  // Explicit /ultraplan is also a pending-approval plan. Persist the same
+  // workflow marker used by auto-planning so the chat can offer approval and
+  // the next user reply transitions to build mode.
+  if (ultraplan?.task)
+    await recordAgentMode(ownerId, chatId, "plan");
 
   // `/goal <objective>` starts an autonomous chase - the agent works round after
   // round toward the objective, and the chained segments of a long run continue
@@ -1798,6 +1803,7 @@ ${
           ...(execution.generatedImage
             ? { image: execution.generatedImage }
             : {}),
+          ...(execution.preview ? { preview: execution.preview } : {}),
         });
         messages.push({
           role: "tool",

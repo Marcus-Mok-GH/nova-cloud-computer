@@ -110,6 +110,7 @@ describe("ultraplanAllowsTool", () => {
       "end_turn",
       "list_workspace",
       "read_file",
+      "preview_file",
       "search_memories",
       "read_memory",
       "read_skill",

@@ -61,6 +61,8 @@ export type WorkspaceToolActivity = {
    * the run streams. Absent for every other tool.
    */
   image?: string;
+  /** Bounded file content shown by preview_file; never sent as model result. */
+  preview?: { name: string; path: string; mimeType: string; content: string; truncated: boolean };
 };
 export type WorkspaceAgentOptions = {
   /** Fired after this run's stop-cancellation baseline has been established. */

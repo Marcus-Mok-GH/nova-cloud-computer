@@ -493,6 +493,8 @@ export function toolLineText(activity: ToolActivity): string {
       // The editor specialist passes workspace paths (args.path) while the
       // main agent passes file refs (args.file); both render the same way.
       return withArg("Read File", file || path);
+    case "preview_file":
+      return withArg("Preview File", file || path);
     case "edit_file":
       return withArg("Edit File", file || path);
     case "generate_image":
@@ -750,6 +752,68 @@ export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
  * dispatch below can never drift apart. `code_task` is the legacy name for
  * `editor`; `thinking` uses the generic reasoning panel.
  */
+export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }) {
+  const [showPath, setShowPath] = useState(false);
+  const [showFull, setShowFull] = useState(false);
+  const preview = activity.preview;
+  const args = parseToolArgs(activity);
+  const image = Boolean(
+    preview?.mimeType.startsWith("image/") &&
+    /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(preview.content)
+  );
+  const visibleText = preview
+    ? showFull ? preview.content : preview.content.slice(0, 1800)
+    : "";
+
+  return (
+    <div data-testid="file-preview-panel" className="mt-2 w-full min-w-0 overflow-hidden rounded-xl bg-foreground/[0.03] dark:bg-white/[0.04]">
+      <button
+        type="button"
+        onClick={() => setShowPath(value => !value)}
+        aria-expanded={showPath}
+        className="block w-full truncate border-b border-border/70 px-3.5 py-2.5 text-left text-sm font-semibold text-foreground hover:text-primary"
+      >
+        {preview?.name || trimmedArg(args, "file") || "File preview"}
+      </button>
+      {showPath && (
+        <div data-testid="file-preview-path" className="break-all border-b border-border/70 px-3.5 py-2 text-xs text-muted-foreground">
+          {preview?.path ?? "Path unavailable"}
+        </div>
+      )}
+      {activity.state === "running" ? (
+        <div className="px-3.5 py-3"><LiveNote>Preparing file preview…</LiveNote></div>
+      ) : preview ? (
+        <div className="px-3.5 py-3">
+          {!image && preview.content.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowFull(value => !value)}
+              aria-expanded={showFull}
+              className="mb-2 text-xs font-medium text-primary hover:underline"
+            >
+              {showFull ? "Show preview" : "Show full contents"}
+            </button>
+          )}
+          <div data-testid="file-preview-content" className="max-h-80 overflow-auto rounded-lg bg-background/70 p-3">
+            {image ? (
+              <img src={preview.content} alt={preview.name} className="max-h-72 max-w-full object-contain" />
+            ) : (
+              <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-5">{visibleText}</pre>
+            )}
+            {preview.truncated && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                Preview truncated to fit. The complete file remains in the workspace.
+              </p>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="px-3.5 py-3"><FailedDetail activity={activity} fallback="File preview unavailable." /></div>
+      )}
+    </div>
+  );
+}
+
 const PANEL_COMPONENTS: Record<
   string,
   React.ComponentType<{ activity: ToolActivity }>
@@ -762,6 +826,7 @@ const PANEL_COMPONENTS: Record<
   solve_equation: SolveEquationToolActivity,
   edit_file: EditFileToolActivity,
   generate_image: GeneratedImageToolActivity,
+  preview_file: FilePreviewToolActivity,
 };
 
 /**

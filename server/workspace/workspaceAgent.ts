@@ -998,7 +998,8 @@ ${
 
     // /stop support: a stop request recorded after the run started aborts the
     // run at the next safe point (round boundary or between tool calls).
-    const runStartedAt = await getDatabaseTime();
+    const runStartedAt = options.stopRequestedAfter ?? await getDatabaseTime();
+    await options.onStarted?.();
     const stopRun = async () => {
       const stoppedReply =
         "⏹️ Stopped - this run was cancelled at your request.";

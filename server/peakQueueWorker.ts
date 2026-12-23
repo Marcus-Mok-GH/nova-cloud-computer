@@ -182,6 +182,7 @@ async function dispatchWebItem(item: InferenceQueueItem, payload: InferenceQueue
       uploadContext: payload.uploadContext,
       imageAttachments: payload.images,
       requestStartedAtMs: Date.now(),
+      stopRequestedAfter: item.createdAt,
     });
     await completeInferenceQueueItem(item.id);
   } catch (error) {

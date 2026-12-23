@@ -774,6 +774,8 @@ describe("Segment chaining inside the runner", () => {
 
   it("chains an out-of-budget web segment into a signed continuation", async () => {
     spies.startAgentRunForUser.mockResolvedValue({ id: 602, segment: 0 });
+    const startedAt = new Date("2026-12-23T11:00:00.000Z");
+    const onStarted = vi.fn();
     spies.runWorkspaceAgent.mockResolvedValueOnce({
       message: { content: "Still working." },
       actions: [],
@@ -784,6 +786,8 @@ describe("Segment chaining inside the runner", () => {
       chatId: 3,
       content: "build me a site",
       requestStartedAtMs: Date.now(),
+      stopRequestedAfter: startedAt,
+      onStarted,
     });
     expect(result.runId).toBe(602);
     expect(continuationFetches.length).toBe(1);
@@ -798,7 +802,12 @@ describe("Segment chaining inside the runner", () => {
       7,
       3,
       "build me a site",
-      expect.objectContaining({ channel: "web", continuationPlanned: true })
+      expect.objectContaining({
+        channel: "web",
+        continuationPlanned: true,
+        stopRequestedAfter: startedAt,
+        onStarted,
+      })
     );
     expect(spies.holdAgentRunForContinue).toHaveBeenCalledWith(7, 602);
     expect(spies.finishAgentRunForUser).not.toHaveBeenCalledWith(

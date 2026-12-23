@@ -171,12 +171,19 @@ describe("advancePeakQueue", () => {
   });
 
   it("runs a deferred web turn and closes the item", async () => {
+    const createdAt = new Date("2026-12-23T10:59:00.000Z");
+    const startedAt = new Date("2026-12-23T11:00:00.000Z");
     spies.claimNextInferenceQueueItem.mockResolvedValue(
-      queueItem({ channel: "web", chatId: "chat-1", content: "do it" })
+      queueItem({ channel: "web", chatId: "chat-1", content: "do it", startedAt, createdAt })
     );
     await advancePeakQueue();
     expect(spies.executeWebAgentRun).toHaveBeenCalledWith(
-      expect.objectContaining({ ownerId: 7, chatId: "chat-1", content: "do it" })
+      expect.objectContaining({
+        ownerId: 7,
+        chatId: "chat-1",
+        content: "do it",
+        stopRequestedAfter: createdAt,
+      })
     );
     expect(spies.completeInferenceQueueItem).toHaveBeenCalledWith(1);
   });

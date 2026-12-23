@@ -387,8 +387,11 @@ export interface ExecuteWebAgentRunInput {
   uploadContext?: string;
   imageAttachments?: string[];
   requestStartedAtMs: number;
+  /** Baseline for stop requests made after queued admission or worker claim. */
+  stopRequestedAfter?: Date;
   /** Continuation segments pass the claimed ledger row; fresh runs omit it. */
   continuation?: { runId: number; segment: number };
+  onStarted?: () => void;
   onChunk?: (chunk: string) => void;
   onEvent?: (event: unknown) => void;
 }
@@ -412,7 +415,9 @@ export async function executeWebAgentRun(
     uploadContext,
     imageAttachments,
     requestStartedAtMs,
+    stopRequestedAfter: suppliedStopBaseline,
     continuation,
+    onStarted,
     onChunk,
     onEvent,
   } = input;
@@ -423,6 +428,12 @@ export async function executeWebAgentRun(
     : await startAgentRunForUser(ownerId, { chatId, channel: "web" }).catch(
         () => undefined
       );
+  const runCreatedAt =
+    run && "createdAt" in run && run.createdAt instanceof Date
+      ? run.createdAt
+      : undefined;
+  const stopRequestedAfter =
+    suppliedStopBaseline ?? runCreatedAt ?? new Date(requestStartedAtMs);
   // Resolve routing before the try so the catch path can skip team auto-continue.
   const route = await getAgentChatRoute(ownerId, chatId).catch(
     () => ({ kind: "plain" }) as const
@@ -456,6 +467,8 @@ export async function executeWebAgentRun(
       imageAttachments,
       deadlineAtMs,
       continuationPlanned: mayChain && run !== undefined,
+      stopRequestedAfter,
+      onStarted,
       onChunk,
       onEvent,
     };

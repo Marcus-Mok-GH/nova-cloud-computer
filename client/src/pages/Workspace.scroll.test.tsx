@@ -79,7 +79,7 @@ vi.mock("@/hooks/useWorkspaceChat", () => ({
     handleRegenerate: vi.fn(),
     savedMessages: { data: fixture.messages, isLoading: false },
     queueNotice: null, priorityNotice: null, agentIsWorking: fixture.working,
-    composerBusy: false, pendingUserContent: "", baselineMessageId: 0,
+    composerBusy: false, canStopRun: false, pendingUserContent: "", baselineMessageId: 0,
     liveEvents: fixture.liveEvents, stopLedgerCutoffId: 0, settledWhileAway: false,
     revertChat: vi.fn(), userScrolledUpRef: fixture.scrolledUp,
     pendingEnvVarRequests: [], fulfillEnvVarRequest: vi.fn(), dismissEnvVarRequest: vi.fn(),

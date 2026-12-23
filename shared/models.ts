@@ -131,6 +131,14 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     efforts: NOVA_EFFORTS,
   },
   {
+    id: "nemotron-3.5-lightning",
+    label: "Nemotron 3.5 Lightning",
+    description: "NVIDIA's fast Nemotron 3.5 model for reasoning and tool use.",
+    tier: "plus",
+    upstreamModel: "nvidia/nemotron-3.5-lightning",
+    efforts: NOVA_EFFORTS,
+  },
+  {
     id: "gpt-6-luna",
     label: "GPT-6 Luna",
     description: "OpenAI's GPT-6 Luna - fast, strong coding and reasoning.",

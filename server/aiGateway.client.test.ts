@@ -381,6 +381,16 @@ describe("AI gateway client", () => {
     expect(body).toEqual({ model: "x-ai/grok-4.7", messages: [{ role: "user", content: "hi" }], reasoning_effort: "xhigh" });
   });
 
+  it("routes Nemotron 3.5 Lightning to Pollinations with the selected reasoning effort", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "Nemotron reply" } }] }), { status: 200 }));
+
+    await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "nemotron-3.5-lightning", effort: "max" });
+    const body = JSON.parse(String((globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[1][1].body));
+    expect(body).toEqual({ model: "nvidia/nemotron-3.5-lightning", messages: [{ role: "user", content: "hi" }], reasoning_effort: "xhigh" });
+  });
+
   it("keeps the Plus model open on a Plus plan", async () => {
     getModelAccess.mockResolvedValueOnce("plus");
     globalThis.fetch = vi.fn()

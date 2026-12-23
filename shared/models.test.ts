@@ -37,6 +37,14 @@ describe("shared model catalogue - effort options", () => {
     expect(model.upstreamModel).toBe("x-ai/grok-4.7");
   });
 
+  it("adds Nemotron 3.5 Lightning as a reasoning-capable Plus model", () => {
+    const model = getChatModelById("nemotron-3.5-lightning")!;
+    expect(model.label).toBe("Nemotron 3.5 Lightning");
+    expect(model.tier).toBe("plus");
+    expect(model.upstreamModel).toBe("nvidia/nemotron-3.5-lightning");
+    expect(model.efforts).toEqual(CHAT_EFFORT_OPTIONS);
+  });
+
   it("resolves the retired Gemini Hydrogen ID to Grok 4.7", () => {
     expect(getChatModelById("gemini-4-hydrogen")?.id).toBe("grok-4.7");
   });

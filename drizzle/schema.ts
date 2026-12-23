@@ -98,7 +98,7 @@ export const chats = pgTable("chats", {
 }, table => [
   uniqueIndex("chats_agent_email_thread_unique").on(table.workspaceId, table.agentId, table.emailThreadId),
 ]);
-export const chatMessages = pgTable("chat_messages", { id: serial("id").primaryKey(), chatId: varchar("chatId", { length: 24 }).notNull().references(() => chats.id, { onDelete: "cascade" }), role: chatMessageRole("role").notNull(), content: text("content").notNull(), createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull() });
+export const chatMessages = pgTable("chat_messages", { id: serial("id").primaryKey(), chatId: varchar("chatId", { length: 24 }).notNull().references(() => chats.id, { onDelete: "cascade" }), role: chatMessageRole("role").notNull(), content: text("content").notNull(), createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull() }, table => [index("chat_messages_chat_created_at_idx").on(table.chatId, table.createdAt)]);
 export const conversationMemories = pgTable("conversation_memories", { id: serial("id").primaryKey(), ownerId: integer("ownerId").notNull().references(() => users.id, { onDelete: "cascade" }), chatId: varchar("chatId", { length: 24 }).references(() => chats.id, { onDelete: "cascade" }),
   /** The agent this memory belongs to; null = the workspace's shared (default Nova) memory scope. Each personal agent remembers on its own. */
   agentId: integer("agentId").references((): any => agentProfiles.id, { onDelete: "cascade" }),

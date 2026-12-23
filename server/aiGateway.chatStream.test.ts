@@ -391,7 +391,7 @@ describe("AI gateway chat stream handling", () => {
     });
     expect(
       reasoningParamsForModel(
-        "gemini-3-8-flash",
+        "gpt-6-2-sol",
         "auto",
         "```ts\nconst x = 1;\n```"
       )
@@ -522,14 +522,14 @@ describe("AI gateway chat stream handling", () => {
     expect(reasoningParamsForModel("deepseek/deepseek-v4.1-flash-1017", "max")).toEqual({
       reasoning_effort: "xhigh",
     });
-    // Bare GLM ids (BYOK against Zhipu) and Coarena's Gemini keep "max";
-    // Coarena's luna tops out at "xhigh".
+    // Bare GLM ids (BYOK against Zhipu) keep "max"; Coarena GPT models top
+    // out at "xhigh".
     expect(reasoningParamsForModel("glm-5.3-flash", "max")).toEqual({
       thinking: { type: "enabled" },
       reasoning_effort: "max",
     });
-    expect(reasoningParamsForModel("gemini-3-8-flash", "max")).toEqual({
-      reasoning_effort: "max",
+    expect(reasoningParamsForModel("gpt-6-2-sol", "max")).toEqual({
+      reasoning_effort: "xhigh",
     });
     expect(reasoningParamsForModel("gpt-6-luna", "max")).toEqual({
       reasoning_effort: "xhigh",

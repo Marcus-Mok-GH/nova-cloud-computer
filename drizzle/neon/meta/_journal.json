@@ -501,6 +501,8 @@
     },
     {"idx": 71, "version": "7", "when": 1795879200000, "tag": "0071_outage_credit_compensation", "breakpoints": true},
     {"idx": 72, "version": "7", "when": 1795965600000, "tag": "0072_usage_boosts", "breakpoints": true},
-{"idx": 73, "version": "7", "when": 1796052000000, "tag": "0073_referral_bonuses", "breakpoints": true}
+    {"idx": 73, "version": "7", "when": 1796052000000, "tag": "0073_referral_bonuses", "breakpoints": true},
+    {"idx": 74, "version": "7", "when": 1798063812327, "tag": "0074_swap_gemini_to_gpt62sol", "breakpoints": true},
+    {"idx": 75, "version": "7", "when": 1798065452015, "tag": "0075_chat_messages_chat_created_at_idx", "breakpoints": true}
   ]
 }

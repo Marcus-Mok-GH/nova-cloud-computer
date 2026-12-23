@@ -61,6 +61,7 @@ export const FREE_CHAT_MODEL_ID = "nova-pro";
 /** Public IDs retired from the catalogue but retained for persisted chats. */
 const LEGACY_CHAT_MODEL_ALIASES: Readonly<Record<string, string>> = {
   "gemini-4-hydrogen": "grok-4.7",
+  "gemini-3-8-flash": "gpt-6-2-sol",
 };
 
 /**
@@ -114,11 +115,27 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     efforts: NOVA_EFFORTS,
   },
   {
-    id: "gemini-3-8-flash",
-    label: "Gemini 3.8 Flash",
-    description: "Google's Gemini 3.8 Flash - fast flagship-class answers with long context.",
+    id: "mistral-large-4",
+    label: "Mistral Large 4",
+    description: "Mistral's multimodal reasoning model with tool calling, served through Pollinations AI.",
     tier: "pro",
-    upstreamModel: "gemini-3-8-flash",
+    upstreamModel: "mistralai/mistral-large-4",
+    efforts: NOVA_EFFORTS,
+  },
+  {
+    id: "gpt-6-1-terra",
+    label: "GPT-6.1 Terra",
+    description: "OpenAI's GPT-6.1 Terra - capable reasoning and coding, served through Coarena.",
+    tier: "pro",
+    upstreamModel: "gpt-6-1-terra",
+    efforts: NOVA_EFFORTS,
+  },
+  {
+    id: "gpt-6-2-sol",
+    label: "GPT-6.2 Sol",
+    description: "OpenAI's GPT-6.2 Sol - capable reasoning and coding, served through Coarena.",
+    tier: "pro",
+    upstreamModel: "gpt-6-2-sol",
     efforts: NOVA_EFFORTS,
   },
   {

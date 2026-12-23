@@ -310,16 +310,39 @@ describe("AI gateway client", () => {
     }
   });
 
-  it("routes the Gemini slot to Coarena with its own credential", async () => {
+  it("routes GPT-6.2 Sol to Coarena with its own credential", async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "flash reply" } }], model: "gemini-3-8-flash" }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "GPT-6.2 Sol reply" } }], model: "gpt-6-2-sol" }), { status: 200 }));
 
-    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-3-8-flash" });
-    expect(result).toMatchObject({ text: "flash reply" });
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gpt-6-2-sol" });
+    expect(result).toMatchObject({ text: "GPT-6.2 Sol reply" });
     // The health probe stays on Pollinations; the chat hop goes to Coarena.
     expect(globalThis.fetch).toHaveBeenNthCalledWith(1, `${MIRROR_URL}/models`, expect.anything());
     expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${COARENA_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${COARENA_KEY}` }) }));
+    expect(postedModels()).toEqual(["gpt-6-2-sol"]);
+  });
+
+  it("routes a stale Gemini 3.8 Flash selection to GPT-6.2 Sol on Coarena", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "GPT-6.2 Sol reply" } }], model: "gpt-6-2-sol" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-3-8-flash" });
+    expect(result).toMatchObject({ text: "GPT-6.2 Sol reply" });
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${COARENA_BASE_URL}/chat/completions`, expect.anything());
+    expect(postedModels()).toEqual(["gpt-6-2-sol"]);
+  });
+
+  it("routes GPT-6.1 Terra to Coarena with its own credential", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "GPT-6.1 Terra reply" } }], model: "gpt-6-1-terra" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gpt-6-1-terra" });
+    expect(result).toMatchObject({ text: "GPT-6.1 Terra reply" });
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${COARENA_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${COARENA_KEY}` }) }));
+    expect(postedModels()).toEqual(["gpt-6-1-terra"]);
   });
 
   it("routes the GPT-6 Luna slot to Coarena under its upstream id", async () => {
@@ -340,7 +363,7 @@ describe("AI gateway client", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "busy" } }), { status: 429 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "fallback reply" } }], model: POLLINATIONS_CHAT_MODEL }), { status: 200 }));
 
-    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-3-8-flash" });
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gpt-6-2-sol" });
     expect(result).toMatchObject({ text: "fallback reply" });
     expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${COARENA_BASE_URL}/chat/completions`, expect.anything());
     expect(globalThis.fetch).toHaveBeenNthCalledWith(3, `${MIRROR_URL}/chat/completions`, expect.anything());
@@ -369,6 +392,18 @@ describe("AI gateway client", () => {
     expect(globalThis.fetch).toHaveBeenNthCalledWith(1, `${MIRROR_URL}/models`, expect.anything());
     expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${MIRROR_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${API_KEY}` }) }));
     expect(postedModels()).toEqual(["x-ai/grok-4.7"]);
+  });
+
+  it("routes Mistral Large 4 to Pollinations with its reasoning effort", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "Mistral reply" } }] }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "mistral-large-4", effort: "max" });
+    expect(result).toMatchObject({ text: "Mistral reply" });
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${MIRROR_URL}/chat/completions`, expect.anything());
+    const body = JSON.parse(String((globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[1][1].body));
+    expect(body).toEqual({ model: "mistralai/mistral-large-4", messages: [{ role: "user", content: "hi" }], reasoning_effort: "xhigh" });
   });
 
   it("sends Pollinations the selected reasoning effort for Grok 4.7", async () => {

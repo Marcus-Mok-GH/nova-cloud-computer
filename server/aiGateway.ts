@@ -118,14 +118,14 @@ export class AiGatewayClientError extends Error {
  */
 const POLLINATIONS_API_BASE_URL = "https://gen.pollinations.ai/v1";
 /**
- * Coarena's OpenAI-compatible endpoint: the upstream for the Gemini and
- * Claude Sonnet slots (see shared/models.ts). Only models named here leave
+ * Coarena's OpenAI-compatible endpoint: the upstream for designated Coarena
+ * models (see shared/models.ts). Only models named here leave
  * the Pollinations gateway; the routing reads each request's own body, so a
  * Pollinations fallback hop behind a Coarena model crosses back
  * automatically.
  */
 const COARENA_API_BASE_URL = "https://coarena.ai/api/v1";
-const COARENA_MODELS = new Set(["gemini-3-8-flash", "gpt-6-luna"]);
+const COARENA_MODELS = new Set(["gpt-6-1-terra", "gpt-6-2-sol", "gpt-6-luna"]);
 /** APInex's OpenAI-compatible endpoint for models that explicitly use it. */
 const APINEX_API_BASE_URL = "https://api.apinex.bond/v1";
 const APINEX_MODELS = new Set(["free/gemini-4-hydrogen"]);
@@ -657,15 +657,13 @@ export function reasoningParamsForModel(
 /**
  * Our deepest level ("max") is named differently per route: Pollinations'
  * request schema accepts none | minimal | low | medium | high | xhigh and
- * rejects anything else with a 400, which does NOT fall back, Coarena's
- * GPT-6 Luna tops out at "xhigh" (its live capabilities list is none | low |
- * medium | high | xhigh), while Coarena's Gemini and bare GLM ids
- * (BYOK against the Zhipu API, which documents "max") keep "max". Levels
+ * rejects anything else with a 400, which does NOT fall back; Coarena's GPT
+ * models top out at "xhigh", while bare GLM ids (BYOK against the Zhipu API,
+ * which documents "max") keep "max". Levels
  * below max pass through unchanged.
  */
 function upstreamEffortValue(level: string, modelId: string): string {
   if (level !== "max") return level;
-  if (modelId === "gemini-3-8-flash") return "max";
   if (/^glm-/i.test(modelId.trim())) return "max";
   return "xhigh";
 }

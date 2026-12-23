@@ -691,8 +691,7 @@ export default function Workspace() {
                       </div>
                     </div>
                   ) : (
-                    rows.map(row => {
-                      const index = rows.indexOf(row);
+                    rows.map((row, index) => {
                       if (row.kind === "toolRun")
                         return row.live ? (
                           <div

@@ -1,6 +1,6 @@
 /** Nova's thinking specialist delegate.
  *
- * The heavy lifting is done by Gemini 3.8 Flash served through Coarena's
+ * The heavy lifting is done by GPT-6.2 Sol served through Coarena's
  * OpenAI-compatible endpoint, so the shared specialist transport below is used with the thinker's own
  * base URL, credential and model id (see `resolveThinkerConfig`). The calling
  * agent - Nova's main model - is a fast supervisor that routes and verifies;

@@ -31,6 +31,27 @@ describe("shared model catalogue - effort options", () => {
     expect(model.upstreamModel).toBe("deepseek/deepseek-v4.1-flash-1017");
   });
 
+  it("adds Mistral Large 4 through Pollinations AI", () => {
+    const model = getChatModelById("mistral-large-4")!;
+    expect(model.label).toBe("Mistral Large 4");
+    expect(model.tier).toBe("pro");
+    expect(model.upstreamModel).toBe("mistralai/mistral-large-4");
+  });
+
+  it("adds GPT-6.1 Terra through Coarena", () => {
+    const model = getChatModelById("gpt-6-1-terra")!;
+    expect(model.label).toBe("GPT-6.1 Terra");
+    expect(model.tier).toBe("pro");
+    expect(model.upstreamModel).toBe("gpt-6-1-terra");
+  });
+
+  it("replaces the Gemini slot with Coarena GPT-6.2 Sol", () => {
+    const model = getChatModelById("gpt-6-2-sol")!;
+    expect(model.label).toBe("GPT-6.2 Sol");
+    expect(model.tier).toBe("pro");
+    expect(model.upstreamModel).toBe("gpt-6-2-sol");
+  });
+
   it("adds Grok 4.7 as a Plus-tier model", () => {
     const model = getChatModelById("grok-4.7")!;
     expect(model.tier).toBe("plus");
@@ -47,6 +68,18 @@ describe("shared model catalogue - effort options", () => {
 
   it("resolves the retired Gemini Hydrogen ID to Grok 4.7", () => {
     expect(getChatModelById("gemini-4-hydrogen")?.id).toBe("grok-4.7");
+  });
+
+  it("resolves the retired Gemini 3.8 Flash ID to GPT-6.2 Sol", () => {
+    expect(getChatModelById("gemini-3-8-flash")?.id).toBe("gpt-6-2-sol");
+  });
+
+  it("prefers an exact catalogue match over a legacy model alias", () => {
+    const models = [
+      { id: FREE_CHAT_MODEL_ID, label: "Nova Lite", description: "free", tier: "free" as const },
+      { id: "gemini-3-8-flash", label: "Custom Gemini", description: "custom", tier: "pro" as const, upstreamModel: "custom/gemini" },
+    ];
+    expect(getChatModelById("gemini-3-8-flash", models)?.upstreamModel).toBe("custom/gemini");
   });
 
   it("unlocks each tier only from its own plan level", () => {

@@ -410,12 +410,12 @@ describe("resolveThinkerConfig", () => {
     }
   });
 
-  it("defaults to Coarena with Gemini 3.8 Flash", () => {
+  it("defaults to Coarena with GPT-6.2 Sol", () => {
     process.env.COARENA_API_KEY = "ca-" + "c".repeat(40);
     expect(resolveThinkerConfig()).toEqual({
       thinkerApiUrl: "https://coarena.ai/api/v1",
       thinkerApiKey: "ca-" + "c".repeat(40),
-      thinkerModel: "gemini-3-8-flash",
+      thinkerModel: "gpt-6-2-sol",
     });
   });
 

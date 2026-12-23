@@ -1175,12 +1175,10 @@ export default function Workspace() {
         model: selectedModelId,
         effort: selectedEffortId,
       });
-      // The prompt now belongs to the new conversation. Clear the composer
-      // before awaiting the stream so it cannot linger there during the run.
-      setDraft("");
-      setComposerAttachments([]);
       setLocation(`/app?chatId=${chat.id}`);
       await sendMessage(chat.id, content, images, files);
+      setDraft("");
+      setComposerAttachments([]);
     } catch (error) {
       toast.error(
         error instanceof Error

@@ -39,10 +39,8 @@ import { stopAllSpeech } from "@/lib/speech";
 import {
   appendLiveTextDelta,
   isInternalChatMessage,
-  pendingUserContentForChat,
   upsertLiveToolEvent,
   type LiveChatEvent,
-  type PendingUserMessage,
   type PersistedChatMessage,
   type ToolActivity,
 } from "@/lib/chatMessages";
@@ -95,9 +93,7 @@ export function useWorkspaceChat({
   computer: WorkspaceQuery;
 }) {
   const [draft, setDraft] = useState("");
-  const [pendingUserMessage, setPendingUserMessage] =
-    useState<PendingUserMessage | null>(null);
-  const pendingUserContent = pendingUserContentForChat(pendingUserMessage, chatId);
+  const [pendingUserContent, setPendingUserContent] = useState("");
   const [liveEvents, setLiveEvents] = useState<LiveChatEvent[]>([]);
   const [streamError, setStreamError] = useState<StreamError | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -206,24 +202,17 @@ export function useWorkspaceChat({
   // live transcript instead of in place.
   useEffect(() => {
     stopAllSpeech();
-    // A first send from the overview navigates to its newly created chat while
-    // this hook owns the stream. Do not reset that just-submitted turn as if it
-    // were stale state from the previous conversation.
-    const streamBelongsToOpenedChat =
-      Boolean(streamAbortRef.current) && streamOwnerChatIdRef.current === chatId;
-    if (!streamBelongsToOpenedChat) {
-      stopRequestedRef.current = false;
-      setStopLedgerCutoffId(0);
-      setComposerAttachments([]);
-      setBaselineMessageId(0);
-      setPendingUserMessage(null);
-      setLiveEvents([]);
-      setIsStreaming(false);
-      setStreamError(null);
-      setQueueNotice(null);
-      setPriorityNotice(null);
-      setSettledWhileAway(false);
-    }
+    stopRequestedRef.current = false;
+    setStopLedgerCutoffId(0);
+    setComposerAttachments([]);
+    setBaselineMessageId(0);
+    setPendingUserContent("");
+    setLiveEvents([]);
+    setIsStreaming(false);
+    setStreamError(null);
+    setQueueNotice(null);
+    setPriorityNotice(null);
+    setSettledWhileAway(false);
     // A stream still running for the chat we just left feeds only that view;
     // abort it so it stops holding a connection open. The run itself continues
     // on the server and its rows are already being persisted to the ledger.
@@ -461,9 +450,7 @@ export function useWorkspaceChat({
     void runStatus.refetch();
     setIsStreaming(false);
     if (refreshed) {
-      setPendingUserMessage(current =>
-        current?.chatId === streamChatId ? null : current
-      );
+      setPendingUserContent("");
       setLiveEvents([]);
       // One more read a few seconds later: if the server persisted the final
       // rows just after closing the stream (a queued turn's worker landing a
@@ -508,7 +495,7 @@ export function useWorkspaceChat({
     setBaselineMessageId(
       toPersist.length ? Math.max(...toPersist.map(message => message.id)) : 0
     );
-    setPendingUserMessage({ chatId: targetChatId, content });
+    setPendingUserContent(content);
     setStreamError(null);
     setLiveEvents([]);
     setQueueNotice(null);
@@ -640,7 +627,7 @@ export function useWorkspaceChat({
         // Keep the optimistic user bubble visible even when the server rejected
         // the request before it could persist the row. If it did persist the
         // row, reconciliation hides this copy and avoids a duplicate.
-        setPendingUserMessage({ chatId: targetChatId, content });
+        setPendingUserContent(content);
         setIsStreaming(false);
         setStreamError({ kind: "send", message });
       }

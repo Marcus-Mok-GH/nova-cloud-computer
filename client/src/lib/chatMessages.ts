@@ -47,17 +47,6 @@ export type PersistedChatMessage = {
   createdAt?: string | Date | null;
 };
 
-/** A submitted message waiting for its persisted ledger row, owned by one chat. */
-export type PendingUserMessage = { chatId: string; content: string };
-
-/** Shows an optimistic user message only in the conversation it was sent to. */
-export function pendingUserContentForChat(
-  pending: PendingUserMessage | null,
-  chatId: string | undefined
-): string {
-  return pending && pending.chatId === chatId ? pending.content : "";
-}
-
 /** Coerces a ledger timestamp (tRPC sends ISO strings) to a Date, or null. */
 export function toMessageDate(value: unknown): Date | null {
   if (value instanceof Date) return isNaN(value.getTime()) ? null : value;

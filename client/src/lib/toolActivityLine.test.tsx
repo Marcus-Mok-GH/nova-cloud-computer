@@ -6,6 +6,7 @@ import {
   DiffText,
   EditFileDetail,
   EditFileToolActivity,
+  FilePreviewToolActivity,
   GeneratedImageDetail,
   GeneratedImageToolActivity,
   LiveActivityCard,
@@ -36,7 +37,24 @@ const activity = (
   args: { arguments: argumentsJson },
 });
 
+describe("FilePreviewToolActivity", () => {
+  it("renders the filename and text contents in the preview panel", () => {
+    const markup = renderToStaticMarkup(<FilePreviewToolActivity activity={{
+      ...activity("preview_file", '{"file":"docs/notes.md"}'),
+      preview: { name: "notes.md", path: "docs/notes.md", mimeType: "text/markdown", content: "# Hello", truncated: false },
+    }} />);
+    expect(markup).toContain("notes.md");
+    expect(markup).toContain("# Hello");
+    expect(markup).toContain("file-preview-panel");
+  });
+});
+
 describe("toolLineText", () => {
+  it("labels preview_file calls as expandable panels", () => {
+    expect(toolLineText(activity("preview_file", '{"file":"docs/notes.md"}'))).toBe("Preview File docs/notes.md");
+    expect(isPanelToolActivity("preview_file")).toBe(true);
+  });
+
   it("formats read/edit/delete file one-liners", () => {
     expect(toolLineText(activity("read_file", '{"file":"notes.txt"}'))).toBe(
       "Read File notes.txt"

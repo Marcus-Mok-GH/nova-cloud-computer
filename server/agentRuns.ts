@@ -386,6 +386,8 @@ export interface ExecuteWebAgentRunInput {
   /** Attachment context appended to the agent's turn but hidden from the chat bubble. */
   uploadContext?: string;
   imageAttachments?: string[];
+  /** Explicit approval of the exact plan revision shown in the web UI. */
+  planApprovalRevision?: string;
   requestStartedAtMs: number;
   /** Baseline for stop requests made after queued admission or worker claim. */
   stopRequestedAfter?: Date;
@@ -465,6 +467,7 @@ export async function executeWebAgentRun(
       channel: "web" as const,
       uploadContext,
       imageAttachments,
+      planApprovalRevision: input.planApprovalRevision,
       deadlineAtMs,
       continuationPlanned: mayChain && run !== undefined,
       stopRequestedAfter,

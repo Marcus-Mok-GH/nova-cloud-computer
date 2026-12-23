@@ -33,6 +33,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Check,
   CornerDownLeft,
   History,
   ImagePlus,
@@ -51,6 +52,7 @@ import {
   AI_UNAVAILABLE_PREFIX,
 } from "@shared/const";
 import { latestGoalState } from "@shared/goal";
+import { latestPlanApprovalState } from "@shared/planApproval";
 import { SLASH_COMMANDS, type SlashCommand } from "@shared/commands";
 import { SLASH_MENU_ID, SlashCommandMenu } from "@/components/SlashCommandMenu";
 import { GoalBadge } from "@/components/GoalBadge";
@@ -119,6 +121,9 @@ export default function Workspace() {
   const utils = trpc.useUtils();
   const [, setLocation] = useLocation();
   const search = useSearch();
+  const [approvalInstructionsByChat, setApprovalInstructionsByChat] = useState<
+    Record<string, string>
+  >({});
   const chatId =
     typeof window === "undefined"
       ? undefined
@@ -409,6 +414,7 @@ export default function Workspace() {
     // rows the server reads), shown as a header badge. Null for a chat that
     // never had one, or whose goal the user cleared.
     const chatGoal = latestGoalState(persisted);
+    const planApprovalState = latestPlanApprovalState(persisted);
     // Internal bookkeeping rows (tool activity is rendered separately,
     // acceptance markers never) stay out of the visible bubble list.
     const visibleMessages = dedupeToolActivityMessages(
@@ -521,7 +527,34 @@ export default function Workspace() {
         title: "Build mode - Nova is carrying out the approved plan.",
       },
     };
-    const modeBadge = workflowBadge[chatWorkflowMode(persisted)];
+    const currentMode = chatWorkflowMode(persisted);
+    const modeBadge = workflowBadge[currentMode];
+    const approvalReady =
+      currentMode === "plan" &&
+      planApprovalState?.status === "ready" &&
+      !agentIsWorking &&
+      !composerBusy;
+    const approvalInstruction = approvalInstructionsByChat[chatId] ?? "";
+    const submitApproval = async (message: string) => {
+      if (
+        !chatId ||
+        planApprovalState?.status !== "ready" ||
+        !message.trim()
+      ) return;
+      const sent = await sendMessage(
+        chatId,
+        message.trim(),
+        [],
+        [],
+        planApprovalState.revision
+      );
+      if (sent)
+        setApprovalInstructionsByChat(previous => {
+          const next = { ...previous };
+          delete next[chatId];
+          return next;
+        });
+    };
     return (
       <DashboardLayout>
         <section
@@ -794,6 +827,44 @@ export default function Workspace() {
                                     }
                                   />
                                 )}
+                              </div>
+                            )}
+                            {approvalReady && index === lastReplyIndex && (
+                              <div data-testid="plan-approval-controls" className="mt-4 flex max-w-[68ch] flex-col gap-3 rounded-xl border border-primary/25 bg-primary/[0.04] p-4">
+                                <p className="text-sm font-medium text-foreground">Plan ready for your approval</p>
+                                <button
+                                  type="button"
+                                  disabled={!accessActive}
+                                  onClick={() => void submitApproval("I approve the plan. Please implement it now.")}
+                                  className="inline-flex w-fit items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+                                >
+                                  <Check className="size-4" /> Approve plan
+                                </button>
+                                <form
+                                  onSubmit={event => {
+                                    event.preventDefault();
+                                    const instruction = approvalInstruction.trim();
+                                    if (instruction)
+                                      void submitApproval(`I approve the plan. Please implement it with these additional instructions: ${instruction}`);
+                                  }}
+                                  className="flex flex-col gap-2 sm:flex-row"
+                                >
+                                  <Textarea
+                                    value={approvalInstruction}
+                                    onChange={event =>
+                                      setApprovalInstructionsByChat(previous => ({
+                                        ...previous,
+                                        [chatId]: event.target.value,
+                                      }))
+                                    }
+                                    placeholder="Add instructions before approving…"
+                                    aria-label="Additional plan instructions"
+                                    className="min-h-16 flex-1"
+                                  />
+                                  <Button type="submit" disabled={!accessActive || !approvalInstruction.trim()} className="self-end sm:self-stretch">
+                                    Submit & approve
+                                  </Button>
+                                </form>
                               </div>
                             )}
                             {/* Tappable next actions the newest reply offered:

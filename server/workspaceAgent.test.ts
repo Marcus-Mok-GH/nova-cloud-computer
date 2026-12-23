@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AI_UNAVAILABLE_PREFIX,
   GOAL_MESSAGE_PREFIX,
+  PLAN_APPROVAL_STATE_MESSAGE_PREFIX,
   TOOL_ACTIVITY_MESSAGE_PREFIX,
 } from "@shared/const";
+import { createHash } from "node:crypto";
 import {
   formatGoalMarker,
   MAX_GOAL_SEGMENTS,
@@ -759,36 +761,90 @@ describe("Nova tool-calling workspace agent", () => {
     );
   });
 
-  it("enters build mode when the user replies after a plan was drafted", async () => {
+  it("keeps ordinary replies in plan mode until explicit approval metadata arrives", async () => {
     chatMessages.mockResolvedValueOnce([
       { id: 1, role: "user", content: "create a landing page" },
       { id: 2, role: "assistant", content: "Here is the plan." },
       { id: 3, role: "assistant", content: `${AGENT_MODE_MESSAGE_PREFIX}plan` },
     ]);
-    chatWithAiGateway.mockResolvedValueOnce(
-      chatResult({ text: "Building it now." })
-    );
+    chatWithAiGateway.mockResolvedValueOnce(chatResult({ text: "I will keep refining the plan." }));
     await runWorkspaceAgent(1, 3, "looks good, go ahead");
     const [, messages, options] = chatWithAiGateway.mock.calls[0];
     const toolNames = options.tools.map(
       (tool: { function: { name: string } }) => tool.function.name
     );
-    expect(toolNames).toContain("create_file");
+    expect(toolNames).toContain("create_plan");
+    expect(toolNames).toContain("edit_plan");
+    expect(toolNames).not.toContain("create_file");
     expect(toolNames).not.toContain("start_planning");
     expect(messages[0].content).not.toContain("[CHAT MODE]");
-    const buildInstruction = messages.find(
+    const planInstruction = messages.find(
       (message: { content?: unknown }) =>
         typeof message.content === "string" &&
-        message.content.includes("[BUILD mode]")
+        message.content.includes("[PLAN MODE]")
     );
-    expect(buildInstruction?.role).toBe("user");
-    expect(buildInstruction?.content).toContain("PLAN_3.md");
+    expect(planInstruction?.role).toBe("user");
+    expect(planInstruction?.content).toContain("NOT approval");
     // The persisted user bubble keeps the clean reply the user typed.
     const userBubble = append.mock.calls.find(call => call[1].role === "user");
     expect(userBubble?.[1].content).toBe("looks good, go ahead");
-    expect(append).toHaveBeenCalledWith(
+    expect(append).not.toHaveBeenCalledWith(
       1,
       expect.objectContaining({ content: `${AGENT_MODE_MESSAGE_PREFIX}build` })
+    );
+  });
+
+  it("enters build only when approval matches the current ready plan revision", async () => {
+    const plan = "# Reviewed plan\n\nCreate the landing page.";
+    const revision = createHash("sha256").update(plan, "utf8").digest("hex");
+    chatMessages.mockResolvedValueOnce([
+      { id: 1, role: "user", content: "create a landing page" },
+      { id: 2, role: "assistant", content: "Here is the plan." },
+      { id: 3, role: "assistant", content: `${AGENT_MODE_MESSAGE_PREFIX}plan` },
+      {
+        id: 4,
+        role: "assistant",
+        content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+          status: "ready",
+          planId: "plan-test-123",
+          revision,
+        })}`,
+      },
+    ]);
+    computer.mockResolvedValueOnce({
+      workspace: {
+        id: 41,
+        persistentSandboxId: "sbx-vm",
+        snapshotId: null,
+        fileRevision: 0,
+        snapshotRevision: null,
+      },
+      folders: [],
+      files: [{ id: 22, name: "PLAN_3.md", folderId: null, content: plan }],
+    });
+    chatWithAiGateway.mockResolvedValueOnce(
+      chatResult({ text: "Implementing the approved plan." })
+    );
+
+    await runWorkspaceAgent(1, 3, "Please proceed", {
+      planApprovalRevision: revision,
+    });
+
+    const [, messages, options] = chatWithAiGateway.mock.calls[0];
+    const toolNames = options.tools.map(
+      (tool: { function: { name: string } }) => tool.function.name
+    );
+    expect(toolNames).toContain("create_file");
+    expect(messages.some(
+      (message: { content?: unknown }) =>
+        typeof message.content === "string" &&
+        message.content.includes("server validated the user's explicit approval")
+    )).toBe(true);
+    expect(append).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        content: expect.stringContaining('"status":"approved"'),
+      })
     );
   });
 

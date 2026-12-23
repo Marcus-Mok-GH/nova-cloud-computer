@@ -493,6 +493,8 @@ export function toolLineText(activity: ToolActivity): string {
       // The editor specialist passes workspace paths (args.path) while the
       // main agent passes file refs (args.file); both render the same way.
       return withArg("Read File", file || path);
+    case "preview_file":
+      return withArg("Preview File", file || path);
     case "edit_file":
       return withArg("Edit File", file || path);
     case "generate_image":
@@ -750,6 +752,112 @@ export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
  * dispatch below can never drift apart. `code_task` is the legacy name for
  * `editor`; `thinking` uses the generic reasoning panel.
  */
+export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }) {
+  const [showPath, setShowPath] = useState(false);
+  const [showFull, setShowFull] = useState(false);
+  const [loadedFile, setLoadedFile] = useState<{
+    id: number;
+    content: string;
+    mimeType: string;
+    truncated: boolean;
+  } | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const preview = activity.preview;
+  const args = parseToolArgs(activity);
+  useEffect(() => {
+    setLoadedFile(null);
+    setLoadError("");
+    if (!preview || preview.content || !preview.fileId) return;
+    const controller = new AbortController();
+    void fetch(`/api/workspace/files/${preview.fileId}/preview`, {
+      credentials: "include",
+      signal: controller.signal,
+    }).then(async response => {
+      const body = (await response.json().catch(() => null)) as {
+        content?: unknown;
+        mimeType?: unknown;
+        truncated?: unknown;
+        error?: unknown;
+      } | null;
+      if (!response.ok || typeof body?.content !== "string" || typeof body.mimeType !== "string")
+        throw new Error(typeof body?.error === "string" ? body.error : "The current file could not be loaded.");
+      setLoadedFile({
+        id: preview.fileId!,
+        content: body.content,
+        mimeType: body.mimeType,
+        truncated: body.truncated === true,
+      });
+    }).catch(error => {
+      if (!controller.signal.aborted)
+        setLoadError(error instanceof Error ? error.message : "The current file could not be loaded.");
+    });
+    return () => controller.abort();
+  }, [preview?.fileId, preview?.content]);
+  const content = preview?.content || (preview?.fileId && preview.fileId === loadedFile?.id ? loadedFile.content : "");
+  const mimeType = preview?.content ? preview.mimeType : loadedFile?.mimeType ?? preview?.mimeType;
+  const truncated = preview?.content ? preview.truncated : loadedFile?.truncated ?? preview?.truncated;
+  const loadingCurrentFile = Boolean(
+    preview && !preview.content && preview.fileId && loadedFile?.id !== preview.fileId && !loadError
+  );
+  const image = Boolean(
+    mimeType?.startsWith("image/") &&
+    /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(content)
+  );
+  const visibleText = preview
+    ? showFull ? content : content.slice(0, 1800)
+    : "";
+
+  return (
+    <div data-testid="file-preview-panel" className="mt-2 w-full min-w-0 overflow-hidden rounded-xl bg-foreground/[0.03] dark:bg-white/[0.04]">
+      <button
+        type="button"
+        onClick={() => setShowPath(value => !value)}
+        aria-expanded={showPath}
+        className="block w-full truncate border-b border-border/70 px-3.5 py-2.5 text-left text-sm font-semibold text-foreground hover:text-primary"
+      >
+        {preview?.name || trimmedArg(args, "file") || "File preview"}
+      </button>
+      {showPath && (
+        <div data-testid="file-preview-path" className="break-all border-b border-border/70 px-3.5 py-2 text-xs text-muted-foreground">
+          {preview?.path ?? "Path unavailable"}
+        </div>
+      )}
+      {activity.state === "running" ? (
+        <div className="px-3.5 py-3"><LiveNote>Preparing file preview…</LiveNote></div>
+      ) : preview ? (
+        <div className="px-3.5 py-3">
+          {loadingCurrentFile && <p className="mb-2 text-xs text-muted-foreground">Loading current file contents…</p>}
+          {loadError && <p role="alert" className="mb-2 text-xs text-destructive">{loadError}</p>}
+          {!image && content.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowFull(value => !value)}
+              aria-expanded={showFull}
+              className="mb-2 text-xs font-medium text-primary hover:underline"
+            >
+              {showFull ? "Show preview" : "Show full contents"}
+            </button>
+          )}
+          <div data-testid="file-preview-content" className="max-h-80 overflow-auto rounded-lg bg-background/70 p-3">
+            {image ? (
+              <img src={content} alt={preview.name} className="max-h-72 max-w-full object-contain" />
+            ) : (
+              <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-5">{visibleText}</pre>
+            )}
+            {truncated && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                Preview truncated to fit. The complete file remains in the workspace.
+              </p>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="px-3.5 py-3"><FailedDetail activity={activity} fallback="File preview unavailable." /></div>
+      )}
+    </div>
+  );
+}
+
 const PANEL_COMPONENTS: Record<
   string,
   React.ComponentType<{ activity: ToolActivity }>
@@ -762,6 +870,7 @@ const PANEL_COMPONENTS: Record<
   solve_equation: SolveEquationToolActivity,
   edit_file: EditFileToolActivity,
   generate_image: GeneratedImageToolActivity,
+  preview_file: FilePreviewToolActivity,
 };
 
 /**

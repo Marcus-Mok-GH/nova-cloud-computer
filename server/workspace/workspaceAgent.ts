@@ -2,6 +2,7 @@ import {
   AI_UNAVAILABLE_PREFIX,
   GOAL_MESSAGE_PREFIX,
   INTERNAL_MESSAGE_PREFIXES,
+  PLAN_APPROVAL_STATE_MESSAGE_PREFIX,
   TOOL_ACTIVITY_MESSAGE_PREFIX,
 } from "@shared/const";
 import { sleep } from "@shared/timing";
@@ -79,9 +80,18 @@ import {
   buildUltraplanInstruction,
   isPlanTool,
   parseUltraplanCommand,
+  planFileName,
   ultraplanAllowsTool,
   ULTRAPLAN_USAGE,
 } from "../ultraplan";
+import {
+  latestPlanApprovalState,
+} from "@shared/planApproval";
+import {
+  newPlanId,
+  planRevisionHash,
+  recordPlanApprovalState,
+} from "../planApproval";
 import {
   AGENT_MODE_MESSAGE_PREFIX,
   START_BUILD_TOOL,
@@ -325,10 +335,13 @@ export async function runWorkspaceAgent(
     // the web app can show the task as it happens; the client renders the
     // latest row per activity id.
     try {
+      const persistedTool = tool.preview
+        ? { ...tool, preview: { ...tool.preview, content: "" } }
+        : tool;
       await appendChatMessageForUser(ownerId, {
         chatId,
         role: "assistant",
-        content: `${TOOL_ACTIVITY_MESSAGE_PREFIX}${JSON.stringify(tool)}`,
+        content: `${TOOL_ACTIVITY_MESSAGE_PREFIX}${JSON.stringify(persistedTool)}`,
       });
     } catch (error) {
       console.error("[Tool activity] failed to persist", error);
@@ -509,6 +522,21 @@ ${
   const ultraplan = options.emailReply
     ? null
     : parseUltraplanCommand(content);
+  let activePlanId: string | undefined =
+    ultraplan?.task ? newPlanId() : undefined;
+  let planWrittenThisRun = false;
+  let planApprovalAccepted = false;
+  let planApprovalRejected = false;
+  // Explicit /ultraplan is also a pending-approval plan. Persist the same
+  // workflow marker used by auto-planning so the chat can offer approval and
+  // the next user reply transitions to build mode.
+  if (ultraplan?.task) {
+    await recordAgentMode(ownerId, chatId, "plan");
+    await recordPlanApprovalState(ownerId, chatId, {
+      status: "pending",
+      planId: activePlanId!,
+    });
+  }
 
   // `/goal <objective>` starts an autonomous chase - the agent works round after
   // round toward the objective, and the chained segments of a long run continue
@@ -706,14 +734,75 @@ ${
     const resolvedMode = modesEnabled
       ? resolveAgentMode(priorMessages)
       : { mode: "build" as const, isNewChat: false, fromPlan: false };
-    let agentMode: AgentMode = resolvedMode.mode;
+    let agentMode: AgentMode = ultraplan ? "plan" : resolvedMode.mode;
+    const previousPlanState = latestPlanApprovalState(priorMessages);
+    // A plan marker is not approval. Keep every ordinary reply and automatic
+    // continuation in the read-only planning toolset until the web client sends
+    // a structured approval for the exact ready revision.
+    if (
+      modesEnabled &&
+      !ultraplan &&
+      priorMessages.some(message =>
+        message.content === `${AGENT_MODE_MESSAGE_PREFIX}plan`
+      )
+    ) {
+      const latestMode = [...priorMessages]
+        .reverse()
+        .find(message => message.content.startsWith(AGENT_MODE_MESSAGE_PREFIX))
+        ?.content.slice(AGENT_MODE_MESSAGE_PREFIX.length);
+      if (latestMode === "plan") {
+        agentMode = "plan";
+        activePlanId = previousPlanState?.planId ?? newPlanId();
+        if (!previousPlanState) {
+          await recordPlanApprovalState(ownerId, chatId, {
+            status: "pending",
+            planId: activePlanId,
+          });
+        }
+        const requestedRevision = options.planApprovalRevision;
+        if (!requestedRevision && previousPlanState?.status === "ready") {
+          await recordPlanApprovalState(ownerId, chatId, {
+            status: "pending",
+            planId: previousPlanState.planId,
+          });
+        }
+        if (requestedRevision) {
+          const planFile = computer.files.find(
+            file =>
+              (file.folderId ?? null) === null &&
+              file.name.toLowerCase() === planFileName(chatId).toLowerCase()
+          );
+          const currentRevision = planFile
+            ? planRevisionHash(String(planFile.content ?? ""))
+            : null;
+          if (
+            previousPlanState?.status === "ready" &&
+            previousPlanState.revision === requestedRevision &&
+            currentRevision === requestedRevision
+          ) {
+            planApprovalAccepted = true;
+            agentMode = "build";
+            await recordPlanApprovalState(ownerId, chatId, {
+              status: "approved",
+              planId: previousPlanState.planId,
+              revision: requestedRevision,
+            });
+            await recordAgentMode(ownerId, chatId, "build");
+          } else {
+            planApprovalRejected = true;
+            activePlanId = newPlanId();
+            await recordPlanApprovalState(ownerId, chatId, {
+              status: "pending",
+              planId: activePlanId,
+            });
+          }
+        }
+      }
+    }
     // A brand-new conversation starts in chat mode; record it so the mode
-    // survives the turn. A "plan" marker means a plan was drafted and the user
-    // has now replied, which enters build for this run.
+    // survives the turn. A plan marker alone never grants build permissions.
     if (modesEnabled && resolvedMode.isNewChat)
       await recordAgentMode(ownerId, chatId, "chat");
-    if (modesEnabled && resolvedMode.fromPlan)
-      await recordAgentMode(ownerId, chatId, "build");
 
     /**
      * The goal chase this run is part of, or null when it is an ordinary run.
@@ -773,7 +862,9 @@ ${
     // Inbound-email runs drop it through their own strict allowlist below.
     const allTools = workspaceToolsForConnectors(connectedConnectors).filter(
       tool =>
-        !(options.channel === "telegram" && tool.function.name === "follow_up")
+        !(options.channel === "telegram" &&
+          (tool.function.name === "follow_up" ||
+            tool.function.name === "preview_file"))
     );
     // The full toolkit an ordinary build turn gets: everything the previous
     // filter allowed, minus the plan-writing tools and the chat transition tool.
@@ -904,9 +995,11 @@ ${
         })}`
       : ultraplan
         ? `${content}\n\n${buildUltraplanInstruction(ultraplan.task, options.channel)}`
-        : resolvedMode.fromPlan
+        : planApprovalAccepted
           ? `${content}\n\n${buildBuildModeInstruction(chatId, options.channel)}`
-          : content;
+          : agentMode === "plan"
+            ? `${content}\n\n[PLAN MODE]\nThis conversation is waiting for explicit approval. Stay read-only except for researching and creating or editing the plan. An ordinary follow-up, the word “approved,” or an automatic continuation is NOT approval. Do not carry out implementation or other workspace changes. ${planApprovalRejected ? "The prior approval was stale and did not authorize changes. Refresh the plan from current workspace state, explain the mismatch, and wait for a fresh approval." : "Only the explicit plan approval controls in the web app can authorize implementation."}`
+            : content;
     const modelContent = options.uploadContext
       ? `${modelInput}${options.uploadContext}`
       : modelInput;
@@ -947,6 +1040,7 @@ ${
           !m.content.startsWith(TOOL_ACTIVITY_MESSAGE_PREFIX) &&
           !m.content.startsWith(SPECIALIST_ACCEPTANCE_MESSAGE_PREFIX) &&
           !m.content.startsWith(AGENT_MODE_MESSAGE_PREFIX) &&
+          !m.content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX) &&
           !m.content.startsWith(FOLLOW_UP_MESSAGE_PREFIX) &&
           !m.content.startsWith(GOAL_MESSAGE_PREFIX)
       )
@@ -1546,8 +1640,13 @@ ${
           }
           if (modesEnabled && agentMode === "chat") {
             agentMode = "plan";
+            activePlanId = newPlanId();
             agentTools = toolsForMode();
             await recordAgentMode(ownerId, chatId, "plan");
+            await recordPlanApprovalState(ownerId, chatId, {
+              status: "pending",
+              planId: activePlanId,
+            });
             await emitTool({
               id: call.id,
               name: call.name,
@@ -1560,7 +1659,7 @@ ${
               role: "tool",
               tool_call_id: call.id,
               content:
-                "Planning mode is now active. Research the task with the read-only tools you now have and draft the plan with create_plan.",
+                "Planning mode is now active. Research the task with the read-only tools you now have and draft the plan with create_plan. A later ordinary message is not approval; only an explicit approval from the web plan controls will unlock build tools.",
             });
             messages.push({
               role: "user",
@@ -1766,6 +1865,7 @@ ${
         // them at the bottom - the research report's own source list and the
         // page a browse call opened both count, failed calls do not.
         citations.record(call.name, call.arguments, execution);
+        if (execution.ok && isPlanTool(call.name)) planWrittenThisRun = true;
         if (execution.action) actions.push(execution.action);
         lastRoundSummaries.push(toolSummary(call, execution));
         if (!execution.ok) {
@@ -1798,6 +1898,7 @@ ${
           ...(execution.generatedImage
             ? { image: execution.generatedImage }
             : {}),
+          ...(execution.preview ? { preview: execution.preview } : {}),
         });
         messages.push({
           role: "tool",
@@ -1962,6 +2063,38 @@ ${
     else if (hasReply && citationBlock && streamedReplyChars > 0)
       await options.onChunk?.(citationBlock);
     const message = hasReply ? await persistAssistant(reply) : undefined;
+    if (
+      !options.emailReply &&
+      !options.agentChat &&
+      !goalRun &&
+      agentMode === "plan" &&
+      activePlanId &&
+      endTurnCalled &&
+      hasReply &&
+      !closedByDeadline &&
+      failedSteps.length === 0
+    ) {
+      const settledComputer = await getWorkspaceComputer(ownerId);
+      const planFile = settledComputer.files.find(
+        file =>
+          (file.folderId ?? null) === null &&
+          file.name.toLowerCase() === planFileName(chatId).toLowerCase()
+      );
+      if (planFile) {
+        const planContent = String(planFile.content ?? "");
+        const revision = planRevisionHash(planContent);
+        const unchangedReadyPlan =
+          previousPlanState?.status === "ready" &&
+          previousPlanState.revision === revision;
+        if (planContent.trim() && (planWrittenThisRun || unchangedReadyPlan)) {
+          await recordPlanApprovalState(ownerId, chatId, {
+            status: "ready",
+            planId: activePlanId,
+            revision,
+          });
+        }
+      }
+    }
     // The turn's follow-up suggestions ride directly beneath the reply they
     // belong to as an internal ledger row the web client renders as tappable
     // chips. A deadline close is not a settled turn - the continuation runs

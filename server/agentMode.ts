@@ -92,8 +92,9 @@ export function chatModeAllowsTool(name: string): boolean {
 }
 
 /**
- * Resolves the workflow mode a run should use. A recorded marker wins; "plan"
- * means a plan was drafted and the user has now replied, which enters build.
+ * Resolves the default workflow mode for a run. A "plan" marker deliberately
+ * does not grant build access: only a separately validated, revision-bound
+ * approval may transition the conversation to build.
  * With no marker, a chat that already has an assistant turn is an existing
  * conversation and keeps the full toolkit (build); a chat with no assistant
  * turn yet is new, so it starts in chat mode.
@@ -103,7 +104,7 @@ export function resolveAgentMode(
 ): { mode: "chat" | "build"; isNewChat: boolean; fromPlan: boolean } {
   const marker = latestAgentModeMarker(messages);
   if (marker === "plan")
-    return { mode: "build", isNewChat: false, fromPlan: true };
+    return { mode: "chat", isNewChat: false, fromPlan: false };
   if (marker === "chat" || marker === "build")
     return { mode: marker, isNewChat: false, fromPlan: false };
   const hasAssistant = messages.some(message => message.role === "assistant");
@@ -144,7 +145,8 @@ export function buildChatModePromptBlock(): string {
 }
 
 /**
- * The turn instruction that enters build mode after the user approves a plan.
+ * The turn instruction that enters build mode after the user approves the
+ * exact plan revision the server validated.
  * It is added to the model's user turn only (the visible bubble keeps the
  * user's clean reply).
  */
@@ -157,5 +159,5 @@ export function buildBuildModeInstruction(
     channel === "telegram"
       ? "This request arrived over Telegram, so keep your final reply as plain text."
       : "This request arrived in the Nova web app.";
-  return `[BUILD mode]\nThe user has reviewed the plan you drafted and their reply approves it. Implement the plan now, end-to-end, using the full toolkit, and verify the work before you finish. Read ${planFile} from the workspace root first with read_file when it exists and follow it; if their reply instead asked to change the plan, treat the changed version as the plan and implement that. ${formatting}`;
+  return `[BUILD mode]\nThe server validated the user's explicit approval of the current ${planFile} revision. Implement that approved plan now, end-to-end, using the full toolkit, and verify the work before you finish. Read ${planFile} from the workspace root first with read_file and follow the approved contents exactly. If the user asked for changes instead of approving, do not act; return to planning and wait for a fresh explicit approval. ${formatting}`;
 }

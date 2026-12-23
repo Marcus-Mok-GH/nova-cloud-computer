@@ -78,12 +78,12 @@ describe("resolveAgentMode", () => {
     ).toBe("build");
   });
 
-  it("enters build when the user replies after a plan", () => {
+  it("does not treat a plan marker alone as user approval", () => {
     expect(
       resolveAgentMode([
         { role: "assistant", content: `${AGENT_MODE_MESSAGE_PREFIX}plan` },
       ])
-    ).toEqual({ mode: "build", isNewChat: false, fromPlan: true });
+    ).toEqual({ mode: "chat", isNewChat: false, fromPlan: false });
   });
 });
 

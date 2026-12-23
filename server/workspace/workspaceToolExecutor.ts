@@ -28,7 +28,7 @@ import {
   type WorkspaceToolActivity,
 } from "./workspaceAgentTypes";
 import { describeWorkspace } from "../workspaceTools/resolve";
-import { toolCreateFile, toolReadFile, toolEditFile, toolRenameFile, toolMoveFile, toolDeleteFile } from "../workspaceTools/files";
+import { toolCreateFile, toolReadFile, toolPreviewFile, toolEditFile, toolRenameFile, toolMoveFile, toolDeleteFile } from "../workspaceTools/files";
 import { toolCreateFolder, toolRenameFolder, toolMoveFolder, toolDeleteFolder } from "../workspaceTools/folders";
 import { toolCreatePlan, toolEditPlan } from "../workspaceTools/plans";
 import { toolDeployWebsite, toolDeleteWebsite, toolCreateProjectTemplate } from "../workspaceTools/deploy";
@@ -268,6 +268,8 @@ export async function executeWorkspaceTool(
       return toolCreateFile(ctx);
     case "read_file":
       return toolReadFile(ctx);
+    case "preview_file":
+      return toolPreviewFile(ctx);
     case "edit_file":
       return toolEditFile(ctx);
     case "rename_file":

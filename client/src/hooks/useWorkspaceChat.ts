@@ -506,7 +506,8 @@ export function useWorkspaceChat({
     targetChatId: string,
     content: string,
     images: string[] = [],
-    files: ChatFileUpload[] = []
+    files: ChatFileUpload[] = [],
+    planApprovalRevision?: string
   ): Promise<boolean> => {
     userScrolledUpRef.current = false;
     // Supersede any stream still running (a previous send, or one left behind
@@ -542,6 +543,7 @@ export function useWorkspaceChat({
         body: JSON.stringify({
           chatId: targetChatId,
           content,
+          ...(planApprovalRevision ? { planApprovalRevision } : {}),
           ...(images.length ? { images } : {}),
           ...(files.length ? { files } : {}),
         }),

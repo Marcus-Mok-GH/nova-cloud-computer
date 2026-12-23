@@ -61,6 +61,7 @@ export const FREE_CHAT_MODEL_ID = "nova-pro";
 /** Public IDs retired from the catalogue but retained for persisted chats. */
 const LEGACY_CHAT_MODEL_ALIASES: Readonly<Record<string, string>> = {
   "gemini-4-hydrogen": "grok-4.7",
+  "gemini-3-8-flash": "gpt-6-2-sol",
 };
 
 /**

@@ -70,6 +70,18 @@ describe("shared model catalogue - effort options", () => {
     expect(getChatModelById("gemini-4-hydrogen")?.id).toBe("grok-4.7");
   });
 
+  it("resolves the retired Gemini 3.8 Flash ID to GPT-6.2 Sol", () => {
+    expect(getChatModelById("gemini-3-8-flash")?.id).toBe("gpt-6-2-sol");
+  });
+
+  it("prefers an exact catalogue match over a legacy model alias", () => {
+    const models = [
+      { id: FREE_CHAT_MODEL_ID, label: "Nova Lite", description: "free", tier: "free" as const },
+      { id: "gemini-3-8-flash", label: "Custom Gemini", description: "custom", tier: "pro" as const, upstreamModel: "custom/gemini" },
+    ];
+    expect(getChatModelById("gemini-3-8-flash", models)?.upstreamModel).toBe("custom/gemini");
+  });
+
   it("unlocks each tier only from its own plan level", () => {
     expect(modelIsUnlocked("free", "free")).toBe(true);
     expect(modelIsUnlocked("plus", "free")).toBe(false);

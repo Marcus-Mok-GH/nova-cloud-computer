@@ -323,6 +323,17 @@ describe("AI gateway client", () => {
     expect(postedModels()).toEqual(["gpt-6-2-sol"]);
   });
 
+  it("routes a stale Gemini 3.8 Flash selection to GPT-6.2 Sol on Coarena", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "GPT-6.2 Sol reply" } }], model: "gpt-6-2-sol" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gemini-3-8-flash" });
+    expect(result).toMatchObject({ text: "GPT-6.2 Sol reply" });
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${COARENA_BASE_URL}/chat/completions`, expect.anything());
+    expect(postedModels()).toEqual(["gpt-6-2-sol"]);
+  });
+
   it("routes GPT-6.1 Terra to Coarena with its own credential", async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 200 }))

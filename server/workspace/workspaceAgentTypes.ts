@@ -63,6 +63,8 @@ export type WorkspaceToolActivity = {
   image?: string;
 };
 export type WorkspaceAgentOptions = {
+  /** Fired after this run's stop-cancellation baseline has been established. */
+  onStarted?: () => void | Promise<void>;
   onEvent?: (event: {
     type: "tool";
     tool: WorkspaceToolActivity;
@@ -84,6 +86,8 @@ export type WorkspaceAgentOptions = {
    * function before the reply could be saved.
    */
   deadlineAtMs?: number;
+  /** A queued request's admission/start timestamp, so a later stop survives worker startup. */
+  stopRequestedAfter?: Date;
   /**
    * True when a segmented run will automatically continue in the next
    * segment (serverless invocation) once this segment's budget ends. The

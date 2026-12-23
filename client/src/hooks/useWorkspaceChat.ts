@@ -29,7 +29,7 @@ import {
   type ChatFileUpload,
 } from "@/lib/fileAttachments";
 import { consumeChatAway, markChatAway } from "@/lib/awayChats";
-import { messagesIntervalMs, runStatusIntervalMs } from "@/lib/chatPolling";
+import { canStopChatWork, messagesIntervalMs, runStatusIntervalMs } from "@/lib/chatPolling";
 import {
   EMPTY_CHAT_LEDGER,
   mergeChatLedger,
@@ -104,6 +104,7 @@ export function useWorkspaceChat({
   // Peak hours defer the turn: the server answers with a queue position and
   // this notice stays up until the deferred run actually starts.
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
+  const [serverAcceptedTurn, setServerAcceptedTurn] = useState(false);
   const [priorityNotice, setPriorityNotice] = useState<string | null>(null);
   const [baselineMessageId, setBaselineMessageId] = useState(0);
   // While a stop is being carried out, the ledger is held at the rows the
@@ -222,8 +223,11 @@ export function useWorkspaceChat({
       setStreamError(null);
       setQueueNotice(null);
       setPriorityNotice(null);
-      setSettledWhileAway(false);
+      setServerAcceptedTurn(false);
     }
+    // Away status belongs to the chat being left, even when the destination
+    // chat owns a stream whose turn state must be preserved.
+    setSettledWhileAway(false);
     // A stream still running for the chat we just left feeds only that view;
     // abort it so it stops holding a connection open. The run itself continues
     // on the server and its rows are already being persisted to the ledger.
@@ -291,6 +295,7 @@ export function useWorkspaceChat({
               // its notice is up, or the worker can finish between slow polls
               // and the reply waits for a manual refresh.
               queued: Boolean(queueNotice),
+              streaming: isStreaming,
             })
           : false,
       refetchIntervalInBackground: false,
@@ -351,6 +356,12 @@ export function useWorkspaceChat({
         : ledgerQuery.data,
   };
   const agentIsWorking = isStreaming || Boolean(runStatus.data?.active);
+  const canStopRun =
+    serverAcceptedTurn ||
+    canStopChatWork({
+      active: Boolean(runStatus.data?.active),
+      queued: Boolean(queueNotice),
+    });
   // The worker flips the deferred turn into a live agent run; at that point the
   // waiting notice has done its job and the normal working indicator takes over.
   useEffect(() => {
@@ -396,7 +407,7 @@ export function useWorkspaceChat({
     },
   });
   const handleStopRun = () => {
-    if (!chatId || stopRun.isPending) return;
+    if (!chatId || stopRun.isPending || !canStopRun) return;
     // Freeze the transcript immediately: the run's remaining deltas are
     // dropped on arrival, so the text - and any thinking/tool updates - stop
     // growing the moment the button is pressed, however slow the cancel
@@ -460,6 +471,7 @@ export function useWorkspaceChat({
     // Stop (and hide the reply's follow-up chips) until the next poll.
     void runStatus.refetch();
     setIsStreaming(false);
+    setServerAcceptedTurn(false);
     if (refreshed) {
       setPendingUserMessage(current =>
         current?.chatId === streamChatId ? null : current
@@ -513,6 +525,7 @@ export function useWorkspaceChat({
     setLiveEvents([]);
     setQueueNotice(null);
     setPriorityNotice(null);
+    setServerAcceptedTurn(false);
     stopRequestedRef.current = false;
     setStopLedgerCutoffId(0);
     setIsStreaming(true);
@@ -583,7 +596,12 @@ export function useWorkspaceChat({
                 message?: string;
                 choices?: Array<{ delta?: { content?: string } }>;
               };
+              if (parsed.type === "started") {
+                setServerAcceptedTurn(true);
+                continue;
+              }
               if (parsed.type === "queued") {
+                setServerAcceptedTurn(true);
                 setQueueNotice(
                   typeof parsed.message === "string" ? parsed.message : null
                 );
@@ -638,9 +656,10 @@ export function useWorkspaceChat({
         streamAttemptRef.current === attemptId
       ) {
         // Keep the optimistic user bubble visible even when the server rejected
-        // the request before it could persist the row. If it did persist the
-        // row, reconciliation hides this copy and avoids a duplicate.
+        // the request before it could persist the row. If it did persist the row,
+        // reconciliation hides this copy and avoids a duplicate.
         setPendingUserMessage({ chatId: targetChatId, content });
+        setServerAcceptedTurn(false);
         setIsStreaming(false);
         setStreamError({ kind: "send", message });
       }
@@ -728,9 +747,9 @@ export function useWorkspaceChat({
       chatId,
     });
     if (decision.kind === "stop") {
-      // While Nova works - or while this turn waits in the peak-hours queue -
-      // both the Enter key and the composer button stop the run.
-      handleStopRun();
+      // Stop is available only once the server has admitted the run or queue
+      // item; before that, this submission cannot be cancelled reliably.
+      if (canStopRun) handleStopRun();
       // Never swallow a typed message silently: if the reader clearly meant to
       // send (non-empty draft, no attachment riding along), say so - throttled
       // so hammering Enter doesn't spam. The draft is kept (we return before
@@ -740,7 +759,9 @@ export function useWorkspaceChat({
         if (now - lastBlockedSendNoticeAtRef.current >= BLOCKED_SEND_NOTICE_COOLDOWN_MS) {
           lastBlockedSendNoticeAtRef.current = now;
           toast.info(
-            "Nova is still working, so that message wasn't sent. Your text is kept in the box - press Stop when it's done, then send."
+            canStopRun
+              ? "Nova is still working, so that message wasn't sent. Your text is kept in the box - press Stop when it's done, then send."
+              : "Nova is still starting, so that message wasn't sent. Your text is kept in the box; Stop will be available once the turn is admitted."
           );
         }
       }
@@ -908,6 +929,7 @@ export function useWorkspaceChat({
     priorityNotice,
     agentIsWorking,
     composerBusy,
+    canStopRun,
     pendingUserContent,
     streamError,
     baselineMessageId,

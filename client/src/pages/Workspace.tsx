@@ -140,6 +140,7 @@ export default function Workspace() {
     priorityNotice,
     agentIsWorking,
     composerBusy,
+    canStopRun,
     pendingUserContent,
     streamError,
     baselineMessageId,
@@ -1071,7 +1072,9 @@ export default function Workspace() {
                       {composerBusy ? (
                         <button
                           type="submit"
-                          aria-label="Stop Nova"
+                          aria-label={canStopRun ? "Stop Nova" : "Nova is starting"}
+                          title={canStopRun ? undefined : "Stop is available once Nova starts working"}
+                          disabled={!canStopRun}
                           className="grid size-9 shrink-0 place-items-center rounded-full bg-red-600 text-white transition hover:-translate-y-0.5 hover:bg-red-500"
                         >
                           <Square className="size-4 fill-current" />

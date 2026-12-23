@@ -22,9 +22,14 @@ const FAST_RUN_STATUS_MS = 3_000;
 const FAST_MESSAGES_MS = 5_000;
 const IDLE_POLL_MS = 30_000;
 
-/** Run-status poll cadence: fast while a run or a queued turn can be working. */
-export function runStatusIntervalMs(state: Pick<ChatPollState, "active" | "queued">): number {
-  return state.active || state.queued ? FAST_RUN_STATUS_MS : IDLE_POLL_MS;
+/** Stop is safe once the server has admitted work or reports a live run. */
+export function canStopChatWork(state: Pick<ChatPollState, "active" | "queued">): boolean {
+  return state.active || state.queued;
+}
+
+/** Run-status poll cadence: fast while a run, queue admission, or send is pending. */
+export function runStatusIntervalMs(state: ChatPollState): number {
+  return state.active || state.queued || state.streaming ? FAST_RUN_STATUS_MS : IDLE_POLL_MS;
 }
 
 /** Transcript poll cadence: fast while any delivery path may still be writing. */

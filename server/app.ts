@@ -275,7 +275,7 @@ app.post("/api/chat/stream", async (req: express.Request, res: express.Response)
         kickPeakQueue();
         return;
       }
-      await executeWebAgentRun({ ownerId: user.id, chatId: chatIdValue, content: agentContent, uploadContext, ...(images.length ? { imageAttachments: images } : {}), requestStartedAtMs: Date.now(), onEvent: event => writeEvent(event), onChunk: chunk => writeEvent({ choices: [{ delta: { content: chunk } }] }) }); res.write("data: [DONE]\n\n"); res.end(); trackBackgroundWork(autoTitleChatForUser(user.id, chatIdValue).catch(() => {})); } catch (error) { const errorLog = fullChatErrorLog(error); console.error("Chat stream endpoint error", errorLog); if (!res.headersSent) res.status(500).json({ error: errorLog }); else { writeEvent({ type: "error", error: errorLog }); res.write("data: [DONE]\n\n"); res.end(); } } });
+      await executeWebAgentRun({ ownerId: user.id, chatId: chatIdValue, content: agentContent, uploadContext, ...(images.length ? { imageAttachments: images } : {}), requestStartedAtMs: Date.now(), onStarted: () => writeEvent({ type: "started" }), onEvent: event => writeEvent(event), onChunk: chunk => writeEvent({ choices: [{ delta: { content: chunk } }] }) }); res.write("data: [DONE]\n\n"); res.end(); trackBackgroundWork(autoTitleChatForUser(user.id, chatIdValue).catch(() => {})); } catch (error) { const errorLog = fullChatErrorLog(error); console.error("Chat stream endpoint error", errorLog); if (!res.headersSent) res.status(500).json({ error: errorLog }); else { writeEvent({ type: "error", error: errorLog }); res.write("data: [DONE]\n\n"); res.end(); } } });
 
 /**
  * Telegram delivers webhook updates one at a time and only sends the next

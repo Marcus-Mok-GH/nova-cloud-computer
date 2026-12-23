@@ -386,6 +386,8 @@ export type InferenceQueuePayload = {
   uploadContext?: string;
   /** Web/Telegram: base64 image attachments for the run. */
   images?: string[];
+  /** Web: exact approved plan revision for a queued chat request. */
+  planApprovalRevision?: string;
   /** Telegram: the chat id the deferred reply is pushed to. */
   notifyChatId?: string;
   /** Inference API: the requested model id. */

@@ -109,26 +109,60 @@ export async function toolPreviewFile(ctx: ToolCtx): Promise<ToolExecution> {
   const file = resolveFile(computer, args.file);
   if (!file)
     return { ok: false, result: fileNotFoundResult(computer, args.file) };
+  if (ctx.channel === "telegram")
+    return {
+      ok: false,
+      result:
+        "The file preview panel is only available in Nova's web app. Use present_file to send this file in Telegram instead.",
+    };
   const path =
     workspaceRelativePathOf(folderRows, file.name, file.folderId ?? null) ??
     file.name;
   const mimeType = String(file.mimeType || "text/plain").toLowerCase();
   const raw = String(file.content ?? "");
-  const isImage =
-    mimeType.startsWith("image/") &&
-    /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(raw);
-  const contentLimit = isImage ? 5_500_000 : 40_000;
-  if (mimeType.startsWith("image/") && !isImage)
+  const dataUri = /^data:([^;,]+);base64,/i.exec(raw);
+  const dataMimeType = dataUri?.[1]?.toLowerCase();
+  const supportedImageData =
+    dataMimeType !== undefined &&
+    /^image\/(?:png|jpeg|gif|webp)$/i.test(dataMimeType);
+  if (/^data:/i.test(raw) && !supportedImageData)
+    return {
+      ok: false,
+      result: `Cannot preview ${file.name}: binary data URIs are not supported by the inline preview. Use a suitable file tool instead.`,
+    };
+  if (mimeType.startsWith("image/") && !supportedImageData)
     return {
       ok: false,
       result: `Cannot preview ${file.name}: its stored image data is not a supported PNG, JPEG, GIF, or WebP data URI.`,
     };
-  const content = raw.slice(0, contentLimit);
-  const truncated = raw.length > contentLimit;
+  const isImage = supportedImageData;
+  if (isImage && raw.length > 5_500_000)
+    return {
+      ok: false,
+      result: `Cannot preview ${file.name}: its image data is too large for the inline preview. The image was not truncated or modified.`,
+    };
+  if (
+    !isImage &&
+    !/^(?:text\/|application\/(?:json|xml|javascript|x-javascript|yaml|x-yaml|toml|sql|x-sh|graphql)(?:$|\+))/i.test(mimeType)
+  )
+    return {
+      ok: false,
+      result: `Cannot preview ${file.name}: ${mimeType} is a binary or unsupported document type.`,
+    };
+  const contentLimit = isImage ? 5_500_000 : 40_000;
+  const content = isImage ? raw : raw.slice(0, contentLimit);
+  const truncated = !isImage && raw.length > contentLimit;
   return {
     ok: true,
     result: `Preview ready: ${path}${truncated ? " (content truncated in preview)" : ""}.`,
-    preview: { name: file.name, path, mimeType, content, truncated },
+    preview: {
+      fileId: file.id,
+      name: file.name,
+      path,
+      mimeType: dataMimeType ?? mimeType,
+      content,
+      truncated,
+    },
   };
 }
 

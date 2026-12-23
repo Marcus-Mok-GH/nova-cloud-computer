@@ -755,14 +755,56 @@ export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
 export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }) {
   const [showPath, setShowPath] = useState(false);
   const [showFull, setShowFull] = useState(false);
+  const [loadedFile, setLoadedFile] = useState<{
+    id: number;
+    content: string;
+    mimeType: string;
+    truncated: boolean;
+  } | null>(null);
+  const [loadError, setLoadError] = useState("");
   const preview = activity.preview;
   const args = parseToolArgs(activity);
+  useEffect(() => {
+    setLoadedFile(null);
+    setLoadError("");
+    if (!preview || preview.content || !preview.fileId) return;
+    const controller = new AbortController();
+    void fetch(`/api/workspace/files/${preview.fileId}/preview`, {
+      credentials: "include",
+      signal: controller.signal,
+    }).then(async response => {
+      const body = (await response.json().catch(() => null)) as {
+        content?: unknown;
+        mimeType?: unknown;
+        truncated?: unknown;
+        error?: unknown;
+      } | null;
+      if (!response.ok || typeof body?.content !== "string" || typeof body.mimeType !== "string")
+        throw new Error(typeof body?.error === "string" ? body.error : "The current file could not be loaded.");
+      setLoadedFile({
+        id: preview.fileId!,
+        content: body.content,
+        mimeType: body.mimeType,
+        truncated: body.truncated === true,
+      });
+    }).catch(error => {
+      if (!controller.signal.aborted)
+        setLoadError(error instanceof Error ? error.message : "The current file could not be loaded.");
+    });
+    return () => controller.abort();
+  }, [preview?.fileId, preview?.content]);
+  const content = preview?.content || (preview?.fileId && preview.fileId === loadedFile?.id ? loadedFile.content : "");
+  const mimeType = preview?.content ? preview.mimeType : loadedFile?.mimeType ?? preview?.mimeType;
+  const truncated = preview?.content ? preview.truncated : loadedFile?.truncated ?? preview?.truncated;
+  const loadingCurrentFile = Boolean(
+    preview && !preview.content && preview.fileId && loadedFile?.id !== preview.fileId && !loadError
+  );
   const image = Boolean(
-    preview?.mimeType.startsWith("image/") &&
-    /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(preview.content)
+    mimeType?.startsWith("image/") &&
+    /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(content)
   );
   const visibleText = preview
-    ? showFull ? preview.content : preview.content.slice(0, 1800)
+    ? showFull ? content : content.slice(0, 1800)
     : "";
 
   return (
@@ -784,7 +826,9 @@ export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }
         <div className="px-3.5 py-3"><LiveNote>Preparing file preview…</LiveNote></div>
       ) : preview ? (
         <div className="px-3.5 py-3">
-          {!image && preview.content.length > 0 && (
+          {loadingCurrentFile && <p className="mb-2 text-xs text-muted-foreground">Loading current file contents…</p>}
+          {loadError && <p role="alert" className="mb-2 text-xs text-destructive">{loadError}</p>}
+          {!image && content.length > 0 && (
             <button
               type="button"
               onClick={() => setShowFull(value => !value)}
@@ -796,11 +840,11 @@ export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }
           )}
           <div data-testid="file-preview-content" className="max-h-80 overflow-auto rounded-lg bg-background/70 p-3">
             {image ? (
-              <img src={preview.content} alt={preview.name} className="max-h-72 max-w-full object-contain" />
+              <img src={content} alt={preview.name} className="max-h-72 max-w-full object-contain" />
             ) : (
               <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-5">{visibleText}</pre>
             )}
-            {preview.truncated && (
+            {truncated && (
               <p className="mt-2 text-xs text-muted-foreground">
                 Preview truncated to fit. The complete file remains in the workspace.
               </p>

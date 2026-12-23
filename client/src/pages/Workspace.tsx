@@ -52,6 +52,7 @@ import {
   AI_UNAVAILABLE_PREFIX,
 } from "@shared/const";
 import { latestGoalState } from "@shared/goal";
+import { latestPlanApprovalState } from "@shared/planApproval";
 import { SLASH_COMMANDS, type SlashCommand } from "@shared/commands";
 import { SLASH_MENU_ID, SlashCommandMenu } from "@/components/SlashCommandMenu";
 import { GoalBadge } from "@/components/GoalBadge";
@@ -120,7 +121,9 @@ export default function Workspace() {
   const utils = trpc.useUtils();
   const [, setLocation] = useLocation();
   const search = useSearch();
-  const [approvalInstruction, setApprovalInstruction] = useState("");
+  const [approvalInstructionsByChat, setApprovalInstructionsByChat] = useState<
+    Record<string, string>
+  >({});
   const chatId =
     typeof window === "undefined"
       ? undefined
@@ -411,6 +414,7 @@ export default function Workspace() {
     // rows the server reads), shown as a header badge. Null for a chat that
     // never had one, or whose goal the user cleared.
     const chatGoal = latestGoalState(persisted);
+    const planApprovalState = latestPlanApprovalState(persisted);
     // Internal bookkeeping rows (tool activity is rendered separately,
     // acceptance markers never) stay out of the visible bubble list.
     const visibleMessages = dedupeToolActivityMessages(
@@ -525,19 +529,31 @@ export default function Workspace() {
     };
     const currentMode = chatWorkflowMode(persisted);
     const modeBadge = workflowBadge[currentMode];
-    const lastUserIndex = rows.reduce(
-      (latest, row, index) => row.kind === "user" ? index : latest,
-      -1
-    );
     const approvalReady =
       currentMode === "plan" &&
+      planApprovalState?.status === "ready" &&
       !agentIsWorking &&
-      !composerBusy &&
-      lastReplyIndex > lastUserIndex;
-    const submitApproval = (message: string) => {
-      if (!chatId || !message.trim()) return;
-      void sendMessage(chatId, message.trim());
-      setApprovalInstruction("");
+      !composerBusy;
+    const approvalInstruction = approvalInstructionsByChat[chatId] ?? "";
+    const submitApproval = async (message: string) => {
+      if (
+        !chatId ||
+        planApprovalState?.status !== "ready" ||
+        !message.trim()
+      ) return;
+      const sent = await sendMessage(
+        chatId,
+        message.trim(),
+        [],
+        [],
+        planApprovalState.revision
+      );
+      if (sent)
+        setApprovalInstructionsByChat(previous => {
+          const next = { ...previous };
+          delete next[chatId];
+          return next;
+        });
     };
     return (
       <DashboardLayout>
@@ -819,7 +835,7 @@ export default function Workspace() {
                                 <button
                                   type="button"
                                   disabled={!accessActive}
-                                  onClick={() => submitApproval("I approve the plan. Please implement it now.")}
+                                  onClick={() => void submitApproval("I approve the plan. Please implement it now.")}
                                   className="inline-flex w-fit items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
                                 >
                                   <Check className="size-4" /> Approve plan
@@ -829,13 +845,18 @@ export default function Workspace() {
                                     event.preventDefault();
                                     const instruction = approvalInstruction.trim();
                                     if (instruction)
-                                      submitApproval(`I approve the plan. Please implement it with these additional instructions: ${instruction}`);
+                                      void submitApproval(`I approve the plan. Please implement it with these additional instructions: ${instruction}`);
                                   }}
                                   className="flex flex-col gap-2 sm:flex-row"
                                 >
                                   <Textarea
                                     value={approvalInstruction}
-                                    onChange={event => setApprovalInstruction(event.target.value)}
+                                    onChange={event =>
+                                      setApprovalInstructionsByChat(previous => ({
+                                        ...previous,
+                                        [chatId]: event.target.value,
+                                      }))
+                                    }
                                     placeholder="Add instructions before approving…"
                                     aria-label="Additional plan instructions"
                                     className="min-h-16 flex-1"

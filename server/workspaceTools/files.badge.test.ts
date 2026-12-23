@@ -43,7 +43,7 @@ describe("workspace file previews", () => {
       folderRows: [{ id: 7, name: "docs", parentId: null }],
     } as unknown as ToolCtx);
     expect(result.ok).toBe(true);
-    expect(result.preview).toEqual({ name: "notes.md", path: "docs/notes.md", mimeType: "text/markdown", content: "hello", truncated: false });
+    expect(result.preview).toEqual({ fileId: 2, name: "notes.md", path: "docs/notes.md", mimeType: "text/markdown", content: "hello", truncated: false });
   });
 
   it("supports raster images stored as data URIs", async () => {
@@ -56,6 +56,42 @@ describe("workspace file previews", () => {
     } as unknown as ToolCtx);
     expect(result.ok).toBe(true);
     expect(result.preview?.content).toBe("data:image/png;base64,AAAA");
+    expect(result.preview?.fileId).toBe(2);
+  });
+
+  it("rejects non-image binary data URIs instead of showing base64 as text", async () => {
+    const result = await toolPreviewFile({
+      ...ctx({ file: "report.pdf" }),
+      computer: {
+        files: [{ id: 2, name: "report.pdf", folderId: null, mimeType: "application/pdf", content: "data:application/pdf;base64,JVBERi0=" }],
+        folders: [],
+      },
+    } as unknown as ToolCtx);
+    expect(result.ok).toBe(false);
+    expect(result.preview).toBeUndefined();
+    expect(result.result).not.toContain("JVBERi0=");
+  });
+
+  it("rejects oversize images instead of slicing their data URI", async () => {
+    const result = await toolPreviewFile({
+      ...ctx({ file: "photo.png" }),
+      computer: {
+        files: [{ id: 2, name: "photo.png", folderId: null, mimeType: "image/png", content: `data:image/png;base64,${"A".repeat(5_500_000)}` }],
+        folders: [],
+      },
+    } as unknown as ToolCtx);
+    expect(result.ok).toBe(false);
+    expect(result.preview).toBeUndefined();
+    expect(result.result).toContain("not truncated or modified");
+  });
+
+  it("does not claim a preview panel is ready in Telegram", async () => {
+    const result = await toolPreviewFile({
+      ...ctx({ file: "site.html" }),
+      channel: "telegram",
+    } as unknown as ToolCtx);
+    expect(result.ok).toBe(false);
+    expect(result.result).toContain("only available in Nova's web app");
   });
 });
 

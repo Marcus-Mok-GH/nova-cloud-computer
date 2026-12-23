@@ -50,6 +50,8 @@ export const SPECIALIST_ACCEPTANCE_MESSAGE_PREFIX =
 export const GOAL_MESSAGE_PREFIX = "__nova_goal__:";
 /** Workflow-mode marker rows (the conversation's stage) - never rendered. */
 export const AGENT_MODE_MESSAGE_PREFIX = "__nova_agent_mode__:";
+/** Versioned approval state for the exact plan revision shown to the user. */
+export const PLAN_APPROVAL_STATE_MESSAGE_PREFIX = "__nova_plan_approval_v1__:";
 /** One turn's tappable follow-up suggestions, rendered as chips. */
 export const FOLLOW_UP_MESSAGE_PREFIX = "__nova_follow_ups__:";
 
@@ -65,6 +67,7 @@ export const INTERNAL_MESSAGE_PREFIXES: readonly string[] = [
   SPECIALIST_ACCEPTANCE_MESSAGE_PREFIX,
   GOAL_MESSAGE_PREFIX,
   AGENT_MODE_MESSAGE_PREFIX,
+  PLAN_APPROVAL_STATE_MESSAGE_PREFIX,
   FOLLOW_UP_MESSAGE_PREFIX,
 ];
 

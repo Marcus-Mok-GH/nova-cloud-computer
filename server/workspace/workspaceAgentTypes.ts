@@ -62,7 +62,7 @@ export type WorkspaceToolActivity = {
    */
   image?: string;
   /** Bounded file content shown by preview_file; never sent as model result. */
-  preview?: { name: string; path: string; mimeType: string; content: string; truncated: boolean };
+  preview?: { fileId: number; name: string; path: string; mimeType: string; content: string; truncated: boolean };
 };
 export type WorkspaceAgentOptions = {
   /** Fired after this run's stop-cancellation baseline has been established. */
@@ -76,6 +76,8 @@ export type WorkspaceAgentOptions = {
   channel?: "telegram" | "web";
   /** Data-URI images attached to this turn, sent to the model as vision input. */
   imageAttachments?: string[];
+  /** Explicit approval of the exact plan revision shown in the web UI. */
+  planApprovalRevision?: string;
   /**
    * Attachment context appended to the model's user turn but not persisted to
    * the chat, so the visible bubble stays the clean user text.

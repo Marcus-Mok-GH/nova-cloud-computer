@@ -2,7 +2,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Workspace from "./Workspace";
-import { AI_UNAVAILABLE_PREFIX, LEGACY_AI_UNAVAILABLE_PREFIX } from "@shared/const";
+import {
+  AGENT_MODE_MESSAGE_PREFIX,
+  AI_UNAVAILABLE_PREFIX,
+  LEGACY_AI_UNAVAILABLE_PREFIX,
+  PLAN_APPROVAL_STATE_MESSAGE_PREFIX,
+} from "@shared/const";
 
 const state = vi.hoisted(() => ({
   computer: {
@@ -345,6 +350,33 @@ describe("Workspace rendered browser states", () => {
     expect(markup).not.toContain("What do you want Nova to help with?");
     expect(markup).not.toContain("Create thread");
     expect(markup).not.toContain("Private workbench /");
+  });
+
+  it("shows approval controls only when the server marked a plan revision ready", () => {
+    state.chatMessages = [
+      { id: 1, role: "user", content: "create a landing page" },
+      { id: 2, role: "assistant", content: "Here is the plan." },
+      { id: 3, role: "assistant", content: `${AGENT_MODE_MESSAGE_PREFIX}plan` },
+      {
+        id: 4,
+        role: "assistant",
+        content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+          status: "ready",
+          planId: "plan-test-123",
+          revision: "a".repeat(64),
+        })}`,
+      },
+    ];
+    const readyMarkup = renderChat();
+    expect(readyMarkup).toContain('data-testid="plan-approval-controls"');
+    expect(readyMarkup).toContain("Approve plan");
+
+    state.chatMessages = state.chatMessages.filter(
+      message => !message.content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX)
+    );
+    const unmarkedMarkup = renderChat();
+    expect(unmarkedMarkup).not.toContain('data-testid="plan-approval-controls"');
+    globalThis.window = { location: { search: "" } } as unknown as Window & typeof globalThis;
   });
 
   it("keeps the session start button disabled until there is something to send", () => {

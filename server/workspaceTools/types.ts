@@ -51,7 +51,7 @@ export type ToolExecution = {
    */
   generatedImage?: string;
   /** Structured bounded payload for the user-facing preview_file panel. */
-  preview?: { name: string; path: string; mimeType: string; content: string; truncated: boolean };
+  preview?: { fileId: number; name: string; path: string; mimeType: string; content: string; truncated: boolean };
 };
 /**
  * The specialist-down self-coding gate, threaded through a run. `blocked`

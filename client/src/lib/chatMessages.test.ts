@@ -37,12 +37,15 @@ describe("file preview activity payload", () => {
     const parse = (preview: unknown) => parsePersistedToolActivity(
       `${TOOL_ACTIVITY_MESSAGE_PREFIX}${JSON.stringify({ id: "p1", name: "preview_file", state: "completed", args: {}, preview })}`
     )?.preview;
-    expect(parse({ name: "notes.md", path: "docs/notes.md", mimeType: "text/markdown", content: "# Notes", truncated: false })).toEqual({
-      name: "notes.md", path: "docs/notes.md", mimeType: "text/markdown", content: "# Notes", truncated: false,
+    expect(parse({ fileId: 1, name: "notes.md", path: "docs/notes.md", mimeType: "text/markdown", content: "# Notes", truncated: false })).toEqual({
+      fileId: 1, name: "notes.md", path: "docs/notes.md", mimeType: "text/markdown", content: "# Notes", truncated: false,
     });
-    expect(parse({ name: "photo.png", path: "photo.png", mimeType: "image/png", content: "data:image/png;base64,AAAA", truncated: false })?.content).toBe("data:image/png;base64,AAAA");
-    expect(parse({ name: "x", path: "x", mimeType: "text/plain", content: "x".repeat(40_001), truncated: false })).toBeUndefined();
-    expect(parse({ name: "x", path: "x", mimeType: "image/svg+xml", content: "data:image/svg+xml;base64,AAAA", truncated: false })).toBeUndefined();
+    expect(parse({ fileId: 2, name: "photo.png", path: "photo.png", mimeType: "image/png", content: "data:image/png;base64,AAAA", truncated: false })?.content).toBe("data:image/png;base64,AAAA");
+    expect(parse({ fileId: 3, name: "nested.txt", path: `root/${"nested/".repeat(150)}file.txt`, mimeType: "text/plain", content: "ok", truncated: false })?.path.length).toBeGreaterThan(1_000);
+    expect(parse({ fileId: 4, name: "notes.md", path: "notes.md", mimeType: "text/markdown", content: "", truncated: false })?.fileId).toBe(4);
+    expect(parse({ fileId: 5, name: "x", path: "x", mimeType: "text/plain", content: "x".repeat(40_001), truncated: false })).toBeUndefined();
+    expect(parse({ fileId: 6, name: "x", path: "x", mimeType: "image/svg+xml", content: "data:image/svg+xml;base64,AAAA", truncated: false })).toBeUndefined();
+    expect(parse({ fileId: 7, name: "x.png", path: "x.png", mimeType: "image/png", content: `data:image/png;base64,${"A".repeat(5_500_001)}`, truncated: false })).toBeUndefined();
   });
 });
 

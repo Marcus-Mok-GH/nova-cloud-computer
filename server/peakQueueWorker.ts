@@ -181,6 +181,7 @@ async function dispatchWebItem(item: InferenceQueueItem, payload: InferenceQueue
       content: item.content,
       uploadContext: payload.uploadContext,
       imageAttachments: payload.images,
+      planApprovalRevision: payload.planApprovalRevision,
       requestStartedAtMs: Date.now(),
       stopRequestedAfter: item.createdAt,
     });

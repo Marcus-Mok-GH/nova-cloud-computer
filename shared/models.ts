@@ -125,7 +125,7 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
   {
     id: "gpt-6-1-terra",
     label: "GPT-6.1 Terra",
-    description: "OpenAI's GPT-6.1 Terra - capable reasoning and coding, served through Coarena.",
+    description: "OpenAI's GPT-6.1 Terra - capable reasoning and coding.",
     tier: "pro",
     upstreamModel: "gpt-6-1-terra",
     efforts: NOVA_EFFORTS,
@@ -133,7 +133,7 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
   {
     id: "gpt-6-2-sol",
     label: "GPT-6.2 Sol",
-    description: "OpenAI's GPT-6.2 Sol - capable reasoning and coding, served through Coarena.",
+    description: "OpenAI's GPT-6.2 Sol - capable reasoning and coding.",
     tier: "pro",
     upstreamModel: "gpt-6-2-sol",
     efforts: NOVA_EFFORTS,

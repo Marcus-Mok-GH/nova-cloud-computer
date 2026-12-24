@@ -51,14 +51,19 @@ function sanitizePlan(
     executionPrompt: plan.executionPrompt.trim().slice(0, 8000),
   };
   if (!validCron(normalized.scheduleCron))
-    throw new Error(
-      "Nova generated an invalid schedule. Please describe the timing more explicitly and try again."
+    throw new AutomationPlanValidationError(
+      "Nova generated an invalid schedule. Please describe the timing more explicitly and try again.",
+      "scheduleCron:invalid_cron"
     );
   if (normalized.needsClarification && !normalized.clarificationQuestion)
-    throw new Error("Nova could not explain what needs clarification.");
+    throw new AutomationPlanValidationError(
+      "Nova could not explain what needs clarification.",
+      "clarificationQuestion:missing"
+    );
   if (!normalized.needsClarification && normalized.confidence < 0.55)
-    throw new Error(
-      "Nova is not confident enough to create this automation safely. Please make the schedule and task more explicit."
+    throw new AutomationPlanValidationError(
+      "Nova is not confident enough to create this automation safely. Please make the schedule and task more explicit.",
+      "confidence:below_minimum"
     );
   if (normalized.needsClarification)
     normalized.confidence = Math.min(normalized.confidence, 0.54);
@@ -94,18 +99,95 @@ const plannedAutomationSchema = z
   })
   .strict();
 
+const plannedAutomationJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "name",
+    "frequency",
+    "scheduleCron",
+    "scheduleTimezone",
+    "scheduleHuman",
+    "executionPrompt",
+    "args",
+    "definition",
+    "confidence",
+    "needsClarification",
+    "clarificationQuestion",
+  ],
+  properties: {
+    name: { type: "string" },
+    frequency: {
+      type: "string",
+      enum: ["hourly", "daily", "weekdays", "weekly", "custom"],
+    },
+    scheduleCron: { type: "string" },
+    scheduleTimezone: { type: "string" },
+    scheduleHuman: { type: "string" },
+    executionPrompt: { type: "string" },
+    args: { type: "object" },
+    definition: { type: "object" },
+    confidence: { type: "number", minimum: 0, maximum: 1 },
+    needsClarification: { type: "boolean" },
+    clarificationQuestion: { type: ["string", "null"] },
+  },
+} as const;
+
+class AutomationPlanValidationError extends Error {
+  constructor(
+    message: string,
+    readonly diagnostic: string
+  ) {
+    super(message);
+    this.name = "AutomationPlanValidationError";
+  }
+}
+
+const planSchemaFields = new Set(
+  Object.keys(plannedAutomationJsonSchema.properties)
+);
+
+function summarizePlanSchemaIssues(error: z.ZodError): string {
+  const details = error.issues.slice(0, 8).map(issue => {
+    const path =
+      issue.path
+        .map(part =>
+          typeof part === "number"
+            ? "[index]"
+            : typeof part === "string" && planSchemaFields.has(part)
+              ? part
+              : "[nested]"
+        )
+        .join(".") || "$";
+    const expected =
+      issue.code === "invalid_type" ? ` expected=${issue.expected}` : "";
+    return `${path}:${issue.code}${expected}`;
+  });
+  return `invalid_schema (${error.issues.length} issue(s)): ${details.join(", ")}`;
+}
+
 function parsePlan(raw: string): PlannedAutomation {
   const cleaned = raw
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "");
+  let parsed: unknown;
   try {
-    return plannedAutomationSchema.parse(JSON.parse(cleaned));
+    parsed = JSON.parse(cleaned);
   } catch {
-    throw new Error(
-      "Nova returned an invalid automation plan. Please try again."
+    throw new AutomationPlanValidationError(
+      "Nova returned an invalid automation plan. Please try again.",
+      "invalid_json"
     );
   }
+  const result = plannedAutomationSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new AutomationPlanValidationError(
+      "Nova returned an invalid automation plan. Please try again.",
+      summarizePlanSchemaIssues(result.error)
+    );
+  }
+  return result.data;
 }
 
 export async function planAutomation(
@@ -123,6 +205,8 @@ export async function planAutomation(
   const now = new Date().toISOString();
   const prompt = [
     automationSystemPrompt(userTimezone, now),
+    "The output MUST conform to this JSON Schema exactly. Include every required property, use the specified types and enum values, and do not add any other top-level properties:",
+    JSON.stringify(plannedAutomationJsonSchema, null, 2),
     `Convert this automation request into the requested JSON object.\n${cleaned}`,
   ].join("\n");
 
@@ -146,11 +230,22 @@ export async function planAutomation(
     );
     const raw = result.text.trim();
     try {
-      if (!raw) throw new Error("Nova did not return an automation plan.");
+      if (!raw) {
+        throw new AutomationPlanValidationError(
+          "Nova did not return an automation plan.",
+          "empty_response"
+        );
+      }
       return sanitizePlan(parsePlan(raw), userTimezone);
     } catch (error) {
       lastError = error;
-      console.warn(`Automation planning attempt ${attempt + 1} failed:`, error);
+      const diagnostic =
+        error instanceof AutomationPlanValidationError
+          ? error.diagnostic
+          : "unexpected_plan_validation_error";
+      console.warn(
+        `Automation planning attempt ${attempt + 1} failed: ${diagnostic}`
+      );
     }
   }
 

@@ -79,4 +79,56 @@ describe("planAutomation", () => {
 
     expect(complete).toHaveBeenCalledTimes(1);
   });
+
+  it("includes the exact strict output contract in the planner prompt", async () => {
+    complete.mockResolvedValue({ text: JSON.stringify(validPlan) });
+
+    await planAutomation(7, "Run a daily report at 9am", "Asia/Singapore");
+
+    const prompt = complete.mock.calls[0][1] as string;
+    expect(prompt).toContain(
+      "The output MUST conform to this JSON Schema exactly"
+    );
+    expect(prompt).toContain('"additionalProperties": false');
+    for (const field of [
+      "name",
+      "frequency",
+      "scheduleCron",
+      "scheduleTimezone",
+      "scheduleHuman",
+      "executionPrompt",
+      "args",
+      "definition",
+      "confidence",
+      "needsClarification",
+      "clarificationQuestion",
+    ]) {
+      expect(prompt).toContain(`"${field}"`);
+    }
+  });
+
+  it("logs sanitized validation locations without logging model-generated values", async () => {
+    const privateMarker = "must-not-be-logged-automation-output";
+    complete.mockResolvedValue({
+      text: JSON.stringify({
+        ...validPlan,
+        confidence: "high",
+        privateNote: privateMarker,
+      }),
+    });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      await expect(
+        planAutomation(7, "Run a daily report at 9am", "Asia/Singapore")
+      ).rejects.toThrow("Nova returned an invalid automation plan.");
+
+      const logged = warning.mock.calls.map(call => call.join(" ")).join("\n");
+      expect(logged).toContain("confidence:invalid_type expected=number");
+      expect(logged).toContain("$:unrecognized_keys");
+      expect(logged).not.toContain(privateMarker);
+    } finally {
+      warning.mockRestore();
+    }
+  });
 });

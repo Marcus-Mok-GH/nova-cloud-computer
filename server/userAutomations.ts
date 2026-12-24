@@ -17,7 +17,7 @@ export const USER_AUTOMATION_CRONS = { hourly: "0 0 * * * *", daily: "0 0 9 * * 
 export type UserAutomationFrequency = keyof typeof USER_AUTOMATION_CRONS | "custom";
 
 function safeAutomation(row: UserAutomation) {
-  return { id: row.id, name: row.name, instructions: row.instructions, frequency: row.frequency, scheduleCron: row.scheduleCron, scheduleTimezone: row.scheduleTimezone, executionPrompt: row.executionPrompt, args: row.args, definition: row.definition, enabled: row.enabled, scheduleActive: Boolean(row.scheduleCronTaskUid), lastRunAt: row.lastRunAt, lastError: row.lastError, createdAt: row.createdAt, updatedAt: row.updatedAt };
+  return { id: row.id, name: row.name, instructions: row.instructions, frequency: row.frequency, scheduleCron: row.scheduleCron, scheduleTimezone: row.scheduleTimezone, executionPrompt: row.executionPrompt, args: row.args, definition: row.definition, enabled: row.enabled, scheduleActive: row.enabled, lastRunAt: row.lastRunAt, lastError: row.lastError, createdAt: row.createdAt, updatedAt: row.updatedAt };
 }
 
 export async function listUserAutomations(ownerId: number) { const database = await getDb(); const workspace = await getOrCreateWorkspace(ownerId); const rows = await database.select().from(userAutomations).where(and(eq(userAutomations.ownerId, ownerId), eq(userAutomations.workspaceId, workspace.id))).orderBy(asc(userAutomations.createdAt)); return rows.map(safeAutomation); }
@@ -34,16 +34,20 @@ export async function updateUserAutomation(ownerId: number, id: number, input: {
   const update: Partial<typeof userAutomations.$inferInsert> = { updatedAt: new Date() };
   for (const key of ["name", "instructions", "scheduleCron", "scheduleTimezone", "executionPrompt", "args", "definition", "enabled"] as const) { if (input[key] !== undefined) (update as any)[key] = input[key]; }
   if (input.frequency !== undefined) update.frequency = input.frequency;
+  // Enabling a schedule, or changing the cron of a live one, re-anchors the
+  // next fire to now. Without this a row created days ago would look due the
+  // moment it was switched on and fire immediately.
+  if ((input.enabled === true && !existing.enabled) || (input.enabled === true && input.scheduleCron !== undefined)) {
+    update.lastRunAt = update.updatedAt;
+  }
   const [updated] = await database.update(userAutomations).set(update).where(eq(userAutomations.id, existing.id)).returning(); return updated ? safeAutomation(updated) : undefined;
 }
 export async function deleteUserAutomation(ownerId: number, id: number) { const database = await getDb(); const existing = await getUserAutomation(ownerId, id); if (!existing) return false; await database.delete(userAutomations).where(eq(userAutomations.id, existing.id)); return true; }
-export async function setUserAutomationScheduleTask(ownerId: number, id: number, taskUid: string | null) { const database = await getDb(); const existing = await getUserAutomation(ownerId, id); if (!existing) return undefined; const [updated] = await database.update(userAutomations).set({ scheduleCronTaskUid: taskUid, updatedAt: new Date() }).where(eq(userAutomations.id, existing.id)).returning(); return updated ? safeAutomation(updated) : undefined; }
-export async function getUserAutomationForScheduleTask(taskUid: string) { const database = await getDb(); return (await database.select().from(userAutomations).where(eq(userAutomations.scheduleCronTaskUid, taskUid)).limit(1))[0]; }
 
 type AutomationRuntime = { chatId?: string; lastRunStatus?: "completed" | "continuing"; lastRunAt?: string; lastRunSummary?: string; lastArtifactId?: number };
 
-export async function runUserAutomationForScheduleTask(taskUid: string, now = new Date()) {
-  const database = await getDb(); const automation = await getUserAutomationForScheduleTask(taskUid); if (!automation || !automation.enabled) return { skipped: true };
+export async function runUserAutomationById(id: number, now = new Date()) {
+  const database = await getDb(); const automation = (await database.select().from(userAutomations).where(eq(userAutomations.id, id)).limit(1))[0]; if (!automation || !automation.enabled) return { skipped: true };
   const definition = (automation.definition ?? {}) as Record<string, unknown>;
   const runtime = definition.runtime && typeof definition.runtime === "object" ? definition.runtime as AutomationRuntime : {};
   let chatId = runtime.chatId;

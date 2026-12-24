@@ -1,7 +1,7 @@
 import {
   claimAutomationRun,
   createWorkspaceFileForUser,
-  getAutomationForScheduleTask,
+  getAutomationRecordById,
   getOrCreateWorkspace,
   getWorkspaceComputer,
   listAutomationRecordsForUser,
@@ -348,11 +348,12 @@ export async function runDueAutomationsForUser(
   return outcome;
 }
 
-export async function runAutomationForScheduleTask(
-  scheduleCronTaskUid: string,
-  now = new Date()
-) {
-  const automation = await getAutomationForScheduleTask(scheduleCronTaskUid);
+/**
+ * Runs one workspace automation by its own id. The built-in scheduler calls
+ * this from a signed self-invocation after its tick found the row due.
+ */
+export async function runAutomationById(id: number, now = new Date()) {
+  const automation = await getAutomationRecordById(id);
   if (!automation) return undefined;
   return runAutomationForOwner(automation.ownerId, automation, now);
 }

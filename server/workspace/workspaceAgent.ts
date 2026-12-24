@@ -880,7 +880,6 @@ ${
           (options.channel === "web" &&
             !options.emailReply &&
             !options.agentChat &&
-            Boolean(options.scheduleSessionToken) &&
             options.scheduleUserMessage !== undefined &&
             Boolean(options.scheduleTimezone)))
     );
@@ -911,7 +910,6 @@ ${
         name === "schedule_automation" &&
         (options.channel !== "web" ||
           options.agentChat ||
-          !options.scheduleSessionToken ||
           options.scheduleUserMessage === undefined ||
           !options.scheduleTimezone)
       )
@@ -1857,12 +1855,10 @@ ${
               options.channel === "web" &&
                 !options.agentChat &&
                 options.scheduleUserMessage !== undefined &&
-                options.scheduleTimezone !== undefined &&
-                options.scheduleSessionToken
+                options.scheduleTimezone !== undefined
                 ? {
                     userMessage: options.scheduleUserMessage,
                     timezone: options.scheduleTimezone,
-                    sessionToken: options.scheduleSessionToken,
                     clarification: pendingScheduleClarification,
                   }
                 : undefined

@@ -32,7 +32,6 @@ describe("schedule_automation executor routing", () => {
       {
         userMessage: request,
         timezone: "Asia/Tokyo",
-        sessionToken: "ephemeral-session",
         clarification: {
           request: "Create a report",
           clarifications: [],
@@ -54,7 +53,6 @@ describe("schedule_automation executor routing", () => {
           question: "When should it run?",
         },
         scheduleTimezone: "Asia/Tokyo",
-        scheduleSessionToken: "ephemeral-session",
       })
     );
   });

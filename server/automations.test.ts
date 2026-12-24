@@ -5,7 +5,7 @@ const db = {
   getActiveCustomModelForUser: vi.fn(async () => null),
   hasActiveAccessForUser: vi.fn(async () => true),
   createWorkspaceFileForUser: vi.fn(),
-  getAutomationForScheduleTask: vi.fn(),
+  getAutomationRecordById: vi.fn(),
   getAutomationRecordForUser: vi.fn(),
   getOrCreateWorkspace: vi.fn(),
   getWorkspaceComputer: vi.fn(),
@@ -22,7 +22,7 @@ const e2b = {
 vi.mock("./db", () => db);
 vi.mock("./e2b", () => e2b);
 
-const { buildWorkspaceBriefing, getAutomationRunKey, runAutomationForScheduleTask, runDueAutomationsForUser } = await import("./automations");
+const { buildWorkspaceBriefing, getAutomationRunKey, runAutomationById, runDueAutomationsForUser } = await import("./automations");
 
 const now = new Date("2026-08-18T08:00:00.000Z");
 
@@ -96,8 +96,8 @@ describe("account-scoped automations", () => {
     expect(db.updateAutomationScheduleState).toHaveBeenCalledWith(expect.objectContaining({ automationId: 9, ownerId: 7, workspaceId: 31, lastError: null }));
   });
 
-  it("runs a scheduled callback only for the automation record authenticated by its opaque task ID", async () => {
-    db.getAutomationForScheduleTask.mockResolvedValue({
+  it("runs a scheduled callback only for the automation record matched by its id", async () => {
+    db.getAutomationRecordById.mockResolvedValue({
       id: 9,
       ownerId: 7,
       workspaceId: 31,
@@ -115,8 +115,8 @@ describe("account-scoped automations", () => {
     });
     db.createWorkspaceFileForUser.mockResolvedValue({ id: 44 });
 
-    await expect(runAutomationForScheduleTask("task_private_owner_7", now)).resolves.toEqual({ processed: 1, succeeded: 1, failed: 0, skipped: 0 });
-    expect(db.getAutomationForScheduleTask).toHaveBeenCalledWith("task_private_owner_7");
+    await expect(runAutomationById(9, now)).resolves.toEqual({ processed: 1, succeeded: 1, failed: 0, skipped: 0 });
+    expect(db.getAutomationRecordById).toHaveBeenCalledWith(9);
     expect(db.listAutomationRecordsForUser).not.toHaveBeenCalled();
     expect(db.getOrCreateWorkspace).not.toHaveBeenCalled();
     expect(db.claimAutomationRun).toHaveBeenCalledWith({ automationId: 9, ownerId: 7, workspaceId: 31, runKey: "workspace_digest:2026-08-18" });

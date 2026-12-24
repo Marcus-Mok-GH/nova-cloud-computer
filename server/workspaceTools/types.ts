@@ -109,8 +109,6 @@ export type ToolCtx = {
   scheduleClarification?: ScheduleClarificationState;
   /** Browser-provided IANA timezone, validated by the scheduling tool. */
   scheduleTimezone?: string;
-  /** Ephemeral decoded session token for Heartbeat user association; never queued. */
-  scheduleSessionToken?: string;
   /** Pre-resolved scope for the memory tools (undefined = shared scope). */
   memoryScope?: MemoryScope;
   /** Live progress notes for the long-running sub-agent tools. */

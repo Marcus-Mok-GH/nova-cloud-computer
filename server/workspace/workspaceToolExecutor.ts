@@ -123,7 +123,6 @@ export async function executeWorkspaceTool(
   scheduleContext?: {
     userMessage: string;
     timezone: string;
-    sessionToken: string;
     clarification?: ScheduleClarificationState;
   }
 ): Promise<ToolExecution> {
@@ -175,7 +174,6 @@ export async function executeWorkspaceTool(
     scheduleUserMessage: scheduleContext?.userMessage,
     scheduleClarification: scheduleContext?.clarification,
     scheduleTimezone: scheduleContext?.timezone,
-    scheduleSessionToken: scheduleContext?.sessionToken,
     memoryScope,
     onProgress,
     sandbox,

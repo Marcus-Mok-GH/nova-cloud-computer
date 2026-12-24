@@ -1,20 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const planAutomation = vi.fn();
-const createHeartbeatJob = vi.fn();
-const updateHeartbeatJob = vi.fn();
 const createUserAutomation = vi.fn();
 const deleteUserAutomation = vi.fn();
-const setUserAutomationScheduleTask = vi.fn();
 const updateUserAutomation = vi.fn();
 const recordScheduleClarification = vi.fn();
 
 vi.mock("../automationPlanner", () => ({ planAutomation }));
-vi.mock("../_core/heartbeat", () => ({ createHeartbeatJob, updateHeartbeatJob }));
 vi.mock("../userAutomations", () => ({
   createUserAutomation,
   deleteUserAutomation,
-  setUserAutomationScheduleTask,
   updateUserAutomation,
 }));
 vi.mock("../schedulingClarification", () => ({ recordScheduleClarification }));
@@ -44,7 +39,6 @@ function context(overrides: Record<string, unknown> = {}) {
     channel: "web",
     scheduleUserMessage: request,
     scheduleTimezone: "Asia/Tokyo",
-    scheduleSessionToken: "session-cookie",
     ...overrides,
   } as never;
 }
@@ -54,11 +48,8 @@ describe("schedule_automation tool", () => {
     vi.clearAllMocks();
     planAutomation.mockResolvedValue(basePlan);
     createUserAutomation.mockResolvedValue({ id: 42, name: "Daily report" });
-    createHeartbeatJob.mockResolvedValue({ taskUid: "task-1" });
-    setUserAutomationScheduleTask.mockResolvedValue({ id: 42 });
     updateUserAutomation.mockResolvedValue({ id: 42, enabled: true });
     deleteUserAutomation.mockResolvedValue(true);
-    updateHeartbeatJob.mockResolvedValue({});
   });
 
   it("rejects any request string that is not exactly the latest user message", async () => {
@@ -71,14 +62,14 @@ describe("schedule_automation tool", () => {
     expect(createUserAutomation).not.toHaveBeenCalled();
   });
 
-  it("fails closed when session or browser timezone is missing or invalid", async () => {
-    const noSession = await toolScheduleAutomation(
-      context({ scheduleSessionToken: undefined })
+  it("fails closed when the browser timezone is missing or invalid", async () => {
+    const noTimezone = await toolScheduleAutomation(
+      context({ scheduleTimezone: undefined })
     );
     const badTimezone = await toolScheduleAutomation(
       context({ scheduleTimezone: "Not/A_Timezone" })
     );
-    expect(noSession.ok).toBe(false);
+    expect(noTimezone.ok).toBe(false);
     expect(badTimezone.ok).toBe(false);
     expect(planAutomation).not.toHaveBeenCalled();
     expect(createUserAutomation).not.toHaveBeenCalled();
@@ -174,32 +165,23 @@ describe("schedule_automation tool", () => {
     expect(createUserAutomation).not.toHaveBeenCalled();
   });
 
-  it("creates and enables a clear automation without a second confirmation", async () => {
+  it("creates the row and enables it with no external scheduling service", async () => {
     const result = await toolScheduleAutomation(context());
     expect(planAutomation).toHaveBeenCalledWith(7, request, "Asia/Tokyo");
     expect(createUserAutomation).toHaveBeenCalledWith(
       7,
       expect.objectContaining({ instructions: request, scheduleTimezone: "Asia/Tokyo" })
     );
-    expect(createHeartbeatJob).toHaveBeenCalledWith(
-      expect.objectContaining({ cron: basePlan.scheduleCron }),
-      "session-cookie"
-    );
-    expect(setUserAutomationScheduleTask).toHaveBeenCalledWith(7, 42, "task-1");
     expect(updateUserAutomation).toHaveBeenCalledWith(7, 42, { enabled: true });
     expect(result.ok).toBe(true);
     expect(result.action?.operation).toBe("created");
   });
 
-  it("disables a provisioned Heartbeat job and removes the database row on failure", async () => {
+  it("removes the database row when enabling the schedule fails", async () => {
     updateUserAutomation.mockResolvedValueOnce(undefined);
     const result = await toolScheduleAutomation(context());
     expect(result.ok).toBe(false);
-    expect(updateHeartbeatJob).toHaveBeenCalledWith(
-      "task-1",
-      { enable: false },
-      "session-cookie"
-    );
+    expect(result.result).toContain("enabling it failed");
     expect(deleteUserAutomation).toHaveBeenCalledWith(7, 42);
   });
 });

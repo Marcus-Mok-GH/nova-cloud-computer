@@ -229,7 +229,7 @@ describe("AI gateway client", () => {
     expect(postedModels()).toEqual([POLLINATIONS_CHAT_MODEL]);
   });
 
-  it("uses Pollinations decisions to route Nova Ultra within its four-model pool", async () => {
+  it("uses Pollinations decisions to route Nova Pro within its four-model pool", async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ answers: { model: { choice: "deepseek" } } }), { status: 200 }))
@@ -244,7 +244,7 @@ describe("AI gateway client", () => {
     expect(postedModels()).toEqual(["deepseek/deepseek-v4.1-flash-1017"]);
   });
 
-  it("honors Nova Ultra's configured fallback override and disable switch", () => {
+  it("honors Nova Pro's configured fallback override and disable switch", () => {
     process.env.POLLINATIONS_FALLBACK_MODEL = "custom/recovery-model";
     expect(novaUltraModelChain(NOVA_ULTRA_CANDIDATE_MODELS[0]).map(entry => entry.model)).toEqual([
       NOVA_ULTRA_CANDIDATE_MODELS[0],
@@ -343,6 +343,129 @@ describe("AI gateway client", () => {
     expect(result).toMatchObject({ text: "GPT-6.1 Terra reply" });
     expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${COARENA_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${COARENA_KEY}` }) }));
     expect(postedModels()).toEqual(["gpt-6-1-terra"]);
+  });
+
+  it("keeps GPT-6.1 Terra open on a Plus plan", async () => {
+    getModelAccess.mockResolvedValueOnce("plus");
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "GPT-6.1 Terra reply" } }], model: "gpt-6-1-terra" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gpt-6-1-terra" });
+    expect(result).toMatchObject({ text: "GPT-6.1 Terra reply" });
+    // Terra moved to Plus but still routes to Coarena with its own credential.
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${COARENA_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${COARENA_KEY}` }) }));
+    expect(postedModels()).toEqual(["gpt-6-1-terra"]);
+  });
+
+  it("routes Nova Plus to Pollinations' Kimi K3.1 Pro on a Plus plan", async () => {
+    getModelAccess.mockResolvedValueOnce("plus");
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "kimi reply" } }], model: "moonshotai/kimi-k3.1-pro" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "nova-plus" });
+    expect(result).toMatchObject({ text: "kimi reply" });
+    // The health probe stays on Pollinations; the chat hop goes out on the
+    // same Pollinations credential under Kimi K3.1 Pro's upstream id.
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${MIRROR_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${API_KEY}` }) }));
+    expect(postedModels()).toEqual(["moonshotai/kimi-k3.1-pro"]);
+  });
+
+  it("sends Nova Plus effort levels in Kimi K3.1 Pro's native vocabulary", async () => {
+    getModelAccess.mockResolvedValueOnce("plus");
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "kimi reply" } }] }), { status: 200 }));
+
+    await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "nova-plus", effort: "max" });
+    const body = JSON.parse(String((globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[1][1].body));
+    // Kimi's route documents low/high/max only: Nova's max is sent as
+    // "max", never the xhigh the generic Pollinations ladder uses.
+    expect(body).toEqual({
+      model: "moonshotai/kimi-k3.1-pro",
+      messages: [{ role: "user", content: "hi" }],
+      reasoning_effort: "max",
+    });
+  });
+
+  it("strips reasoning_content before a non-Kimi fallback hop", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 })) // health probe
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "busy" } }), { status: 429 })) // Kimi hop
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "fallback reply" } }], model: POLLINATIONS_CHAT_MODEL }), { status: 200 })); // fallback hop
+
+    const result = await chatWithAiGateway(
+      7,
+      [
+        { role: "user", content: "create a landing page" },
+        {
+          role: "assistant",
+          content: null,
+          reasoning_content: "k3 reasoning payload",
+          tool_calls: [
+            {
+              id: "call-1",
+              type: "function",
+              function: { name: "start_planning", arguments: "{}" },
+            },
+          ],
+        },
+        { role: "tool", tool_call_id: "call-1", content: "planning started" },
+      ],
+      { model: "nova-plus", effort: "max" }
+    );
+    expect(result).toMatchObject({ text: "fallback reply" });
+    const calls = (globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls;
+    const kimiBody = JSON.parse(String(calls[1][1].body));
+    const fallbackBody = JSON.parse(String(calls[2][1].body));
+    // The Kimi hop receives the replay field verbatim...
+    expect(kimiBody.model).toBe("moonshotai/kimi-k3.1-pro");
+    expect(kimiBody.messages[1]).toMatchObject({
+      reasoning_content: "k3 reasoning payload",
+    });
+    // ...but the fallback hop to a different provider never sees it.
+    expect(fallbackBody.model).toBe(POLLINATIONS_CHAT_MODEL);
+    expect(fallbackBody.messages[1]).not.toHaveProperty("reasoning_content");
+    expect(fallbackBody.messages[1]).toMatchObject({
+      role: "assistant",
+      tool_calls: [{ id: "call-1" }],
+    });
+  });
+
+  it("replays reasoning_content on assistant messages to the Kimi route verbatim", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "continued reply" } }] }), { status: 200 }));
+
+    await chatWithAiGateway(
+      7,
+      [
+        { role: "user", content: "create a landing page" },
+        {
+          role: "assistant",
+          content: null,
+          reasoning_content: "k3 reasoning payload",
+          tool_calls: [
+            {
+              id: "call-1",
+              type: "function",
+              function: { name: "start_planning", arguments: "{}" },
+            },
+          ],
+        },
+        { role: "tool", tool_call_id: "call-1", content: "planning started" },
+      ],
+      { model: "nova-plus", effort: "max" }
+    );
+    const body = JSON.parse(String((globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[1][1].body));
+    expect(body.model).toBe("moonshotai/kimi-k3.1-pro");
+    expect(body.messages[1]).toMatchObject({
+      role: "assistant",
+      reasoning_content: "k3 reasoning payload",
+      tool_calls: [{ id: "call-1" }],
+    });
+    expect(body.messages[2]).toMatchObject({ role: "tool", tool_call_id: "call-1" });
   });
 
   it("routes the GPT-6 Luna slot to Coarena under its upstream id", async () => {
@@ -449,12 +572,21 @@ describe("AI gateway client", () => {
       message: expect.stringContaining("Upgrade to Nova Plus or Pro"),
     });
 
+    getModelAccess.mockResolvedValueOnce("free");
+    await expect(
+      chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "nova-plus" })
+    ).rejects.toMatchObject({
+      kind: "client_error",
+      message: expect.stringContaining("Upgrade to Nova Plus or Pro"),
+    });
+
     getModelAccess.mockResolvedValueOnce("plus");
     await expect(
       chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "nova-ultra" })
     ).rejects.toMatchObject({
       kind: "client_error",
-      // A Pro model must not suggest Plus, which would leave it locked.
+      // A Pro model (Nova Pro, formerly Nova Ultra) must not suggest Plus,
+      // which would leave it locked.
       message: expect.stringContaining("Upgrade to Nova Pro to use this model."),
     });
     expect(globalThis.fetch).not.toHaveBeenCalled();

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CHAT_EFFORT_OPTIONS,
   DEFAULT_CHAT_MODELS,
+  effortLevelsForUpstreamModel,
   effortOptionsForModel,
   effortOptionsForModelId,
   getChatModelById,
@@ -14,15 +15,96 @@ describe("shared model catalogue - effort options", () => {
   it("gives the built-in Nova models the full depth range", () => {
     const models = getChatModels();
     const lite = getChatModelById(FREE_CHAT_MODEL_ID, models)!;
-    const ultra = getChatModelById("nova-ultra", models)!;
+    const pro = getChatModelById("nova-ultra", models)!;
     expect(lite.efforts).toEqual(CHAT_EFFORT_OPTIONS);
-    expect(ultra.efforts).toEqual(CHAT_EFFORT_OPTIONS);
+    expect(pro.efforts).toEqual(CHAT_EFFORT_OPTIONS);
   });
 
-  it("maps nova-ultra to the Pollinations decision router", () => {
-    const ultra = getChatModelById("nova-ultra")!;
-    expect(ultra.tier).toBe("pro");
-    expect(ultra.upstreamModel).toBe("pollinations/decision-router");
+  it("maps Nova Pro (the renamed Nova Ultra) to the Pollinations decision router", () => {
+    const pro = getChatModelById("nova-ultra")!;
+    expect(pro.label).toBe("Nova Pro");
+    expect(pro.tier).toBe("pro");
+    expect(pro.upstreamModel).toBe("pollinations/decision-router");
+  });
+
+  it("adds Nova Plus as a Plus-tier model powered by Kimi K3.1 Pro", () => {
+    const model = getChatModelById("nova-plus")!;
+    expect(model.label).toBe("Nova Plus");
+    expect(model.tier).toBe("plus");
+    expect(model.upstreamModel).toBe("moonshotai/kimi-k3.1-pro");
+    // Kimi K3.1 Pro's route documents only low/high/max natively, so the
+    // selector adapts: no medium level is offered for Nova Plus.
+    expect(model.efforts).toEqual(["auto", "low", "high", "max"]);
+    expect(effortOptionsForModelId("nova-plus")).toEqual([
+      "auto",
+      "low",
+      "high",
+      "max",
+    ]);
+  });
+
+  it("derives each route's effort levels from its upstream model id", () => {
+    expect(effortLevelsForUpstreamModel("moonshotai/kimi-k3.1-pro")).toEqual([
+      "auto",
+      "low",
+      "high",
+      "max",
+    ]);
+    expect(effortLevelsForUpstreamModel("kimi-k3.1-pro")).toEqual([
+      "auto",
+      "low",
+      "high",
+      "max",
+    ]);
+    // The base Kimi K3 route on the same Pollinations/Moonshot contract
+    // adapts identically (matching alone adds no catalogue model).
+    expect(effortLevelsForUpstreamModel("moonshotai/kimi-k3")).toEqual([
+      "auto",
+      "low",
+      "high",
+      "max",
+    ]);
+    expect(effortLevelsForUpstreamModel("kimi-k3")).toEqual([
+      "auto",
+      "low",
+      "high",
+      "max",
+    ]);
+    // A route with no reasoning field offers auto alone.
+    expect(effortLevelsForUpstreamModel("free/gemini-4-hydrogen")).toEqual([
+      "auto",
+    ]);
+    expect(effortLevelsForUpstreamModel("openai/gpt-6-luna")).toEqual(
+      CHAT_EFFORT_OPTIONS
+    );
+    expect(effortLevelsForUpstreamModel(undefined)).toEqual(
+      CHAT_EFFORT_OPTIONS
+    );
+  });
+
+  it("caps an env-supplied full effort range to the upstream's native levels", () => {
+    const json = JSON.stringify(
+      DEFAULT_CHAT_MODELS.map(model => ({
+        ...model,
+        efforts: CHAT_EFFORT_OPTIONS,
+      }))
+    );
+    const models = getChatModels(json);
+    const plus = getChatModelById("nova-plus", models)!;
+    expect(plus.efforts).toEqual(["auto", "low", "high", "max"]);
+    expect(effortOptionsForModelId("nova-plus", models)).toEqual([
+      "auto",
+      "low",
+      "high",
+      "max",
+    ]);
+    // A model object that bypassed catalogue normalisation is capped too.
+    expect(
+      effortOptionsForModel({
+        ...plus,
+        efforts: [...CHAT_EFFORT_OPTIONS],
+      })
+    ).toEqual(["auto", "low", "high", "max"]);
   });
 
   it("routes the DeepSeek Flash slot to its upstream model", () => {
@@ -38,10 +120,10 @@ describe("shared model catalogue - effort options", () => {
     expect(model.upstreamModel).toBe("mistralai/mistral-large-4");
   });
 
-  it("adds GPT-6.1 Terra through Coarena", () => {
+  it("moves GPT-6.1 Terra to the Plus tier (still through Coarena)", () => {
     const model = getChatModelById("gpt-6-1-terra")!;
     expect(model.label).toBe("GPT-6.1 Terra");
-    expect(model.tier).toBe("pro");
+    expect(model.tier).toBe("plus");
     expect(model.upstreamModel).toBe("gpt-6-1-terra");
   });
 
@@ -97,17 +179,21 @@ describe("shared model catalogue - effort options", () => {
     expect(lite.upstreamModel).toBe("openai/gpt-6-luna");
   });
 
-  it("offers every effort mode on every reasoning-capable model", () => {
+  it("offers every effort mode each model's route accepts, adapted per model", () => {
     const models = getChatModels();
     for (const model of models) {
-      expect(effortOptionsForModelId(model.id, models)).toEqual([
-        "auto",
-        "low",
-        "medium",
-        "high",
-        "max",
-      ]);
+      expect(effortOptionsForModelId(model.id, models)).toEqual(
+        effortLevelsForUpstreamModel(model.upstreamModel)
+      );
     }
+    // The one narrower route in the defaults, pinned literally so a
+    // catalogue edit cannot silently widen Nova Plus back to medium.
+    expect(effortOptionsForModelId("nova-plus", models)).toEqual([
+      "auto",
+      "low",
+      "high",
+      "max",
+    ]);
   });
 
   it("offers every effort mode on Grok 4.7", () => {
@@ -150,7 +236,7 @@ describe("shared model catalogue - effort options", () => {
     const json = JSON.stringify([
       {
         id: "nova-ultra",
-        label: "Nova Ultra",
+        label: "Nova Pro",
         description: "x",
         tier: "pro",
         upstreamModel: "minimax/minimax-m3.1-flash",
@@ -162,7 +248,7 @@ describe("shared model catalogue - effort options", () => {
     expect(getChatModelById(FREE_CHAT_MODEL_ID, models)?.efforts).toEqual(
       CHAT_EFFORT_OPTIONS
     );
-    // The defaulted nova-ultra keeps the full built-in depth range.
+    // The defaulted Nova Pro (nova-ultra) keeps the full built-in depth range.
     expect(effortOptionsForModelId("nova-ultra", models)).toEqual(
       CHAT_EFFORT_OPTIONS
     );

@@ -11,7 +11,7 @@ import { claimReferralBonusUnitForUser, settleReferralBonusForUser } from "./db/
 import { calculateInferenceCredits } from "./credits";
 import { createSseLineFramer, sseDataPayload } from "./sse";
 import { classifyRequestEffort, lastUserText } from "./requestEffort";
-import { getChatModelById, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
+import { getChatModelById, isKimiK3Model, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
 
 const MAX_CONFIGURED_REQUESTS = 1000;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -147,10 +147,15 @@ export const POLLINATIONS_CHAT_MODEL = "openai/gpt-6-luna";
  */
 export const POLLINATIONS_FALLBACK_MODEL = "z-ai/glm-5.3-flash";
 
-/** The special shared-catalogue id resolved by the Pollinations decision API. */
+/**
+ * The special shared-catalogue upstream id resolved by the Pollinations
+ * decision API (the Nova Pro model, formerly Nova Ultra - the router
+ * constants keep their historical Ultra names; routing keys off this
+ * upstream sentinel, not the catalogue id or label).
+ */
 export const NOVA_ULTRA_ROUTER_MODEL = "pollinations/decision-router";
 
-/** Candidate models the Ultra router is allowed to select. */
+/** Candidate models the Nova Pro router is allowed to select. */
 export const NOVA_ULTRA_CANDIDATE_MODELS = [
   "deepseek/deepseek-v4.1-flash-1017",
   "z-ai/glm-5.3-flash",
@@ -193,11 +198,11 @@ export function chatModelChain(explicitModel?: string): GatewayChainEntry[] {
   return [{ model: requested }, ...rest];
 }
 
-/** Builds Ultra's candidate chain after the decision API chooses its first hop. */
+/** Builds Nova Pro's candidate chain after the decision API chooses its first hop. */
 export function novaUltraModelChain(selectedModel: string): GatewayChainEntry[] {
   const configuredFallback = process.env.POLLINATIONS_FALLBACK_MODEL?.trim();
   const normalizedFallback = configuredFallback?.toLowerCase();
-  // Keep the documented deployment controls effective for Nova Ultra too:
+  // Keep the documented deployment controls effective for Nova Pro too:
   // disabling fallback leaves only the selected hop; a custom fallback gets
   // first recovery priority before the remaining decision candidates.
   if (normalizedFallback === "none" || normalizedFallback === "disabled" || normalizedFallback === "off") {
@@ -619,7 +624,12 @@ export function reasoningParamsForModel(
     // Every other model Nova routes to honours `reasoning_effort`: each
     // Pollinations id lists it in supported_parameters and both Coarena
     // entries were probed live accepting it (2026-11-15), so a chosen
-    // level is sent rather than stripped.
+    // level is sent rather than stripped. The value crossed over is the
+    // route's own vocabulary (`upstreamEffortValue`): generic Pollinations /
+    // Coarena routes take Nova's ladder with max named xhigh, while the
+    // Kimi K3 family on Pollinations - whose native API documents only
+    // low/high/max - gets medium folded to high and max sent as "max",
+    // never medium/xhigh.
     if (!isAuto) {
       return { reasoning_effort: upstreamEffortValue(selected, modelId) };
     }
@@ -655,14 +665,49 @@ export function reasoningParamsForModel(
 }
 
 /**
- * Our deepest level ("max") is named differently per route: Pollinations'
- * request schema accepts none | minimal | low | medium | high | xhigh and
- * rejects anything else with a 400, which does NOT fall back; Coarena's GPT
- * models top out at "xhigh", while bare GLM ids (BYOK against the Zhipu API,
- * which documents "max") keep "max". Levels
- * below max pass through unchanged.
+ * Translates a Nova effort level onto the vocabulary the model behind
+ * `modelId` actually accepts, so the level the selector offered (or the
+ * request classifier picked for `auto`) can never be a value the route
+ * rejects with a permanent 400:
+ *
+ * - The Kimi K3 family on Pollinations (kimi-k3 and kimi-k3.1-pro, whose
+ *   passthrough routes land on Moonshot's API, and BYOK Moonshot endpoints
+ *   under the bare ids) accepts only low | high | max - Moonshot documents
+ *   the same contract for both. Nova's medium folds to high and max stays
+ *   "max" - never medium, never xhigh. This mirrors Kimi Code's own
+ *   mapping (medium→high, xhigh/ultra→max, minimal/light→low), and
+ *   thinking is always on for this family so a "turn it off" level lands
+ *   on low rather than an invalid none.
+ * - Everywhere else our deepest level ("max") is named differently per
+ *   route: Pollinations' request schema accepts
+ *   none | minimal | low | medium | high | xhigh and rejects anything
+ *   else with a 400, which does NOT fall back; Coarena's GPT models top
+ *   out at "xhigh", while bare GLM ids (BYOK against the Zhipu API,
+ *   which documents "max") keep "max". Levels below max pass through
+ *   unchanged.
  */
 function upstreamEffortValue(level: string, modelId: string): string {
+  if (isKimiK3Model(modelId)) {
+    switch (level) {
+      case "low":
+      case "minimal":
+      case "minimum":
+      case "light":
+      case "none":
+      case "off":
+      case "disabled":
+        return "low";
+      case "medium":
+      case "high":
+        return "high";
+      case "max":
+      case "xhigh":
+      case "ultra":
+        return "max";
+      default:
+        return "high";
+    }
+  }
   if (level !== "max") return level;
   if (/^glm-/i.test(modelId.trim())) return "max";
   return "xhigh";
@@ -1016,6 +1061,14 @@ export type GatewayChatMessage = {
     type: "function";
     function: { name: string; arguments: string };
   }>;
+  /**
+   * The assistant message's own reasoning, replayed verbatim on the next
+   * round. Only the Kimi K3 family (Pollinations passthrough to Moonshot,
+   * or a BYOK Moonshot endpoint) requires this field back on multi-turn /
+   * tool-call replay; the workspace loop sets it only for results that
+   * route actually served, so no other provider ever receives it.
+   */
+  reasoning_content?: string;
 };
 
 const NOVA_ULTRA_DECISION_LABELS = {
@@ -1026,7 +1079,7 @@ const NOVA_ULTRA_DECISION_LABELS = {
 } as const;
 
 /**
- * Ask Pollinations' decision service to choose Ultra's first model hop. The
+ * Ask Pollinations' decision service to choose Nova Pro's first model hop. The
  * choice labels are deliberately opaque and the criteria names the only four
  * permitted destinations, so the router cannot select an arbitrary catalogue
  * model. A failure is intentionally non-fatal: the caller uses GPT-6 Luna as
@@ -1088,7 +1141,7 @@ export async function chooseNovaUltraModel(
       signal: controller.signal,
     });
     if (!response.ok) {
-      console.warn(`[AI gateway] Nova Ultra decision request failed (HTTP ${response.status}); using ${fallback}`);
+      console.warn(`[AI gateway] Nova Pro decision request failed (HTTP ${response.status}); using ${fallback}`);
       await response.body?.cancel().catch(() => {});
       return fallback;
     }
@@ -1436,7 +1489,7 @@ export async function chatWithAiGateway(
       "allowance_reached"
     );
   }
-  // Routing chain: Ultra asks Pollinations' decision service to choose the
+  // Routing chain: Nova Pro asks Pollinations' decision service to choose the
   // first hop from its four-model pool, then keeps the other three as ordered
   // transient-failure fallbacks. Other catalogue entries retain the normal
   // explicit-model -> built-in-chain behavior.
@@ -1692,6 +1745,21 @@ async function attemptGatewayChat(
   requestTimeoutMs: number
 ): Promise<GatewayChatResult> {
   const resolvedModel = entry.model;
+  // reasoning_content is a Kimi K3-family replay field (see
+  // GatewayChatMessage): it crosses only to a hop that requires it. When
+  // a Kimi hop fails transiently, the fallback hop (GPT/GLM/...) receives
+  // the same conversation without the field, so another provider's
+  // strict request schema never sees a field it did not produce.
+  const requestMessages = isKimiK3Model(resolvedModel)
+    ? messages
+    : messages.some(message => message.reasoning_content)
+      ? messages.map(message => {
+          if (!message.reasoning_content) return message;
+          const rest = { ...message };
+          delete rest.reasoning_content;
+          return rest;
+        })
+      : messages;
   // The gateway occasionally returns a 200 completion with no text and no
   // tool calls (seen on long tool-calling runs). One automatic retry absorbs
   // those transient empties so the user never sees a dead reply; the request
@@ -1704,7 +1772,7 @@ async function attemptGatewayChat(
         method: "POST",
         body: JSON.stringify({
           model: resolvedModel,
-          messages,
+          messages: requestMessages,
           // Deep thinking for every reasoning-capable model: GLM-4.5+ takes
           // thinking.type=enabled, and GLM-5.2+/Coarena models take
           // reasoning_effort - the chat's selected effort, or auto resolved

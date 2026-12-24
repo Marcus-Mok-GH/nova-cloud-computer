@@ -112,6 +112,27 @@ describe("chats model + effort router", () => {
     );
   });
 
+  it("stores GPT-6.1 Terra and Nova Plus on an active Plus plan", async () => {
+    getModelAccessForUser.mockResolvedValue("plus");
+    const caller = appRouter.createCaller(contextFor(userRow(7)));
+    // GPT-6.1 Terra moved from Pro to Plus; Nova Plus is the new Plus model.
+    await caller.chats.create({ title: "Task", model: "gpt-6-1-terra" });
+    expect(createChatForUser).toHaveBeenCalledWith(7, "Task", "gpt-6-1-terra", null);
+    await caller.chats.create({ title: "Task", model: "nova-plus" });
+    expect(createChatForUser).toHaveBeenCalledWith(7, "Task", "nova-plus", null);
+  });
+
+  it("clamps an effort the selected model does not offer to auto (Nova Plus has no medium)", async () => {
+    getModelAccessForUser.mockResolvedValue("plus");
+    const caller = appRouter.createCaller(contextFor(userRow(7)));
+    // Kimi K3.1 Pro's route accepts low/high/max only, so a medium ask
+    // stores as auto (null) instead of travelling into the chat.
+    await caller.chats.create({ title: "Task", model: "nova-plus", effort: "medium" });
+    expect(createChatForUser).toHaveBeenCalledWith(7, "Task", "nova-plus", null);
+    await caller.chats.create({ title: "Task", model: "nova-plus", effort: "max" });
+    expect(createChatForUser).toHaveBeenCalledWith(7, "Task", "nova-plus", "max");
+  });
+
   it("refuses a Plus model on free and a Pro model on Plus", async () => {
     const freeCaller = appRouter.createCaller(contextFor(userRow(8)));
     await expect(

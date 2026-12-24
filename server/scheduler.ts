@@ -39,6 +39,27 @@ export type DueAutomation = {
 
 let lastOpportunisticTickAtMs = 0;
 
+/**
+ * In-flight scheduler work (inline runs, dispatches, self-call ticks) so a
+ * graceful shutdown can wait for it instead of closing the database pool
+ * underneath a running automation.
+ */
+const inFlightWork = new Set<Promise<unknown>>();
+
+/** Registers a scheduler promise with the in-flight set; returns the same promise. */
+export function trackSchedulerWork<T>(work: Promise<T>): Promise<T> {
+  const tracked = work.finally(() => inFlightWork.delete(tracked));
+  inFlightWork.add(tracked);
+  return tracked;
+}
+
+/** Resolves once every tracked scheduler promise has settled. */
+export async function drainSchedulerWork(): Promise<void> {
+  while (inFlightWork.size > 0) {
+    await Promise.allSettled(Array.from(inFlightWork));
+  }
+}
+
 /** The self-invocation target for the scheduler, or null when this process has no public base URL (tests, local dev). */
 function schedulerTarget(): { tickUrl: string; runUrl: string; secret: string } | null {
   const secret = ENV.agentContinueSecret;
@@ -115,8 +136,16 @@ async function runDueAutomationInline(item: DueAutomation): Promise<void> {
  * this process has no self-invocation target it runs them inline instead, so
  * local development and tests still execute schedules.
  */
-export async function dispatchDueAutomations(
+export function dispatchDueAutomations(
   now = new Date()
+): Promise<{ due: number; dispatched: number }> {
+  // Self-track so every caller (interval, kick, the signed tick route)
+  // registers its runs with drainSchedulerWork without extra bookkeeping.
+  return trackSchedulerWork(dispatchDue(now));
+}
+
+async function dispatchDue(
+  now: Date
 ): Promise<{ due: number; dispatched: number }> {
   const due = await collectDueAutomations(now);
   const target = schedulerTarget();
@@ -161,12 +190,20 @@ export async function requestSchedulerTick(): Promise<boolean> {
  * it.
  */
 export function kickSchedulerTick(): void {
-  const target = schedulerTarget();
-  if (!target) return;
   const now = Date.now();
   if (now - lastOpportunisticTickAtMs < SCHEDULER_TICK_THROTTLE_MS) return;
   lastOpportunisticTickAtMs = now;
-  trackBackgroundWork(requestSchedulerTick().catch(() => {}));
+  const target = schedulerTarget();
+  // Without a self-invocation target (a deployment with no public base URL)
+  // a serverless instance would otherwise silently do nothing and enabled
+  // rows would never run - scan and run inline instead, in the background of
+  // the request that kicked us.
+  const work: Promise<unknown> = target
+    ? requestSchedulerTick().catch(() => {})
+    : dispatchDueAutomations().catch(error =>
+        console.error("[Scheduler] inline tick failed", error)
+      );
+  trackBackgroundWork(trackSchedulerWork(work));
 }
 
 /**
@@ -177,17 +214,19 @@ export function startScheduler(
   intervalMs: number = SCHEDULER_TICK_INTERVAL_MS
 ): () => void {
   const timer = setInterval(() => {
-    void (async () => {
-      try {
-        if (schedulerTarget()) {
-          await requestSchedulerTick();
-          return;
+    void trackSchedulerWork(
+      (async () => {
+        try {
+          if (schedulerTarget()) {
+            await requestSchedulerTick();
+            return;
+          }
+          await dispatchDueAutomations();
+        } catch (error) {
+          console.error("[Scheduler] tick failed", error);
         }
-        await dispatchDueAutomations();
-      } catch (error) {
-        console.error("[Scheduler] tick failed", error);
-      }
-    })();
+      })()
+    );
   }, intervalMs);
   if (typeof timer.unref === "function") timer.unref();
   return () => clearInterval(timer);

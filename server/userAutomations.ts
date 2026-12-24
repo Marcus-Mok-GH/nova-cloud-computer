@@ -34,10 +34,16 @@ export async function updateUserAutomation(ownerId: number, id: number, input: {
   const update: Partial<typeof userAutomations.$inferInsert> = { updatedAt: new Date() };
   for (const key of ["name", "instructions", "scheduleCron", "scheduleTimezone", "executionPrompt", "args", "definition", "enabled"] as const) { if (input[key] !== undefined) (update as any)[key] = input[key]; }
   if (input.frequency !== undefined) update.frequency = input.frequency;
-  // Enabling a schedule, or changing the cron of a live one, re-anchors the
-  // next fire to now. Without this a row created days ago would look due the
-  // moment it was switched on and fire immediately.
-  if ((input.enabled === true && !existing.enabled) || (input.enabled === true && input.scheduleCron !== undefined)) {
+  // Re-anchor the next fire to now only when the schedule actually starts
+  // being enforced (the row is enabled) or its shape changes (the cron value
+  // really differs). Without the first clause a row created days ago would
+  // look due the moment it was switched on and fire immediately; without the
+  // second, a cron-only edit (no `enabled` in the payload) would keep the old
+  // anchor and fire instantly, while a name-only edit would wrongly reset a
+  // pending occurrence and push it to tomorrow.
+  const effectiveEnabled = input.enabled ?? existing.enabled;
+  const cronChanged = input.scheduleCron !== undefined && input.scheduleCron !== existing.scheduleCron;
+  if (effectiveEnabled && (!existing.enabled || cronChanged)) {
     update.lastRunAt = update.updatedAt;
   }
   const [updated] = await database.update(userAutomations).set(update).where(eq(userAutomations.id, existing.id)).returning(); return updated ? safeAutomation(updated) : undefined;

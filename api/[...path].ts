@@ -75,8 +75,13 @@ function kickProcessRecoverySweep() {
  * Any request that reaches the API is also a chance to advance the built-in automation scheduler: a throttled,
  * fire-and-forget tick scans the enabled automation rows and runs whatever is due, so scheduled automations keep
  * firing on a busy deployment even between the scheduler's own interval ticks.
+ *
+ * The scheduler's own self-call paths (`/api/agent/schedule/*`) are excluded: a tick request would otherwise kick
+ * another tick on arrival, chaining invocations and enabled-row scans that never do any work.
  */
-function kickAutomationScheduler() {
+function kickAutomationScheduler(url: string | undefined) {
+  const pathname = (url ?? "").split(/[?#]/)[0] ?? "";
+  if (pathname.startsWith("/api/agent/schedule/")) return;
   try {
     getCoDeployedModule().kickSchedulerTick();
   } catch {
@@ -89,7 +94,7 @@ async function prepareDatabaseForRequest(url: string | undefined) {
   if (!needsDatabaseBootstrap(url)) return;
   await ensureSchemaReady();
   kickProcessRecoverySweep();
-  kickAutomationScheduler();
+  kickAutomationScheduler(url);
 }
 
 const RESPONSE_HEADERS = ["cache-control", "content-type", "location", "pragma", "set-auth-jwt", "vary"] as const;

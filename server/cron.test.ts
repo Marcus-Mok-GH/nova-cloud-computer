@@ -28,6 +28,26 @@ describe("isValidCron", () => {
     }
   });
 
+  it("expands a bare value with a step to the field maximum", () => {
+    // 0/15 in minutes must mean 0,15,30,45 - not just minute 0, which would
+    // turn an every-15-minutes schedule into an hourly one.
+    expect(isValidCron("0 0/15 * * * *")).toBe(true);
+    expect(nextCronFireAfter("0 0/15 * * * *", new Date("2026-08-18T08:07:00.000Z"))).toEqual(
+      new Date("2026-08-18T08:15:00.000Z")
+    );
+    expect(nextCronFireAfter("0 0/15 * * * *", new Date("2026-08-18T08:46:00.000Z"))).toEqual(
+      new Date("2026-08-18T09:00:00.000Z")
+    );
+  });
+
+  it("resolves leap-day schedules that fall beyond a single year", () => {
+    // From 2026-01-01 the next Feb 29 is in 2028 - beyond the old 366-day
+    // cap, which made this schedule permanently unrunnable.
+    expect(
+      nextCronFireAfter("0 0 9 29 2 *", new Date("2026-01-01T00:00:00.000Z"))
+    ).toEqual(new Date("2028-02-29T09:00:00.000Z"));
+  });
+
   it("rejects shapes the scheduler cannot walk", () => {
     for (const cron of [
       "0 60 9 * *", // 5 fields

@@ -123,6 +123,77 @@ describe("account-scoped automations", () => {
     expect(db.createWorkspaceFileForUser).toHaveBeenCalledWith(7, expect.any(Object));
   });
 
+  it("runs the first occurrence after enablement despite a same-day anchor", async () => {
+    // Enabling at 07:00 writes lastRunAt as the activation anchor. The
+    // 08:00 occurrence must still run: lastRunAt is not proof of a completed
+    // run - the run-key claim is what blocks duplicates.
+    db.getAutomationRecordById.mockResolvedValue({
+      id: 9,
+      ownerId: 7,
+      workspaceId: 31,
+      kind: "workspace_digest",
+      enabled: true,
+      lastRunAt: new Date("2026-08-18T07:00:00.000Z"),
+    });
+    db.claimAutomationRun.mockResolvedValue({ id: 12 });
+    db.getWorkspaceComputer.mockResolvedValue({
+      workspace: { name: "Owner space", persistentSandboxId: "sbx-owner-7" },
+      folders: [],
+      files: [],
+      chats: [],
+      settings: {},
+    });
+    db.createWorkspaceFileForUser.mockResolvedValue({ id: 44 });
+
+    await expect(runAutomationById(9, now)).resolves.toEqual({
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+      skipped: 0,
+    });
+    expect(db.updateAutomationRun).toHaveBeenCalledWith(
+      expect.objectContaining({ automationId: 9, status: "succeeded" })
+    );
+  });
+
+  it("consumes the occurrence on failure so the next tick cannot retry it", async () => {
+    db.getAutomationRecordById.mockResolvedValue({
+      id: 9,
+      ownerId: 7,
+      workspaceId: 31,
+      kind: "workspace_digest",
+      enabled: true,
+      lastRunAt: null,
+    });
+    db.claimAutomationRun.mockResolvedValue({ id: 12 });
+    db.getWorkspaceComputer.mockResolvedValue({
+      workspace: { name: "Owner space", persistentSandboxId: "sbx-owner-7" },
+      folders: [],
+      files: [],
+      chats: [],
+      settings: {},
+    });
+    e2b.runE2BTaskInPersistentSandbox.mockRejectedValueOnce(
+      new Error("sandbox down")
+    );
+
+    await expect(runAutomationById(9, now)).resolves.toEqual({
+      processed: 1,
+      succeeded: 0,
+      failed: 1,
+      skipped: 0,
+    });
+    // lastRunAt advances on failure too: the due-check anchor must move past
+    // this occurrence or a failing row would be re-dispatched every tick.
+    expect(db.updateAutomationScheduleState).toHaveBeenCalledWith(
+      expect.objectContaining({
+        automationId: 9,
+        lastRunAt: now,
+        lastError: expect.any(String),
+      })
+    );
+  });
+
   it("does not rerun a duplicate request for the same account and day", async () => {
     db.listAutomationRecordsForUser.mockResolvedValue([
       { id: 9, ownerId: 7, workspaceId: 31, kind: "workspace_digest", enabled: true, lastRunAt: null },

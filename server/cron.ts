@@ -59,6 +59,11 @@ function parseField(
       low = Number(range);
       high = low;
       if (!Number.isInteger(low)) return null;
+      // A bare value with a step (0/15) starts at that value and steps to
+      // the field maximum, like standard cron: 0/15 in minutes is
+      // 0,15,30,45 - not just minute 0, which would silently turn a
+      // every-15-minutes schedule into an hourly one.
+      if (slash !== -1) high = max;
     }
     if (low < min || high > max || low > high) return null;
     if (range !== "*" || step !== 1) restricted = true;
@@ -100,9 +105,16 @@ export function parseCron(cron: string): CronSchedule | null {
   };
 }
 
-function matchesSchedule(schedule: CronSchedule, date: Date): boolean {
-  if (!schedule.minutes.has(date.getUTCMinutes())) return false;
-  if (!schedule.hours.has(date.getUTCHours())) return false;
+const DAY_MS = 86_400_000;
+/**
+ * ~5 years of days. Wide enough for a leap-day schedule (`0 0 9 29 2 *`),
+ * whose next fire can be up to four years away, while staying cheap: the
+ * search steps day by day and only walks hours/minutes on matching days.
+ */
+const MAX_SEARCH_DAYS = 1830;
+
+function dayMatches(schedule: CronSchedule, dayStartMs: number): boolean {
+  const date = new Date(dayStartMs);
   if (!schedule.months.has(date.getUTCMonth() + 1)) return false;
   const dayOfMonth = date.getUTCDate();
   const dayOfWeek = date.getUTCDay();
@@ -117,19 +129,30 @@ function matchesSchedule(schedule: CronSchedule, date: Date): boolean {
 }
 
 /**
- * The first fire at or after one minute past `after`, or null when the
- * expression is invalid or has no fire within roughly a year (a safety cap so
- * an impossible date combination cannot loop forever).
+ * The first fire strictly after the minute boundary containing `after`, or
+ * null when the expression is invalid or has no fire within the search cap.
+ * Day-stepping (not minute-stepping) is what lets a valid leap-day schedule
+ * resolve a fire years out instead of returning null forever.
  */
 export function nextCronFireAfter(cron: string, after: Date): Date | null {
   const schedule = parseCron(cron);
   if (!schedule) return null;
-  const startOfNextMinute =
+  const firstMinute =
     Math.floor(after.getTime() / 60_000) * 60_000 + 60_000;
-  const maxMinutes = 527_040; // 366 days of minutes
-  for (let offset = 0; offset < maxMinutes; offset += 1) {
-    const candidate = new Date(startOfNextMinute + offset * 60_000);
-    if (matchesSchedule(schedule, candidate)) return candidate;
+  const startOfDay = Math.floor(firstMinute / DAY_MS) * DAY_MS;
+  const hours = Array.from(schedule.hours).sort((a, b) => a - b);
+  const minutes = Array.from(schedule.minutes).sort((a, b) => a - b);
+  for (let dayOffset = 0; dayOffset <= MAX_SEARCH_DAYS; dayOffset += 1) {
+    const dayStart = startOfDay + dayOffset * DAY_MS;
+    if (!dayMatches(schedule, dayStart)) continue;
+    for (const hour of hours) {
+      for (const minute of minutes) {
+        const candidate = dayStart + hour * 3_600_000 + minute * 60_000;
+        // The first day is partial: only fires at/after the threshold count.
+        // Later days always sit after it.
+        if (candidate >= firstMinute) return new Date(candidate);
+      }
+    }
   }
   return null;
 }

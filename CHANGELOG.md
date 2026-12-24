@@ -37,7 +37,20 @@ a schedule (the planner route, `schedule_automation`, the settings PATCH,
 and the planner's own sanitiser) now validates with the evaluator's
 `isValidCron` instead of a regex, so a syntactically valid but out-of-range
 field such as `0 60 9 * * *` can never enable a row the scheduler would
-silently refuse to run.
+silently refuse to run. Review hardening followed: the next-fire search
+steps day by day (so a valid leap-day schedule resolves years out instead
+of returning null forever) and expands bare stepped values like `0/15` to
+the field maximum; the opportunistic kick falls back to an inline scan when
+the deployment has no public base URL and skips the scheduler's own
+self-call paths so a tick cannot chain further ticks; a failed workspace
+digest consumes its occurrence instead of being re-dispatched every tick
+(the run-key claim stays the duplicate guard, and the same-day
+`lastRunAt` fast-path was removed so an enablement anchor can no longer
+swallow the first occurrence); the standalone server now stops and drains
+in-flight scheduler work before closing the database pool; and the
+re-anchor on update fires only for a real enable or an actual cron change,
+so name-only edits no longer push a pending occurrence to tomorrow and
+cron-only edits re-anchor correctly.
 
 2026-12-17 - feat(db): fail over across a chain of backup databases
 

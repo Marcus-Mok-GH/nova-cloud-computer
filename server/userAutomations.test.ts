@@ -18,7 +18,7 @@ vi.mock("./db/core", () => ({ requireDb }));
 vi.mock("./agentRuns", () => ({ executeWebAgentRun }));
 vi.mock("./autonomousMission", () => ({ buildAutonomousMissionPrompt }));
 
-const { runUserAutomationById } = await import("./userAutomations");
+const { runUserAutomationById, updateUserAutomation } = await import("./userAutomations");
 
 const now = new Date("2026-08-18T09:00:00.000Z");
 const previousRunAt = new Date("2026-08-17T09:00:00.000Z");
@@ -66,6 +66,9 @@ const baseRow = {
   enabled: true,
   name: "Daily report",
   instructions: "Summarize the workspace",
+  frequency: "daily",
+  scheduleCron: "0 0 9 * * *",
+  scheduleTimezone: "UTC",
   executionPrompt: "Write the report",
   args: {},
   definition: {},
@@ -75,6 +78,7 @@ const baseRow = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  getOrCreateWorkspace.mockResolvedValue({ id: 31, ownerId: 3 });
   getChatForUser.mockResolvedValue(true);
   createChatForUser.mockResolvedValue({ id: 99 });
   createWorkspaceFileForUser.mockResolvedValue({ id: 55 });
@@ -154,5 +158,43 @@ describe("runUserAutomationById", () => {
     expect(buildAutonomousMissionPrompt).toHaveBeenCalledWith(
       expect.objectContaining({ previousRunAt })
     );
+  });
+});
+
+describe("updateUserAutomation re-anchoring", () => {
+  it("keeps the anchor for a name-only edit of a live schedule", async () => {
+    // The settings PATCH forwards enabled:true and the unchanged cron even
+    // for a rename; resetting lastRunAt here would swallow the occurrence
+    // that is still pending today.
+    const { updates } = fakeDb(baseRow, [baseRow]);
+    await expect(
+      updateUserAutomation(3, 7, { name: "Renamed" })
+    ).resolves.toBeDefined();
+    expect(updates).toHaveLength(1);
+    expect(updates[0].set).not.toHaveProperty("lastRunAt");
+  });
+
+  it("re-anchors when a live schedule's cron changes without an enabled flag", async () => {
+    // The workspace-key API edits only the cron; with yesterday's anchor an
+    // hourly result would look overdue and fire at the edit moment.
+    const { updates } = fakeDb(baseRow, [baseRow]);
+    await updateUserAutomation(3, 7, { scheduleCron: "0 0 * * * *" });
+    expect(updates[0].set).toMatchObject({ scheduleCron: "0 0 * * * *" });
+    expect(updates[0].set).toHaveProperty("lastRunAt");
+  });
+
+  it("re-anchors when a disabled schedule is enabled", async () => {
+    const { updates } = fakeDb(
+      { ...baseRow, enabled: false },
+      [{ ...baseRow, enabled: true }]
+    );
+    await updateUserAutomation(3, 7, { enabled: true });
+    expect(updates[0].set).toHaveProperty("lastRunAt");
+  });
+
+  it("does not re-anchor when a schedule is disabled", async () => {
+    const { updates } = fakeDb(baseRow, [{ ...baseRow, enabled: false }]);
+    await updateUserAutomation(3, 7, { enabled: false });
+    expect(updates[0].set).not.toHaveProperty("lastRunAt");
   });
 });

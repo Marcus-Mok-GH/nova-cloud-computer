@@ -241,9 +241,11 @@ describe("kickSchedulerTick", () => {
     expect(hoisted.postSignedSelfCall).toHaveBeenCalledTimes(2);
   });
 
-  it("does nothing without a self-invocation target", async () => {
+  it("falls back to an inline scan when no self-invocation target exists", async () => {
+    // A deployment without a public base URL must not silently do nothing:
+    // the kick scans the due rows inline instead of posting a signed call.
     kickSchedulerTick();
-    await new Promise(resolve => setImmediate(resolve));
+    await vi.waitFor(() => expect(hoisted.selectCount).toBe(2));
     expect(hoisted.postSignedSelfCall).not.toHaveBeenCalled();
   });
 });

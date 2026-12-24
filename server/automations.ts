@@ -208,9 +208,6 @@ function parseWorkspaceBriefingArtifact(output: string, expectedName: string) {
   };
 }
 
-function alreadyRanToday(lastRunAt: Date | null, now: Date) {
-  return Boolean(lastRunAt && utcDateKey(lastRunAt) === utcDateKey(now));
-}
 function emptyOutcome(): AutomationRunOutcome {
   return { processed: 0, succeeded: 0, failed: 0, skipped: 0 };
 }
@@ -226,7 +223,11 @@ async function runAutomationForOwner(
     throw new Error(
       "Scheduled automation ownership does not match the requested account."
     );
-  if (!automation.enabled || alreadyRanToday(automation.lastRunAt, now)) {
+  // Duplicate protection is the run-key claim below (one row per automation
+  // per day), not a same-day check on lastRunAt: lastRunAt also carries the
+  // enablement anchor, and treating that as a completed run would skip the
+  // first occurrence after a schedule is switched on.
+  if (!automation.enabled) {
     outcome.skipped = 1;
     return outcome;
   }
@@ -319,6 +320,11 @@ async function runAutomationForOwner(
       automationId: automation.id,
       ownerId,
       workspaceId: workspace.id,
+      // Record the attempt: lastRunAt is the due-check anchor, so the failed
+      // occurrence is consumed (next fire = next cron time) instead of being
+      // re-dispatched on every 30-second tick. The claim row keeps the day's
+      // run record, and a manual runDue can still re-claim a failed row.
+      lastRunAt: now,
       lastError: userFacingLastError(message),
     });
     outcome.failed = 1;

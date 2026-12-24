@@ -26,6 +26,7 @@ import {
   type ModelAccessTier,
 } from "@shared/models";
 import { ModelNameDisclaimer } from "@/components/ModelNameDisclaimer";
+import { groupModelsByTier } from "@/components/modelMenuGroups";
 
 const EFFORT_LABELS: Record<EffortId, string> = {
   auto: "Auto",
@@ -67,6 +68,7 @@ export function PromptModelControls({
     models.find(model => model.id === FREE_CHAT_MODEL_ID) ??
     models[0];
   const effortOptions = effortOptionsForModelId(selectedModelId);
+  const modelGroups = groupModelsByTier(models);
   // A model that takes no reasoning field offers auto alone; the trigger then
   // shows the fixed depth instead of a menu of levels that never reach it.
   const effortIsFixed = effortOptions.length <= 1;
@@ -96,42 +98,50 @@ export function PromptModelControls({
                 ? "Nova Plus subscription active"
                 : "Models"}
           </DropdownMenuLabel>
-          {models.map(model => {
-            const locked = !modelIsUnlocked(model.tier, access);
-            const selected = model.id === selectedModel.id;
-            return (
-              <DropdownMenuItem
-                key={model.id}
-                disabled={disabled || locked}
-                onSelect={event => {
-                  event.preventDefault();
-                  if (!locked) onModelChange(model.id);
-                }}
-                className="flex items-start gap-2.5 py-2"
-              >
-                <span className="mt-0.5 grid size-4 shrink-0 place-items-center">
-                  {selected ? (
-                    <Check className="size-4 text-primary" />
-                  ) : locked ? (
-                    <Lock className="size-3.5 text-muted-foreground" />
-                  ) : null}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                    {model.label}
-                    {model.tier !== "free" && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">
-                        {model.tier === "plus" ? "Plus" : "Pro"}
+          {modelGroups.map((group, groupIndex) => (
+            <React.Fragment key={group.tier}>
+              {groupIndex > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground">
+                {group.label}
+              </DropdownMenuLabel>
+              {group.models.map(model => {
+                const locked = !modelIsUnlocked(model.tier, access);
+                const selected = model.id === selectedModel.id;
+                return (
+                  <DropdownMenuItem
+                    key={model.id}
+                    disabled={disabled || locked}
+                    onSelect={event => {
+                      event.preventDefault();
+                      if (!locked) onModelChange(model.id);
+                    }}
+                    className="flex items-start gap-2.5 py-2"
+                  >
+                    <span className="mt-0.5 grid size-4 shrink-0 place-items-center">
+                      {selected ? (
+                        <Check className="size-4 text-primary" />
+                      ) : locked ? (
+                        <Lock className="size-3.5 text-muted-foreground" />
+                      ) : null}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                        {model.label}
+                        {model.tier !== "free" && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                            {model.tier === "plus" ? "Plus" : "Pro"}
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </span>
-                  <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
-                    {model.description}
-                  </span>
-                </span>
-              </DropdownMenuItem>
-            );
-          })}
+                      <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
+                        {model.description}
+                      </span>
+                    </span>
+                  </DropdownMenuItem>
+                );
+              })}
+            </React.Fragment>
+          ))}
           <DropdownMenuSeparator />
           <ModelNameDisclaimer />
           {access !== "pro" && (

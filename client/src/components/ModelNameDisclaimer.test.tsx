@@ -21,6 +21,22 @@ function expectDisclaimer(markup: string) {
   }
 }
 
+function expectTierSections(markup: string) {
+  const positions = ["Free models", "Plus models", "Pro models"].map(label =>
+    markup.indexOf(label)
+  );
+  expect(positions.every(position => position >= 0)).toBe(true);
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
+
+  const modelPositions = [
+    markup.indexOf("Nova Lite", positions[0]),
+    markup.indexOf("Grok 4.7", positions[1]),
+    markup.indexOf("GPT-6 Luna", positions[2]),
+  ];
+  expect(modelPositions.every(position => position >= 0)).toBe(true);
+  expect(modelPositions).toEqual([...modelPositions].sort((a, b) => a - b));
+}
+
 const state = vi.hoisted(() => ({
   models: [
     {
@@ -35,6 +51,13 @@ const state = vi.hoisted(() => ({
       label: "GPT-6 Luna",
       description: "Premium model.",
       tier: "pro",
+      efforts: ["auto", "low", "medium", "high", "max"],
+    },
+    {
+      id: "grok-4.7",
+      label: "Grok 4.7",
+      description: "Plus model.",
+      tier: "plus",
       efforts: ["auto", "low", "medium", "high", "max"],
     },
   ] satisfies ChatModel[],
@@ -82,21 +105,23 @@ describe("Nova model name disclaimer", () => {
   });
 
   it("renders the note under the prompt-screen model picker", () => {
-    expectDisclaimer(
-      renderToStaticMarkup(
-        <PromptModelControls
-          models={state.models}
-          plan="paid"
-          selectedModelId="nova-pro"
-          selectedEffortId="auto"
-          onModelChange={() => {}}
-          onEffortChange={() => {}}
-        />
-      )
+    const markup = renderToStaticMarkup(
+      <PromptModelControls
+        models={state.models}
+        plan="paid"
+        selectedModelId="nova-pro"
+        selectedEffortId="auto"
+        onModelChange={() => {}}
+        onEffortChange={() => {}}
+      />
     );
+    expectDisclaimer(markup);
+    expectTierSections(markup);
   });
 
   it("renders the note under the in-chat model picker", () => {
-    expectDisclaimer(renderToStaticMarkup(<ModelSelector chatId="chat-1" />));
+    const markup = renderToStaticMarkup(<ModelSelector chatId="chat-1" />);
+    expectDisclaimer(markup);
+    expectTierSections(markup);
   });
 });

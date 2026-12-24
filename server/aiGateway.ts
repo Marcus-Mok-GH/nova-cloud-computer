@@ -1745,6 +1745,21 @@ async function attemptGatewayChat(
   requestTimeoutMs: number
 ): Promise<GatewayChatResult> {
   const resolvedModel = entry.model;
+  // reasoning_content is a Kimi K3-family replay field (see
+  // GatewayChatMessage): it crosses only to a hop that requires it. When
+  // a Kimi hop fails transiently, the fallback hop (GPT/GLM/...) receives
+  // the same conversation without the field, so another provider's
+  // strict request schema never sees a field it did not produce.
+  const requestMessages = isKimiK3Model(resolvedModel)
+    ? messages
+    : messages.some(message => message.reasoning_content)
+      ? messages.map(message => {
+          if (!message.reasoning_content) return message;
+          const rest = { ...message };
+          delete rest.reasoning_content;
+          return rest;
+        })
+      : messages;
   // The gateway occasionally returns a 200 completion with no text and no
   // tool calls (seen on long tool-calling runs). One automatic retry absorbs
   // those transient empties so the user never sees a dead reply; the request
@@ -1757,7 +1772,7 @@ async function attemptGatewayChat(
         method: "POST",
         body: JSON.stringify({
           model: resolvedModel,
-          messages,
+          messages: requestMessages,
           // Deep thinking for every reasoning-capable model: GLM-4.5+ takes
           // thinking.type=enabled, and GLM-5.2+/Coarena models take
           // reasoning_effort - the chat's selected effort, or auto resolved

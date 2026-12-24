@@ -389,6 +389,50 @@ describe("AI gateway client", () => {
     });
   });
 
+  it("strips reasoning_content before a non-Kimi fallback hop", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 })) // health probe
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "busy" } }), { status: 429 })) // Kimi hop
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "fallback reply" } }], model: POLLINATIONS_CHAT_MODEL }), { status: 200 })); // fallback hop
+
+    const result = await chatWithAiGateway(
+      7,
+      [
+        { role: "user", content: "create a landing page" },
+        {
+          role: "assistant",
+          content: null,
+          reasoning_content: "k3 reasoning payload",
+          tool_calls: [
+            {
+              id: "call-1",
+              type: "function",
+              function: { name: "start_planning", arguments: "{}" },
+            },
+          ],
+        },
+        { role: "tool", tool_call_id: "call-1", content: "planning started" },
+      ],
+      { model: "nova-plus", effort: "max" }
+    );
+    expect(result).toMatchObject({ text: "fallback reply" });
+    const calls = (globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls;
+    const kimiBody = JSON.parse(String(calls[1][1].body));
+    const fallbackBody = JSON.parse(String(calls[2][1].body));
+    // The Kimi hop receives the replay field verbatim...
+    expect(kimiBody.model).toBe("moonshotai/kimi-k3.1-pro");
+    expect(kimiBody.messages[1]).toMatchObject({
+      reasoning_content: "k3 reasoning payload",
+    });
+    // ...but the fallback hop to a different provider never sees it.
+    expect(fallbackBody.model).toBe(POLLINATIONS_CHAT_MODEL);
+    expect(fallbackBody.messages[1]).not.toHaveProperty("reasoning_content");
+    expect(fallbackBody.messages[1]).toMatchObject({
+      role: "assistant",
+      tool_calls: [{ id: "call-1" }],
+    });
+  });
+
   it("replays reasoning_content on assistant messages to the Kimi route verbatim", async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 200 }))

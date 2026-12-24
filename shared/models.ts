@@ -114,9 +114,6 @@ export function isKimiK3Model(
   return !!modelId && KIMI_K3_PATTERN.test(modelId.trim());
 }
 
-/** Earlier name for the Kimi predicate, retained for existing imports. */
-export const isKimiK31ProModel = isKimiK3Model;
-
 /**
  * The Nova effort levels the route behind `upstreamModel` accepts, so the
  * effort selector adapts dynamically to the selected model. Derived from

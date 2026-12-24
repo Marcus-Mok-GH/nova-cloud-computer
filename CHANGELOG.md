@@ -4606,3 +4606,8 @@ navigates to `/app` so the dashboard renders with a valid session.
 - `client/src/pages/Home.tsx`: Footer "Company"/"Follow"/"Explore" link columns now wrap to 2 columns below the `sm` breakpoint instead of forcing 3 cramped columns on narrow phones (≤375px), which was squeezing link labels and touch targets.
 - `client/src/pages/SignIn.tsx`: Email input now uses `text-base` (16px) on mobile and `text-sm` from `sm:` up - 14px inputs trigger unwanted auto-zoom on iOS Safari when focused.
 - `client/src/components/DashboardLayoutSkeleton.tsx`: loading skeleton now mirrors the real `DashboardLayout` mobile structure (sticky top bar + bottom tab bar) instead of showing a desktop-only sidebar skeleton on phones.
+
+fix(ai-gateway): strip reasoning_content before non-Kimi fallback hops
+
+- A Kimi K3 round's replayed `reasoning_content` now stays on Kimi hops only: when a Kimi hop fails transiently, the gateway's fallback hop to a different provider (GPT/GLM) receives the conversation without the Kimi-only field, so one provider's reasoning payload never crosses to another provider's wire format.
+- Removed the now-unused `isKimiK31ProModel` alias from the shared model catalogue; `isKimiK3Model` is the single family predicate.

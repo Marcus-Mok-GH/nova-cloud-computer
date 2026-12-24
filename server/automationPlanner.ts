@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { completeWithWorkspaceModel } from "./byokGateway";
 import { LONG_COMPLETION_TIMEOUT_MS } from "./aiGateway";
+import { isValidCron } from "./cron";
 
 export type PlannedAutomation = {
   name: string;
@@ -17,15 +18,13 @@ export type PlannedAutomation = {
 };
 
 /**
- * Validates a 6-field cron expression whose first field is "0" (seconds),
- * allowing only digits, `*`, `,`, `/`, and `-` in each field.
+ * Validates a 6-field cron expression whose first field is "0" (seconds).
+ * Delegates to the scheduler's evaluator so a plan the planner accepts is
+ * exactly a schedule the scheduler can run - a regex alone would let an
+ * out-of-range field (0 60 9 * * *) through and the row would never fire.
  */
 function validCron(cron: string): boolean {
-  const fields = cron.trim().split(/\s+/);
-  if (fields.length !== 6 || fields[0] !== "0") return false;
-  return fields.every(
-    field => /^[0-9*,/-]+$/.test(field) && field.length <= 32
-  );
+  return isValidCron(cron);
 }
 
 function validTimezone(timezone: string): boolean {

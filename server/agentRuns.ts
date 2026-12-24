@@ -394,8 +394,6 @@ export interface ExecuteWebAgentRunInput {
   scheduleUserMessage?: string;
   /** Browser IANA timezone; non-sensitive and safe to validate at execution. */
   scheduleTimezone?: string;
-  /** Ephemeral decoded session cookie; never copied into deferred queue payloads. */
-  scheduleSessionToken?: string;
   requestStartedAtMs: number;
   /** Baseline for stop requests made after queued admission or worker claim. */
   stopRequestedAfter?: Date;
@@ -481,7 +479,6 @@ export async function executeWebAgentRun(
         ? {
             scheduleUserMessage: input.scheduleUserMessage,
             scheduleTimezone: input.scheduleTimezone,
-            scheduleSessionToken: input.scheduleSessionToken,
           }
         : {}),
       deadlineAtMs,

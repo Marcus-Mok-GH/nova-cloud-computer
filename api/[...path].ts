@@ -71,11 +71,36 @@ function kickProcessRecoverySweep() {
   }
 }
 
+/**
+ * True for the scheduler's own signed self-call paths (`/api/agent/schedule/*`):
+ * they must stay on this deployment, and a request to one must not kick another
+ * tick on arrival, or the kicks chain into enabled-row scans that never work.
+ */
+export function isSchedulerSelfCallPath(url: string | undefined) {
+  const pathname = (url ?? "").split(/[?#]/)[0] ?? "";
+  return pathname.startsWith("/api/agent/schedule/");
+}
+
+/**
+ * Any request that reaches the API is also a chance to advance the built-in automation scheduler: a throttled,
+ * fire-and-forget tick scans the enabled automation rows and runs whatever is due, so scheduled automations keep
+ * firing on a busy deployment even between the scheduler's own interval ticks.
+ */
+function kickAutomationScheduler(url: string | undefined) {
+  if (isSchedulerSelfCallPath(url)) return;
+  try {
+    getCoDeployedModule().kickSchedulerTick();
+  } catch {
+    // The tick is opportunistic: when the database (or the bundle) is not ready yet, the next request tries again.
+  }
+}
+
 /** Runs the database-backed bootstrap, unless the request needs no database at all. */
 async function prepareDatabaseForRequest(url: string | undefined) {
   if (!needsDatabaseBootstrap(url)) return;
   await ensureSchemaReady();
   kickProcessRecoverySweep();
+  kickAutomationScheduler(url);
 }
 
 const RESPONSE_HEADERS = ["cache-control", "content-type", "location", "pragma", "set-auth-jwt", "vary"] as const;
@@ -116,11 +141,11 @@ export function isTrpcPathFromRequestUrl(requestUrl: string | undefined) {
  * chat namespace is co-deployed rather than each endpoint individually.
  *
  * The `/api/user-automations/*` endpoints are the same shape: they authenticate
- * with Nova's own session, store rows in Nova's database, and register the
- * recurring job with Nova's own scheduling credentials, so creating or listing
- * an automation must never be handed to a differently-configured API service.
- * Their `/api/scheduled/*` callbacks run inside Nova too and must stay put for
- * the scheduled work to actually execute.
+ * with Nova's own session and store rows in Nova's database, so creating or
+ * listing an automation must never be handed to a differently-configured API
+ * service. The `/api/agent/schedule/*` self-call routes the built-in scheduler
+ * signs run inside Nova too and must stay put for the scheduled work to
+ * actually execute.
  *
  * `/api/speech` is different - it calls no database and needs no server-only
  * credentials - but it speaks text the caller already holds, so it authenticates

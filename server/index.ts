@@ -6,6 +6,7 @@ import { app } from "./app";
 import { ENV } from "./_core/env";
 import { ensureDatabaseSchema } from "./migrate";
 import { configureTelegramWebhook } from "./telegram";
+import { drainSchedulerWork, startScheduler } from "./scheduler";
 import { closeDatabase } from "./db/core";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -26,18 +27,28 @@ async function startServer() {
   // Vercel, but a self-hosted `pnpm start` has no build-time migration step.
   // This is best-effort and never blocks the server on a database outage.
   await ensureDatabaseSchema();
+  // The built-in scheduler: while this process lives it ticks the enabled
+  // automation rows on an interval (and any request can kick it too), so no
+  // external scheduling service is required. The stop function is kept so
+  // shutdown can halt new ticks before draining the in-flight ones.
+  const stopScheduler = startScheduler();
   const server = createServer(app);
   let shutdownStarted = false;
   const shutdown = (signal: string) => {
     if (shutdownStarted) return;
     shutdownStarted = true;
+    stopScheduler();
     console.log(`[Nova] ${signal} received; closing HTTP server and database pool.`);
     server.close(error => {
       if (error) {
         console.error("[Nova] HTTP server shutdown failed", error);
         process.exitCode = 1;
       }
-      void closeDatabase();
+      // Wait for scheduler work (inline runs, dispatches) to settle before
+      // the pool closes, so a tick cannot reopen a pool nothing will close.
+      // .finally keeps the pool closing even if draining itself reports a
+      // failure.
+      void drainSchedulerWork().finally(() => closeDatabase());
     });
   };
   process.once("SIGTERM", () => shutdown("SIGTERM"));

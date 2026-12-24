@@ -11,7 +11,7 @@ function toSafeAutomation(automation: typeof automations.$inferSelect) {
     id: automation.id,
     kind: automation.kind,
     enabled: automation.enabled,
-    scheduleActive: Boolean(automation.scheduleCronTaskUid),
+    scheduleActive: automation.enabled,
     lastRunAt: automation.lastRunAt,
     lastError: automation.lastError,
     createdAt: automation.createdAt,
@@ -71,33 +71,37 @@ export async function getAutomationRecordForUser(ownerId: number, automationId: 
   )).limit(1))[0];
 }
 
+/**
+ * Raw row lookup by id alone. The built-in scheduler authenticates with the
+ * row's own id (signed self-call), and the run itself re-checks ownership
+ * against the row, so no account context is needed here.
+ */
+export async function getAutomationRecordById(automationId: number) {
+  const db = await requireDb();
+  return (await db.select().from(automations).where(eq(automations.id, automationId)).limit(1))[0];
+}
+
 export async function updateAutomationForUser(ownerId: number, automationId: number, input: { enabled: boolean }) {
   const db = await requireDb();
   const workspace = await getOrCreateWorkspace(ownerId);
-  const [updated] = await db.update(automations).set({ enabled: input.enabled, updatedAt: new Date() }).where(and(
+  const existing = (await db.select().from(automations).where(and(
+    eq(automations.id, automationId),
+    eq(automations.ownerId, ownerId),
+    eq(automations.workspaceId, workspace.id),
+  )).limit(1))[0];
+  const now = new Date();
+  const [updated] = await db.update(automations).set({
+    enabled: input.enabled,
+    // Enabling re-anchors the next fire to now, so a workspace created days
+    // ago does not fire the moment its daily briefing is switched on.
+    ...(input.enabled && !existing?.enabled ? { lastRunAt: now } : {}),
+    updatedAt: now,
+  }).where(and(
     eq(automations.id, automationId),
     eq(automations.ownerId, ownerId),
     eq(automations.workspaceId, workspace.id),
   )).returning();
   return updated ? toSafeAutomation(updated) : undefined;
-}
-
-/** Stores the opaque task ID only after the current account has been authorized for the automation. */
-export async function setAutomationScheduleTaskForUser(ownerId: number, automationId: number, scheduleCronTaskUid: string | null) {
-  const db = await requireDb();
-  const workspace = await getOrCreateWorkspace(ownerId);
-  const [updated] = await db.update(automations).set({ scheduleCronTaskUid, updatedAt: new Date() }).where(and(
-    eq(automations.id, automationId),
-    eq(automations.ownerId, ownerId),
-    eq(automations.workspaceId, workspace.id),
-  )).returning();
-  return updated ? toSafeAutomation(updated) : undefined;
-}
-
-/** Resolves only the account-owned automation authenticated by the scheduler's opaque task ID. */
-export async function getAutomationForScheduleTask(scheduleCronTaskUid: string) {
-  const db = await requireDb();
-  return (await db.select().from(automations).where(eq(automations.scheduleCronTaskUid, scheduleCronTaskUid)).limit(1))[0];
 }
 
 export async function listAutomationRunsForUser(ownerId: number, automationId: number) {

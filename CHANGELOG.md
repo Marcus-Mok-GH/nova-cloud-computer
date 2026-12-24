@@ -1,3 +1,57 @@
+2026-12-24 - feat(scheduler): run automations from the database, without Forge
+
+Scheduled automations no longer depend on `BUILT_IN_FORGE_API_URL` /
+`BUILT_IN_FORGE_API_KEY` or on a Manus cron session, so the reported
+"Background scheduling is not configured on this deployment yet." cannot
+occur on the Vercel deployment any more. The schedule now lives entirely in
+Nova's own tables: the new dependency-free evaluator in `server/cron.ts`
+parses the 6-field UTC cron strings the automation planner already emits
+(seconds must be `0`), and `server/scheduler.ts` scans the enabled
+`user_automations` and `automations` rows for a next fire at or before now
+(the next cron fire after `lastRunAt ?? createdAt` — no new column was
+needed). Each due row runs through the same HMAC-signed self-call scheme as
+`/api/agent/continue`: the tick (`POST`/`GET /api/agent/schedule/tick`)
+acknowledges 202 and dispatches, and `/api/agent/schedule/run` executes one
+row by id inside the invocation's background budget. The tick fires three
+ways: a 30-second interval in the standalone server (`server/index.ts`,
+`server/_core/index.ts`), a throttled opportunistic kick attached to any API
+request (`api/[...path].ts`), and optionally a platform cron presenting
+Vercel's `CRON_SECRET` bearer token — no `vercel.json` entry was added,
+because Hobby deployments fail outright on sub-daily cron expressions. Each
+user-automation occurrence is claimed atomically before the mission starts
+(the claim UPDATE matches only while `lastRunAt` still holds the value the
+scan read), so a run that outlives the 30-second tick — or fails, and would
+otherwise stay due forever — is never dispatched twice: one fire per
+scheduled time, with failures surfaced through `lastError`.
+
+Creating and toggling automations is database-only now: `schedule_automation`
+creates the row and flips `enabled` (rolling the row back if enabling fails),
+the planner route and the settings PATCH/DELETE no longer register or pause
+an external job, and enabling a row re-anchors `lastRunAt` to now so a
+long-idle schedule cannot fire the moment it is switched on. The Forge-era
+`/api/scheduled/user-automation` and `/api/scheduled/automation` callbacks
+are gone (they could never authenticate on this deployment), along with the
+`scheduleSessionToken` plumbing and the planner's session-cookie 412 gate,
+which existed only to associate the external job. Every gate that can enable
+a schedule (the planner route, `schedule_automation`, the settings PATCH,
+and the planner's own sanitiser) now validates with the evaluator's
+`isValidCron` instead of a regex, so a syntactically valid but out-of-range
+field such as `0 60 9 * * *` can never enable a row the scheduler would
+silently refuse to run. Review hardening followed: the next-fire search
+steps day by day (so a valid leap-day schedule resolves years out instead
+of returning null forever) and expands bare stepped values like `0/15` to
+the field maximum; the opportunistic kick falls back to an inline scan when
+the deployment has no public base URL and skips the scheduler's own
+self-call paths so a tick cannot chain further ticks; a failed workspace
+digest consumes its occurrence instead of being re-dispatched every tick
+(the run-key claim stays the duplicate guard, and the same-day
+`lastRunAt` fast-path was removed so an enablement anchor can no longer
+swallow the first occurrence); the standalone server now stops and drains
+in-flight scheduler work before closing the database pool; and the
+re-anchor on update fires only for a real enable or an actual cron change,
+so name-only edits no longer push a pending occurrence to tomorrow and
+cron-only edits re-anchor correctly.
+
 2026-12-17 - feat(db): fail over across a chain of backup databases
 
 The failover pool now walks a whole chain of standbys instead of a fixed

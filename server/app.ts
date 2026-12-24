@@ -9,10 +9,10 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "./routers";
 import { createContext } from "./_core/context";
 import { sdk } from "./_core/sdk";
-import { sessionToken } from "./_core/cookies";
-import { runAutomationForScheduleTask } from "./automations";
-import { createHeartbeatJob, updateHeartbeatJob } from "./_core/heartbeat";
-import { getUserAutomation, createUserAutomation, deleteUserAutomation, listUserAutomations, runUserAutomationForScheduleTask, setUserAutomationScheduleTask, updateUserAutomation, USER_AUTOMATION_CRONS } from "./userAutomations";
+import { runAutomationById } from "./automations";
+import { getUserAutomation, createUserAutomation, deleteUserAutomation, listUserAutomations, runUserAutomationById, updateUserAutomation, USER_AUTOMATION_CRONS } from "./userAutomations";
+import { dispatchDueAutomations } from "./scheduler";
+import { isValidCron } from "./cron";
 import { automationPlannerRouter } from "./automationPlannerRoute";
 import { findWorkspaceOwnerByTelegramLinkCode, findWorkspaceOwnerByTelegramToken, getTelegramCredentialsForUser, deleteChatForUser, listChatsForUser, listMessagelessChatsForUser, updateTelegramChatForUser, createChatForUser, createWorkspaceFileForUser, isUserBanned, cancelActiveAgentVmRunsForUser, requestAgentStopForUser, claimTelegramUpdate, claimAgentRunContinuation, claimRunningProcess, enqueueInferenceQueueItem, getInferenceQueuePosition, cancelWaitingInferenceQueueItemsForUser, activatePriorityWindowForUser } from "./db";
 import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";
@@ -68,6 +68,11 @@ function fullChatErrorLog(error: unknown): string {
 export { ensureDatabaseSchema } from "./migrate";
 // Re-exported so the co-deployed Vercel function can kick the recovery sweep on any API traffic, so processes the platform killed earlier are resumed from the database.
 export { kickRunningProcessRecovery } from "./runningProcesses";
+// Re-exported so the co-deployed Vercel function can kick the automation
+// scheduler on any API traffic: a throttled, fire-and-forget tick scans the
+// enabled automation rows and runs whatever is due, so scheduled work keeps
+// progressing even between the scheduler's own interval ticks.
+export { kickSchedulerTick } from "./scheduler";
 export { handleWhopWebhook, isWhopConfigured } from "./whop";
 import { MAX_PROCESS_RESUME_ATTEMPTS, PROCESS_STALE_AFTER_MS, resumeRunningProcess } from "./runningProcesses";
 import type { RunningProcess } from "../drizzle/schema";
@@ -251,10 +256,78 @@ app.post("/api/support/stream", async (req: express.Request, res: express.Respon
 
 app.get("/api/user-automations", async (req, res) => { try { const user = await authenticatedUser(req, res); if (!user) return; return res.json(await listUserAutomations(user.id)); } catch (error) { console.error("User automation list failed", error); return res.status(500).json({ error: "Could not load automations." }); } });
 app.post("/api/user-automations", async (req, res) => { try { const user = await authenticatedUser(req, res); if (!user) return; const { name, instructions, frequency = "daily" } = req.body ?? {}; if (typeof name !== "string" || name.trim().length < 1 || name.trim().length > 120) return res.status(400).json({ error: "Give the automation a name." }); if (typeof instructions !== "string" || instructions.trim().length < 3 || instructions.trim().length > 8000) return res.status(400).json({ error: "Describe what the automation should do." }); if (!(frequency in USER_AUTOMATION_CRONS)) return res.status(400).json({ error: "Invalid automation schedule." }); return res.status(201).json(await createUserAutomation(user.id, { name: name.trim(), instructions: instructions.trim(), frequency: frequency as any, scheduleCron: USER_AUTOMATION_CRONS[frequency as keyof typeof USER_AUTOMATION_CRONS], scheduleTimezone: "UTC", executionPrompt: instructions.trim(), args: {}, definition: {} })); } catch (error) { console.error("User automation create failed", error); return res.status(500).json({ error: "Could not create automation." }); } });
-app.patch("/api/user-automations/:id", async (req, res) => { try { const user = await authenticatedUser(req, res); if (!user) return; const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid automation." }); const existing = await getUserAutomation(user.id, id); if (!existing) return res.status(404).json({ error: "Automation not found." }); const body = req.body ?? {}; const frequency = body.frequency === undefined ? undefined : String(body.frequency); if (frequency !== undefined && !(frequency in USER_AUTOMATION_CRONS) && frequency !== "custom") return res.status(400).json({ error: "Invalid automation schedule." }); const nextEnabled = body.enabled === undefined ? existing.enabled : Boolean(body.enabled); const nextCron = typeof body.scheduleCron === "string" ? body.scheduleCron : existing.scheduleCron; const token = sessionToken(req); if (nextEnabled && !token) return res.status(412).json({ error: "Your Nova session is not ready to create a background schedule. Refresh and try again." }); if (nextEnabled) { if (!/^0\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+$/.test(nextCron)) return res.status(400).json({ error: "This automation has an invalid schedule." }); if (existing.scheduleCronTaskUid) await updateHeartbeatJob(existing.scheduleCronTaskUid, { cron: nextCron, path: "/api/scheduled/user-automation", method: "POST", enable: true }, token); else { const scheduled = await createHeartbeatJob({ name: `nova-user-automation-${existing.id}`, cron: nextCron, path: "/api/scheduled/user-automation", method: "POST", description: `User automation: ${existing.name}` }, token); await setUserAutomationScheduleTask(user.id, existing.id, scheduled.taskUid); } } else if (existing.scheduleCronTaskUid && token) { await updateHeartbeatJob(existing.scheduleCronTaskUid, { enable: false }, token); } const updated = await updateUserAutomation(user.id, id, { name: typeof body.name === "string" ? body.name.trim() : undefined, instructions: typeof body.instructions === "string" ? body.instructions.trim() : undefined, frequency: frequency as any, scheduleCron: nextCron, scheduleTimezone: typeof body.scheduleTimezone === "string" ? body.scheduleTimezone : undefined, executionPrompt: typeof body.executionPrompt === "string" ? body.executionPrompt.trim() : undefined, args: body.args && typeof body.args === "object" ? body.args : undefined, definition: body.definition && typeof body.definition === "object" ? body.definition : undefined, enabled: nextEnabled }); if (!updated) return res.status(404).json({ error: "Automation not found." }); return res.json(updated); } catch (error) { console.error("User automation update failed", error); return res.status(500).json({ error: error instanceof Error ? error.message : "Could not update automation." }); } });
-app.delete("/api/user-automations/:id", async (req, res) => { try { const user = await authenticatedUser(req, res); if (!user) return; const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid automation." }); const existing = await getUserAutomation(user.id, id); if (!existing) return res.status(404).json({ error: "Automation not found." }); const token = sessionToken(req); if (existing.scheduleCronTaskUid && token) { try { await updateHeartbeatJob(existing.scheduleCronTaskUid, { enable: false }, token); } catch {} } await deleteUserAutomation(user.id, id); return res.json({ success: true }); } catch (error) { console.error("User automation delete endpoint error", error); return res.status(500).json({ error: "Could not delete automation." }); } });
-app.post("/api/scheduled/user-automation", async (req, res) => { try { const user = await sdk.authenticateRequest(req); if (!user.isCron || !user.taskUid) return res.status(403).json({ error: "cron-only" }); const outcome = await runUserAutomationForScheduleTask(user.taskUid); return res.status(200).json({ ok: true, outcome }); } catch (error) { console.error("[User automation schedule] Callback failed", error); return res.status(500).json({ error: "user-automation-callback-failed" }); } });
-app.post("/api/scheduled/automation", async (req: express.Request, res: express.Response) => { try { const user = await sdk.authenticateRequest(req); if (!user.isCron || !user.taskUid) return res.status(403).json({ error: "cron-only" }); const outcome = await runAutomationForScheduleTask(user.taskUid); if (!outcome) return res.status(200).json({ ok: true, skipped: "orphaned-schedule" }); if (outcome.failed > 0) throw new Error("The scheduled automation recorded a failed run and will be retried."); return res.status(200).json({ ok: true, outcome }); } catch (error) { console.error("[Automation schedule] Callback failed", error); return res.status(500).json({ error: "automation-callback-failed", timestamp: new Date().toISOString(), context: { path: req.path } }); } });
+app.patch("/api/user-automations/:id", async (req, res) => { try { const user = await authenticatedUser(req, res); if (!user) return; const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid automation." }); const existing = await getUserAutomation(user.id, id); if (!existing) return res.status(404).json({ error: "Automation not found." }); const body = req.body ?? {}; const frequency = body.frequency === undefined ? undefined : String(body.frequency); if (frequency !== undefined && !(frequency in USER_AUTOMATION_CRONS) && frequency !== "custom") return res.status(400).json({ error: "Invalid automation schedule." }); const nextEnabled = body.enabled === undefined ? existing.enabled : Boolean(body.enabled); const nextCron = typeof body.scheduleCron === "string" ? body.scheduleCron : existing.scheduleCron; if (nextEnabled && !isValidCron(nextCron)) return res.status(400).json({ error: "This automation has an invalid schedule." }); const updated = await updateUserAutomation(user.id, id, { name: typeof body.name === "string" ? body.name.trim() : undefined, instructions: typeof body.instructions === "string" ? body.instructions.trim() : undefined, frequency: frequency as any, scheduleCron: nextCron, scheduleTimezone: typeof body.scheduleTimezone === "string" ? body.scheduleTimezone : undefined, executionPrompt: typeof body.executionPrompt === "string" ? body.executionPrompt.trim() : undefined, args: body.args && typeof body.args === "object" ? body.args : undefined, definition: body.definition && typeof body.definition === "object" ? body.definition : undefined, enabled: nextEnabled }); if (!updated) return res.status(404).json({ error: "Automation not found." }); return res.json(updated); } catch (error) { console.error("User automation update failed", error); return res.status(500).json({ error: error instanceof Error ? error.message : "Could not update automation." }); } });
+app.delete("/api/user-automations/:id", async (req, res) => { try { const user = await authenticatedUser(req, res); if (!user) return; const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid automation." }); const existing = await getUserAutomation(user.id, id); if (!existing) return res.status(404).json({ error: "Automation not found." }); await deleteUserAutomation(user.id, id); return res.json({ success: true }); } catch (error) { console.error("User automation delete endpoint error", error); return res.status(500).json({ error: "Could not delete automation." }); } });
+/**
+ * True when a platform cron (Vercel Cron Jobs / Schedules) reached this
+ * endpoint with the project's `CRON_SECRET` bearer token. Accepted alongside
+ * the HMAC scheme so an optional platform schedule can drive the same tick
+ * without another code change; unset means this path is simply unavailable.
+ */
+function cronBearerAuthorized(req: express.Request): boolean {
+  const cronSecret = process.env.CRON_SECRET?.trim();
+  return Boolean(cronSecret) && req.headers.authorization === `Bearer ${cronSecret}`;
+}
+
+/**
+ * Signed scheduler tick. Any invocation of this app (the in-process interval,
+ * or an opportunistic kick attached to ordinary API traffic) signs an empty
+ * body with the shared self-call secret; this endpoint scans the enabled
+ * automation rows, runs everything due, and acks immediately so the runs keep
+ * this invocation's background budget. Replaces the external Forge callbacks,
+ * which are not available on this deployment.
+ */
+function handleScheduleTick(req: express.Request, res: express.Response) {
+  const secret = ENV.agentContinueSecret;
+  const hmacAuthorized = Boolean(secret) &&
+    verifySelfCallSignature({
+      secret,
+      rawBody: JSON.stringify(req.body ?? {}),
+      header: req.headers[NOVA_SIGNATURE_HEADER],
+    });
+  if (!hmacAuthorized && !cronBearerAuthorized(req))
+    return secret ? res.status(401).json({ error: "bad-signature" }) : res.status(404).json({ error: "scheduler-disabled" });
+  res.status(202).json({ ok: true });
+  trackBackgroundWork(
+    dispatchDueAutomations().catch(error =>
+      console.error("[Scheduler] tick failed", error)
+    )
+  );
+}
+app.post("/api/agent/schedule/tick", handleScheduleTick);
+// Vercel Cron Jobs invoke with GET; the beta Schedules feature uses POST.
+app.get("/api/agent/schedule/tick", handleScheduleTick);
+
+/**
+ * Signed single-row run, used by the tick to execute one due automation in a
+ * fresh background slice (or by an operator to replay one row by id).
+ */
+app.post("/api/agent/schedule/run", async (req, res) => {
+  const secret = ENV.agentContinueSecret;
+  if (!secret) return res.status(404).json({ error: "scheduler-disabled" });
+  const raw = JSON.stringify(req.body ?? {});
+  if (
+    !verifySelfCallSignature({
+      secret,
+      rawBody: raw,
+      header: req.headers[NOVA_SIGNATURE_HEADER],
+    })
+  )
+    return res.status(401).json({ error: "bad-signature" });
+  const userAutomationId = Number(req.body?.userAutomationId);
+  const automationId = Number(req.body?.automationId);
+  const hasUserRow = Number.isInteger(userAutomationId) && userAutomationId > 0;
+  const hasWorkspaceRow = Number.isInteger(automationId) && automationId > 0;
+  if (!hasUserRow && !hasWorkspaceRow)
+    return res.status(400).json({ error: "bad-payload" });
+  res.status(202).json({ ok: true });
+  const work: Promise<unknown> = hasUserRow
+    ? runUserAutomationById(userAutomationId)
+    : runAutomationById(automationId);
+  trackBackgroundWork(
+    work.catch(error => console.error("[Scheduler] scheduled run failed", error))
+  );
+});
 app.get("/api/workspace/files/:id/preview", async (req, res) => {
   try {
     const user = await authenticatedUser(req, res);
@@ -307,7 +380,7 @@ app.post("/api/chat/stream", async (req: express.Request, res: express.Response)
         kickPeakQueue();
         return;
       }
-      await executeWebAgentRun({ ownerId: user.id, chatId: chatIdValue, content: hasContent ? content : agentContent, persistedUserMessage: agentContent, uploadContext, ...(images.length ? { imageAttachments: images } : {}), ...(planApprovalRevision ? { planApprovalRevision } : {}), requestStartedAtMs: Date.now(), scheduleUserMessage: hasContent ? content : undefined, scheduleTimezone: typeof req.body?.timezone === "string" ? req.body.timezone : undefined, scheduleSessionToken: sessionToken(req) || undefined, onStarted: () => writeEvent({ type: "started" }), onEvent: event => writeEvent(event), onChunk: chunk => writeEvent({ choices: [{ delta: { content: chunk } }] }) }); res.write("data: [DONE]\n\n"); res.end(); trackBackgroundWork(autoTitleChatForUser(user.id, chatIdValue).catch(() => {})); } catch (error) { const errorLog = fullChatErrorLog(error); console.error("Chat stream endpoint error", errorLog); if (!res.headersSent) res.status(500).json({ error: errorLog }); else { writeEvent({ type: "error", error: errorLog }); res.write("data: [DONE]\n\n"); res.end(); } } });
+      await executeWebAgentRun({ ownerId: user.id, chatId: chatIdValue, content: hasContent ? content : agentContent, persistedUserMessage: agentContent, uploadContext, ...(images.length ? { imageAttachments: images } : {}), ...(planApprovalRevision ? { planApprovalRevision } : {}), requestStartedAtMs: Date.now(), scheduleUserMessage: hasContent ? content : undefined, scheduleTimezone: typeof req.body?.timezone === "string" ? req.body.timezone : undefined, onStarted: () => writeEvent({ type: "started" }), onEvent: event => writeEvent(event), onChunk: chunk => writeEvent({ choices: [{ delta: { content: chunk } }] }) }); res.write("data: [DONE]\n\n"); res.end(); trackBackgroundWork(autoTitleChatForUser(user.id, chatIdValue).catch(() => {})); } catch (error) { const errorLog = fullChatErrorLog(error); console.error("Chat stream endpoint error", errorLog); if (!res.headersSent) res.status(500).json({ error: errorLog }); else { writeEvent({ type: "error", error: errorLog }); res.write("data: [DONE]\n\n"); res.end(); } } });
 
 /**
  * Telegram delivers webhook updates one at a time and only sends the next

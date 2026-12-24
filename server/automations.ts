@@ -1,7 +1,7 @@
 import {
   claimAutomationRun,
   createWorkspaceFileForUser,
-  getAutomationForScheduleTask,
+  getAutomationRecordById,
   getOrCreateWorkspace,
   getWorkspaceComputer,
   listAutomationRecordsForUser,
@@ -14,7 +14,7 @@ import { pluralize } from "@shared/text";
 
 const ERROR_LIMIT = 1000;
 
-/** Daily at 09:00 UTC. Heartbeat cron expressions include a seconds field. */
+/** Daily at 09:00 UTC. Six-field cron expressions start with a seconds field. */
 export const WORKSPACE_DIGEST_CRON = "0 0 9 * * *";
 
 type WorkspaceBriefingInput = {
@@ -208,9 +208,6 @@ function parseWorkspaceBriefingArtifact(output: string, expectedName: string) {
   };
 }
 
-function alreadyRanToday(lastRunAt: Date | null, now: Date) {
-  return Boolean(lastRunAt && utcDateKey(lastRunAt) === utcDateKey(now));
-}
 function emptyOutcome(): AutomationRunOutcome {
   return { processed: 0, succeeded: 0, failed: 0, skipped: 0 };
 }
@@ -226,7 +223,11 @@ async function runAutomationForOwner(
     throw new Error(
       "Scheduled automation ownership does not match the requested account."
     );
-  if (!automation.enabled || alreadyRanToday(automation.lastRunAt, now)) {
+  // Duplicate protection is the run-key claim below (one row per automation
+  // per day), not a same-day check on lastRunAt: lastRunAt also carries the
+  // enablement anchor, and treating that as a completed run would skip the
+  // first occurrence after a schedule is switched on.
+  if (!automation.enabled) {
     outcome.skipped = 1;
     return outcome;
   }
@@ -248,6 +249,17 @@ async function runAutomationForOwner(
     runKey,
   });
   if (!run) {
+    // The claim rejected: today's occurrence is already owned by a succeeded or
+    // in-flight run while lastRunAt predates this fire (a manual run consumed
+    // the occurrence earlier today). Advance lastRunAt so the row leaves the due
+    // set now instead of being re-dispatched on every tick until tomorrow's new
+    // runKey claim finally succeeds.
+    await updateAutomationScheduleState({
+      automationId: automation.id,
+      ownerId,
+      workspaceId: workspace.id,
+      lastRunAt: new Date(),
+    });
     outcome.skipped = 1;
     return outcome;
   }
@@ -319,6 +331,11 @@ async function runAutomationForOwner(
       automationId: automation.id,
       ownerId,
       workspaceId: workspace.id,
+      // Record the attempt: lastRunAt is the due-check anchor, so the failed
+      // occurrence is consumed (next fire = next cron time) instead of being
+      // re-dispatched on every 30-second tick. The claim row keeps the day's
+      // run record, and a manual runDue can still re-claim a failed row.
+      lastRunAt: now,
       lastError: userFacingLastError(message),
     });
     outcome.failed = 1;
@@ -348,11 +365,12 @@ export async function runDueAutomationsForUser(
   return outcome;
 }
 
-export async function runAutomationForScheduleTask(
-  scheduleCronTaskUid: string,
-  now = new Date()
-) {
-  const automation = await getAutomationForScheduleTask(scheduleCronTaskUid);
+/**
+ * Runs one workspace automation by its own id. The built-in scheduler calls
+ * this from a signed self-invocation after its tick found the row due.
+ */
+export async function runAutomationById(id: number, now = new Date()) {
+  const automation = await getAutomationRecordById(id);
   if (!automation) return undefined;
   return runAutomationForOwner(automation.ownerId, automation, now);
 }

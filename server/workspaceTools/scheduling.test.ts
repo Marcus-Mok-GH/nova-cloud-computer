@@ -1,20 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const planAutomation = vi.fn();
-const createHeartbeatJob = vi.fn();
-const updateHeartbeatJob = vi.fn();
 const createUserAutomation = vi.fn();
 const deleteUserAutomation = vi.fn();
-const setUserAutomationScheduleTask = vi.fn();
 const updateUserAutomation = vi.fn();
 const recordScheduleClarification = vi.fn();
 
 vi.mock("../automationPlanner", () => ({ planAutomation }));
-vi.mock("../_core/heartbeat", () => ({ createHeartbeatJob, updateHeartbeatJob }));
 vi.mock("../userAutomations", () => ({
   createUserAutomation,
   deleteUserAutomation,
-  setUserAutomationScheduleTask,
   updateUserAutomation,
 }));
 vi.mock("../schedulingClarification", () => ({ recordScheduleClarification }));
@@ -44,7 +39,6 @@ function context(overrides: Record<string, unknown> = {}) {
     channel: "web",
     scheduleUserMessage: request,
     scheduleTimezone: "Asia/Tokyo",
-    scheduleSessionToken: "session-cookie",
     ...overrides,
   } as never;
 }
@@ -54,11 +48,8 @@ describe("schedule_automation tool", () => {
     vi.clearAllMocks();
     planAutomation.mockResolvedValue(basePlan);
     createUserAutomation.mockResolvedValue({ id: 42, name: "Daily report" });
-    createHeartbeatJob.mockResolvedValue({ taskUid: "task-1" });
-    setUserAutomationScheduleTask.mockResolvedValue({ id: 42 });
     updateUserAutomation.mockResolvedValue({ id: 42, enabled: true });
     deleteUserAutomation.mockResolvedValue(true);
-    updateHeartbeatJob.mockResolvedValue({});
   });
 
   it("rejects any request string that is not exactly the latest user message", async () => {
@@ -71,14 +62,14 @@ describe("schedule_automation tool", () => {
     expect(createUserAutomation).not.toHaveBeenCalled();
   });
 
-  it("fails closed when session or browser timezone is missing or invalid", async () => {
-    const noSession = await toolScheduleAutomation(
-      context({ scheduleSessionToken: undefined })
+  it("fails closed when the browser timezone is missing or invalid", async () => {
+    const noTimezone = await toolScheduleAutomation(
+      context({ scheduleTimezone: undefined })
     );
     const badTimezone = await toolScheduleAutomation(
       context({ scheduleTimezone: "Not/A_Timezone" })
     );
-    expect(noSession.ok).toBe(false);
+    expect(noTimezone.ok).toBe(false);
     expect(badTimezone.ok).toBe(false);
     expect(planAutomation).not.toHaveBeenCalled();
     expect(createUserAutomation).not.toHaveBeenCalled();
@@ -163,6 +154,25 @@ describe("schedule_automation tool", () => {
     expect(createUserAutomation).not.toHaveBeenCalled();
   });
 
+  it("rejects an out-of-range cron instead of enabling a row that never runs", async () => {
+    // Minute 60 parses as a field but the evaluator can never match it, so
+    // enabling this row would create an automation that silently never fires.
+    planAutomation.mockResolvedValue({
+      ...basePlan,
+      scheduleCron: "0 60 9 * * *",
+    });
+    const result = await toolScheduleAutomation(context());
+    expect(result.ok).toBe(false);
+    expect(result.result).toContain("generated schedule is invalid");
+    expect(recordScheduleClarification).toHaveBeenCalledWith(7, "chat-1", {
+      request,
+      clarifications: [],
+      question: "What schedule timing should I use?",
+    });
+    expect(createUserAutomation).not.toHaveBeenCalled();
+    expect(updateUserAutomation).not.toHaveBeenCalled();
+  });
+
   it("does not create approval-sensitive plans", async () => {
     planAutomation.mockResolvedValue({
       ...basePlan,
@@ -174,32 +184,23 @@ describe("schedule_automation tool", () => {
     expect(createUserAutomation).not.toHaveBeenCalled();
   });
 
-  it("creates and enables a clear automation without a second confirmation", async () => {
+  it("creates the row and enables it with no external scheduling service", async () => {
     const result = await toolScheduleAutomation(context());
     expect(planAutomation).toHaveBeenCalledWith(7, request, "Asia/Tokyo");
     expect(createUserAutomation).toHaveBeenCalledWith(
       7,
       expect.objectContaining({ instructions: request, scheduleTimezone: "Asia/Tokyo" })
     );
-    expect(createHeartbeatJob).toHaveBeenCalledWith(
-      expect.objectContaining({ cron: basePlan.scheduleCron }),
-      "session-cookie"
-    );
-    expect(setUserAutomationScheduleTask).toHaveBeenCalledWith(7, 42, "task-1");
     expect(updateUserAutomation).toHaveBeenCalledWith(7, 42, { enabled: true });
     expect(result.ok).toBe(true);
     expect(result.action?.operation).toBe("created");
   });
 
-  it("disables a provisioned Heartbeat job and removes the database row on failure", async () => {
+  it("removes the database row when enabling the schedule fails", async () => {
     updateUserAutomation.mockResolvedValueOnce(undefined);
     const result = await toolScheduleAutomation(context());
     expect(result.ok).toBe(false);
-    expect(updateHeartbeatJob).toHaveBeenCalledWith(
-      "task-1",
-      { enable: false },
-      "session-cookie"
-    );
+    expect(result.result).toContain("enabling it failed");
     expect(deleteUserAutomation).toHaveBeenCalledWith(7, 42);
   });
 });

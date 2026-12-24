@@ -1,5 +1,5 @@
-import { createHeartbeatJob, updateHeartbeatJob } from "../_core/heartbeat";
 import { planAutomation } from "../automationPlanner";
+import { isValidCron } from "../cron";
 import { recordScheduleClarification } from "../schedulingClarification";
 import type { ToolCtx } from "./types";
 
@@ -23,11 +23,11 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
       action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
     };
   }
-  if (!ctx.channel || ctx.channel !== "web" || !ctx.scheduleSessionToken) {
+  if (!ctx.channel || ctx.channel !== "web") {
     return {
       ok: false,
       result:
-        "No automation was created: scheduling is available only from an authenticated, live Nova web-chat request. Ask the user to retry from the web chat.",
+        "No automation was created: scheduling is available only from a live Nova web-chat request. Ask the user to retry from the web chat.",
       action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
     };
   }
@@ -82,12 +82,9 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
       action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
     };
   }
-  const fields = plan.scheduleCron.trim().split(/\s+/);
-  if (
-    fields.length !== 6 ||
-    fields[0] !== "0" ||
-    !fields.every(field => /^[0-9*,/-]+$/.test(field) && field.length <= 32)
-  ) {
+  // The evaluator's own check, not a regex: a syntactically valid but
+  // out-of-range field (0 60 9 * * *) would enable a row that never runs.
+  if (!isValidCron(plan.scheduleCron)) {
     const clarificationQuestion = "What schedule timing should I use?";
     await savePendingClarification(clarificationQuestion);
     return {
@@ -102,7 +99,6 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
   const {
     createUserAutomation,
     deleteUserAutomation,
-    setUserAutomationScheduleTask,
     updateUserAutomation,
   } = await import("../userAutomations");
   const automation = await createUserAutomation(ctx.ownerId, {
@@ -116,20 +112,7 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
     definition: plan.definition,
   });
 
-  let taskUid: string | undefined;
   try {
-    const scheduled = await createHeartbeatJob(
-      {
-        name: `nova-user-automation-${automation.id}`,
-        cron: plan.scheduleCron,
-        path: "/api/scheduled/user-automation",
-        method: "POST",
-        description: `AI-created automation: ${plan.name}`,
-      },
-      ctx.scheduleSessionToken
-    );
-    taskUid = scheduled.taskUid;
-    await setUserAutomationScheduleTask(ctx.ownerId, automation.id, taskUid);
     const enabled = await updateUserAutomation(ctx.ownerId, automation.id, {
       enabled: true,
     });
@@ -140,16 +123,13 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
       action: { kind: "tool" as const, name: plan.name, operation: "created" as const },
     };
   } catch (error) {
-    if (taskUid) {
-      await updateHeartbeatJob(taskUid, { enable: false }, ctx.scheduleSessionToken).catch(() => {});
-    }
     await deleteUserAutomation(ctx.ownerId, automation.id).catch(() => {});
     return {
       ok: false,
       result:
         error instanceof Error
-          ? `No automation was left enabled because schedule creation failed: ${error.message}`
-          : "No automation was left enabled because schedule creation failed. Please try again.",
+          ? `No automation was left enabled because enabling it failed: ${error.message}`
+          : "No automation was left enabled because enabling it failed. Please try again.",
       action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
     };
   }

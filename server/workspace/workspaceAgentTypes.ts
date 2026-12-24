@@ -130,8 +130,6 @@ export type WorkspaceAgentOptions = {
   scheduleUserMessage?: string;
   /** Browser's IANA timezone, passed as non-sensitive request metadata. */
   scheduleTimezone?: string;
-  /** Ephemeral decoded web session cookie; never persisted in queue payloads. */
-  scheduleSessionToken?: string;
 };
 export type AgentChatRunOptions = {
   profile: AgentProfileContext;

@@ -11,7 +11,7 @@ import { claimReferralBonusUnitForUser, settleReferralBonusForUser } from "./db/
 import { calculateInferenceCredits } from "./credits";
 import { createSseLineFramer, sseDataPayload } from "./sse";
 import { classifyRequestEffort, lastUserText } from "./requestEffort";
-import { getChatModelById, isKimiK31ProModel, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
+import { getChatModelById, isKimiK3Model, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
 
 const MAX_CONFIGURED_REQUESTS = 1000;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -626,9 +626,10 @@ export function reasoningParamsForModel(
     // entries were probed live accepting it (2026-11-15), so a chosen
     // level is sent rather than stripped. The value crossed over is the
     // route's own vocabulary (`upstreamEffortValue`): generic Pollinations /
-    // Coarena routes take Nova's ladder with max named xhigh, while Kimi
-    // K3.1 Pro - whose native API documents only low/high/max - gets
-    // medium folded to high and max sent as "max", never medium/xhigh.
+    // Coarena routes take Nova's ladder with max named xhigh, while the
+    // Kimi K3 family on Pollinations - whose native API documents only
+    // low/high/max - gets medium folded to high and max sent as "max",
+    // never medium/xhigh.
     if (!isAuto) {
       return { reasoning_effort: upstreamEffortValue(selected, modelId) };
     }
@@ -669,9 +670,10 @@ export function reasoningParamsForModel(
  * request classifier picked for `auto`) can never be a value the route
  * rejects with a permanent 400:
  *
- * - Kimi K3.1 Pro (the Pollinations passthrough lands on Moonshot's API,
- *   and a BYOK Moonshot endpoint documents the same contract) accepts
- *   only low | high | max. Nova's medium folds to high and max stays
+ * - The Kimi K3 family on Pollinations (kimi-k3 and kimi-k3.1-pro, whose
+ *   passthrough routes land on Moonshot's API, and BYOK Moonshot endpoints
+ *   under the bare ids) accepts only low | high | max - Moonshot documents
+ *   the same contract for both. Nova's medium folds to high and max stays
  *   "max" - never medium, never xhigh. This mirrors Kimi Code's own
  *   mapping (medium→high, xhigh/ultra→max, minimal/light→low), and
  *   thinking is always on for this family so a "turn it off" level lands
@@ -685,7 +687,7 @@ export function reasoningParamsForModel(
  *   unchanged.
  */
 function upstreamEffortValue(level: string, modelId: string): string {
-  if (isKimiK31ProModel(modelId)) {
+  if (isKimiK3Model(modelId)) {
     switch (level) {
       case "low":
       case "minimal":

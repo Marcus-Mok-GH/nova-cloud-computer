@@ -7,9 +7,10 @@ never falls back):
 
 - `shared/models.ts` derives the accepted Nova levels from the upstream
   model id (`effortLevelsForUpstreamModel`): APInex's free route offers
-  `auto` alone (it takes no reasoning field), Kimi K3.1 Pro offers
-  `auto`/`low`/`high`/`max` (Moonshot documents only low/high/max - no
-  medium, no xhigh), and every other route Nova serves keeps the full
+  `auto` alone (it takes no reasoning field), the Kimi K3 family on
+  Pollinations (kimi-k3 and kimi-k3.1-pro) offers
+  `auto`/`low`/`high`/`max` (Moonshot documents only low/high/max for
+  both - no medium, no xhigh), and every other route Nova serves keeps the full
   range. Catalogue normalisation caps every entry at its route's set -
   including `NOVA_CHAT_MODELS_JSON` catalogues that copy the full range
   onto a narrower route - and `effortOptionsForModel` re-applies the cap
@@ -23,14 +24,16 @@ never falls back):
   the server's create-time clamp (`effortOptionsForModelId`) stores such
   a level as auto.
 - Gateway-side, `upstreamEffortValue` (`server/aiGateway.ts`) translates
-  per route. Kimi K3.1 Pro ids (Pollinations `moonshotai/kimi-k3.1-pro`,
-  verified against the live catalogue at
+  per route. Kimi K3-family ids on Pollinations (`moonshotai/kimi-k3` and
+  `moonshotai/kimi-k3.1-pro`, both verified against the live catalogue at
+  `GET /v1/models/moonshotai/kimi-k3` and
   `GET /v1/models/moonshotai/kimi-k3.1-pro`, plus the bare BYOK Moonshot
-  id and the Highspeed twin) map medium→high, max→max, minimal/light→low
-  - mirroring Kimi Code's own mapping - covering explicit picks, efforts
-  stored on a chat whose model was later switched, and `auto`-classified
-  levels alike. Generic Pollinations/Coarena routes (max→xhigh) and bare
-  GLM ids (max stays max) are unchanged.
+  ids and the Highspeed twin - matching by family adds no new catalogue
+  model) map medium→high, max→max, minimal/light→low - mirroring Kimi
+  Code's own mapping - covering explicit picks, efforts stored on a chat
+  whose model was later switched, and `auto`-classified levels alike.
+  Generic Pollinations/Coarena routes (max→xhigh) and bare GLM ids (max
+  stays max) are unchanged.
 
 Files: shared/models.ts, shared/models.test.ts, server/aiGateway.ts,
 server/aiGateway.chatStream.test.ts, server/aiGateway.client.test.ts,

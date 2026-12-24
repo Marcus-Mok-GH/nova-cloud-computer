@@ -56,6 +56,20 @@ describe("shared model catalogue - effort options", () => {
       "high",
       "max",
     ]);
+    // The base Kimi K3 route on the same Pollinations/Moonshot contract
+    // adapts identically (matching alone adds no catalogue model).
+    expect(effortLevelsForUpstreamModel("moonshotai/kimi-k3")).toEqual([
+      "auto",
+      "low",
+      "high",
+      "max",
+    ]);
+    expect(effortLevelsForUpstreamModel("kimi-k3")).toEqual([
+      "auto",
+      "low",
+      "high",
+      "max",
+    ]);
     // A route with no reasoning field offers auto alone.
     expect(effortLevelsForUpstreamModel("free/gemini-4-hydrogen")).toEqual([
       "auto",

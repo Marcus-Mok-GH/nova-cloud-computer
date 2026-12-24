@@ -86,28 +86,36 @@ const NOVA_EFFORTS: EffortId[] = ["auto", "low", "medium", "high", "max"];
 const AUTO_ONLY_EFFORTS: EffortId[] = ["auto"];
 
 /**
- * Kimi K3.1 Pro upstream ids, with or without a publisher prefix: the
- * Pollinations catalogue id is `moonshotai/kimi-k3.1-pro` (its passthrough
- * route lands on Moonshot's own endpoint), and a BYOK workspace model can
- * carry the bare Moonshot id `kimi-k3.1-pro`. The Highspeed twin shares the
- * same request contract. Moonshot documents only `low` / `high` / `max`
- * for this family - there is no `medium` level and no `xhigh` - so the
- * selector offers exactly those Nova levels (plus `auto`), and the gateway
- * translates any other stored/classified level onto a native one instead
- * of sending a value the route would reject with a permanent 400.
+ * Kimi K3-family upstream ids, with or without a publisher prefix. Kimi
+ * models reach Nova through Pollinations: its catalogue carries
+ * `moonshotai/kimi-k3` and `moonshotai/kimi-k3.1-pro` (plus the Highspeed
+ * twin), whose passthrough routes land on Moonshot's own endpoint, and a
+ * BYOK workspace model can carry the bare Moonshot ids (`kimi-k3`,
+ * `kimi-k3.1-pro`). Moonshot documents the same contract for the family -
+ * always-on reasoning configured by `reasoning_effort` with only
+ * `low` / `high` / `max` (default `max`), no `medium` and no `xhigh` - so
+ * the selector offers exactly those Nova levels (plus `auto`), and the
+ * gateway translates any other stored/classified level onto a native one
+ * instead of sending a value the route would reject with a permanent 400.
+ * Matching by family (not by catalogue entry) means a Kimi K3 route
+ * arriving via BYOK or an env-supplied catalogue adapts the same way;
+ * matching alone adds no model to the catalogue.
  */
-const KIMI_K3_1_PRO_PATTERN =
-  /^(?:[a-z0-9._-]+\/)?kimi-k3\.1-pro(?:-highspeed)?$/i;
+const KIMI_K3_PATTERN =
+  /^(?:[a-z0-9._-]+\/)?kimi-k3(?:\.1-pro(?:-highspeed)?)?$/i;
 
-/** The Nova effort levels a Kimi K3.1 Pro route accepts natively. */
-const KIMI_K3_1_PRO_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
+/** The Nova effort levels a Kimi K3-family route accepts natively. */
+const KIMI_K3_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 
-/** Whether a model id (catalogue upstream or BYOK model id) is Kimi K3.1 Pro. */
-export function isKimiK31ProModel(
+/** Whether a model id (catalogue upstream or BYOK model id) is in the Kimi K3 family. */
+export function isKimiK3Model(
   modelId: string | null | undefined
 ): boolean {
-  return !!modelId && KIMI_K3_1_PRO_PATTERN.test(modelId.trim());
+  return !!modelId && KIMI_K3_PATTERN.test(modelId.trim());
 }
+
+/** Earlier name for the Kimi predicate, retained for existing imports. */
+export const isKimiK31ProModel = isKimiK3Model;
 
 /**
  * The Nova effort levels the route behind `upstreamModel` accepts, so the
@@ -115,10 +123,11 @@ export function isKimiK31ProModel(
  * the upstream id alone, which is what makes the adaptation hold for every
  * catalogue source (built-in defaults and `NOVA_CHAT_MODELS_JSON` alike):
  * a route with no reasoning field (APInex's free tier - mirror of
- * `APINEX_MODELS` in server/aiGateway.ts) offers `auto` alone; Kimi K3.1
- * Pro offers its native low/high/max; every other route Nova serves
- * (Pollinations' generic ladder, Coarena's GPTs, GLM routes) accepts the
- * full range, mapped onto the route's own value names gateway-side.
+ * `APINEX_MODELS` in server/aiGateway.ts) offers `auto` alone; the Kimi
+ * K3 family on Pollinations offers its native low/high/max; every other
+ * route Nova serves (Pollinations' generic ladder, Coarena's GPTs, GLM
+ * routes) accepts the full range, mapped onto the route's own value
+ * names gateway-side.
  */
 export function effortLevelsForUpstreamModel(
   upstreamModel: string | undefined
@@ -126,7 +135,7 @@ export function effortLevelsForUpstreamModel(
   const upstream = upstreamModel?.trim();
   if (!upstream) return [...CHAT_EFFORT_OPTIONS];
   if (upstream === "free/gemini-4-hydrogen") return [...AUTO_ONLY_EFFORTS];
-  if (isKimiK31ProModel(upstream)) return [...KIMI_K3_1_PRO_EFFORTS];
+  if (isKimiK3Model(upstream)) return [...KIMI_K3_EFFORTS];
   return [...CHAT_EFFORT_OPTIONS];
 }
 
@@ -156,7 +165,7 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     // Its route accepts only low/high/max natively, so the selector offers
     // Nova's matching levels - no medium, and max is sent as "max".
     upstreamModel: "moonshotai/kimi-k3.1-pro",
-    efforts: KIMI_K3_1_PRO_EFFORTS,
+    efforts: KIMI_K3_EFFORTS,
   },
   {
     // Renamed from Nova Ultra to Nova Pro. The id stays `nova-ultra`: it is

@@ -540,10 +540,10 @@ describe("AI gateway chat stream handling", () => {
     });
   });
 
-  it("maps Nova effort levels onto Kimi K3.1 Pro's native low/high/max", () => {
-    // Moonshot's Kimi K3.1 Pro API documents only low/high/max: medium
-    // folds to high and max stays "max" (never xhigh), on both the
-    // Pollinations id and a bare BYOK Moonshot id.
+  it("maps Nova effort levels onto the Kimi K3 family's native low/high/max", () => {
+    // Moonshot documents only low/high/max for both kimi-k3 and
+    // kimi-k3.1-pro: medium folds to high and max stays "max" (never
+    // xhigh), on Pollinations ids and bare BYOK Moonshot ids alike.
     expect(reasoningParamsForModel("moonshotai/kimi-k3.1-pro", "max")).toEqual({
       reasoning_effort: "max",
     });
@@ -558,6 +558,17 @@ describe("AI gateway chat stream handling", () => {
     });
     expect(reasoningParamsForModel("kimi-k3.1-pro", "max")).toEqual({
       reasoning_effort: "max",
+    });
+    // The base Kimi K3 route (same Pollinations/Moonshot contract) adapts
+    // the same way, without being a catalogue model of its own here.
+    expect(reasoningParamsForModel("moonshotai/kimi-k3", "max")).toEqual({
+      reasoning_effort: "max",
+    });
+    expect(reasoningParamsForModel("moonshotai/kimi-k3", "medium")).toEqual({
+      reasoning_effort: "high",
+    });
+    expect(reasoningParamsForModel("kimi-k3", "low")).toEqual({
+      reasoning_effort: "low",
     });
     expect(
       reasoningParamsForModel("moonshotai/kimi-k3.1-pro-highspeed", "medium")

@@ -1,4 +1,4 @@
-import { asc, and, eq } from "drizzle-orm";
+import { asc, and, eq, isNull } from "drizzle-orm";
 import { createWorkspaceFileForUser, createChatForUser, getChatForUser, getOrCreateWorkspace } from "./db";
 import { requireDb } from "./db/core";
 import { executeWebAgentRun } from "./agentRuns";
@@ -48,6 +48,23 @@ type AutomationRuntime = { chatId?: string; lastRunStatus?: "completed" | "conti
 
 export async function runUserAutomationById(id: number, now = new Date()) {
   const database = await getDb(); const automation = (await database.select().from(userAutomations).where(eq(userAutomations.id, id)).limit(1))[0]; if (!automation || !automation.enabled) return { skipped: true };
+  // Reserve this occurrence before any side effects. The UPDATE only matches
+  // while lastRunAt still holds the value this scan read, so two dispatchers
+  // (a run that outlives the 30-second tick, or a failing run that would
+  // otherwise stay due forever) cannot start the same mission twice: the loser
+  // matches zero rows and skips. The occurrence is consumed either way -
+  // matching cron semantics, one fire per scheduled time - and a failure is
+  // reported through lastError instead of being retried every tick.
+  const previousRunAt = automation.lastRunAt;
+  const claimed = await database.update(userAutomations)
+    .set({ lastRunAt: now, updatedAt: now })
+    .where(and(
+      eq(userAutomations.id, automation.id),
+      eq(userAutomations.enabled, true),
+      previousRunAt === null ? isNull(userAutomations.lastRunAt) : eq(userAutomations.lastRunAt, previousRunAt),
+    ))
+    .returning({ id: userAutomations.id });
+  if (!claimed.length) return { skipped: true };
   const definition = (automation.definition ?? {}) as Record<string, unknown>;
   const runtime = definition.runtime && typeof definition.runtime === "object" ? definition.runtime as AutomationRuntime : {};
   let chatId = runtime.chatId;

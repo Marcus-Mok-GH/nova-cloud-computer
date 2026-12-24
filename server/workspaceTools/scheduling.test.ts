@@ -154,6 +154,25 @@ describe("schedule_automation tool", () => {
     expect(createUserAutomation).not.toHaveBeenCalled();
   });
 
+  it("rejects an out-of-range cron instead of enabling a row that never runs", async () => {
+    // Minute 60 parses as a field but the evaluator can never match it, so
+    // enabling this row would create an automation that silently never fires.
+    planAutomation.mockResolvedValue({
+      ...basePlan,
+      scheduleCron: "0 60 9 * * *",
+    });
+    const result = await toolScheduleAutomation(context());
+    expect(result.ok).toBe(false);
+    expect(result.result).toContain("generated schedule is invalid");
+    expect(recordScheduleClarification).toHaveBeenCalledWith(7, "chat-1", {
+      request,
+      clarifications: [],
+      question: "What schedule timing should I use?",
+    });
+    expect(createUserAutomation).not.toHaveBeenCalled();
+    expect(updateUserAutomation).not.toHaveBeenCalled();
+  });
+
   it("does not create approval-sensitive plans", async () => {
     planAutomation.mockResolvedValue({
       ...basePlan,

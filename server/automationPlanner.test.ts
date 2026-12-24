@@ -80,6 +80,19 @@ describe("planAutomation", () => {
     expect(complete).toHaveBeenCalledTimes(1);
   });
 
+  it("rejects a syntactically valid but out-of-range cron", async () => {
+    // The regex-shaped check used to accept minute 60; the scheduler's
+    // evaluator would then never match it and the row would never run.
+    complete.mockResolvedValue({
+      text: JSON.stringify({ ...validPlan, scheduleCron: "0 60 9 * * *" }),
+    });
+
+    await expect(
+      planAutomation(7, "Run a daily report at 9am", "Asia/Singapore")
+    ).rejects.toThrow("Nova generated an invalid schedule");
+    expect(complete).toHaveBeenCalledTimes(3);
+  });
+
   it("includes the exact strict output contract in the planner prompt", async () => {
     complete.mockResolvedValue({ text: JSON.stringify(validPlan) });
 

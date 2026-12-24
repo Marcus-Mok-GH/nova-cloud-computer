@@ -17,7 +17,12 @@ ways: a 30-second interval in the standalone server (`server/index.ts`,
 `server/_core/index.ts`), a throttled opportunistic kick attached to any API
 request (`api/[...path].ts`), and optionally a platform cron presenting
 Vercel's `CRON_SECRET` bearer token — no `vercel.json` entry was added,
-because Hobby deployments fail outright on sub-daily cron expressions.
+because Hobby deployments fail outright on sub-daily cron expressions. Each
+user-automation occurrence is claimed atomically before the mission starts
+(the claim UPDATE matches only while `lastRunAt` still holds the value the
+scan read), so a run that outlives the 30-second tick — or fails, and would
+otherwise stay due forever — is never dispatched twice: one fire per
+scheduled time, with failures surfaced through `lastError`.
 
 Creating and toggling automations is database-only now: `schedule_automation`
 creates the row and flips `enabled` (rolling the row back if enabling fails),
@@ -27,7 +32,12 @@ long-idle schedule cannot fire the moment it is switched on. The Forge-era
 `/api/scheduled/user-automation` and `/api/scheduled/automation` callbacks
 are gone (they could never authenticate on this deployment), along with the
 `scheduleSessionToken` plumbing and the planner's session-cookie 412 gate,
-which existed only to associate the external job.
+which existed only to associate the external job. Every gate that can enable
+a schedule (the planner route, `schedule_automation`, the settings PATCH,
+and the planner's own sanitiser) now validates with the evaluator's
+`isValidCron` instead of a regex, so a syntactically valid but out-of-range
+field such as `0 60 9 * * *` can never enable a row the scheduler would
+silently refuse to run.
 
 2026-12-17 - feat(db): fail over across a chain of backup databases
 

@@ -1,4 +1,5 @@
 import { planAutomation } from "../automationPlanner";
+import { isValidCron } from "../cron";
 import { recordScheduleClarification } from "../schedulingClarification";
 import type { ToolCtx } from "./types";
 
@@ -81,12 +82,9 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
       action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
     };
   }
-  const fields = plan.scheduleCron.trim().split(/\s+/);
-  if (
-    fields.length !== 6 ||
-    fields[0] !== "0" ||
-    !fields.every(field => /^[0-9*,/-]+$/.test(field) && field.length <= 32)
-  ) {
+  // The evaluator's own check, not a regex: a syntactically valid but
+  // out-of-range field (0 60 9 * * *) would enable a row that never runs.
+  if (!isValidCron(plan.scheduleCron)) {
     const clarificationQuestion = "What schedule timing should I use?";
     await savePendingClarification(clarificationQuestion);
     return {

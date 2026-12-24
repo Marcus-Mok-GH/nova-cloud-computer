@@ -31,6 +31,7 @@ type HtmlState = {
   attributes: Record<string, string>;
   classes: Set<string>;
   style: Record<string, string>;
+  faviconHref: string;
 };
 
 /** Runs the boot guard's inline script against a localStorage of `entries`. */
@@ -38,6 +39,12 @@ function runBootGuard(entries: Record<string, string>): HtmlState {
   const attributes: Record<string, string> = {};
   const classes = new Set<string>();
   const style: Record<string, string> = {};
+  const favicon = {
+    href: "/logo-96.png",
+    setAttribute: (name: string, value: string) => {
+      if (name === "href") favicon.href = value;
+    },
+  };
   const storage = {
     getItem: (key: string) => entries[key] ?? null,
     setItem: () => {},
@@ -57,7 +64,7 @@ function runBootGuard(entries: Record<string, string>): HtmlState {
       },
       style,
     },
-    getElementById: () => null,
+    getElementById: (id: string) => id === "app-favicon" ? favicon : null,
     createElement: () => ({ style: {}, setAttribute: () => {} }),
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -87,7 +94,7 @@ function runBootGuard(entries: Record<string, string>): HtmlState {
     () => 0
   );
 
-  return { attributes, classes, style };
+  return { attributes, classes, style, faviconHref: favicon.href };
 }
 
 /** Palette ids listed in the boot guard's `DARK`/`LIGHT` maps. */
@@ -277,6 +284,22 @@ describe("boot wordmark animation", () => {
 });
 
 describe("boot guard theme application", () => {
+  it("applies the matching app icon for each saved theme before React hydrates", () => {
+    const icons: Record<string, string> = {
+      daylight: "/logo-96.png",
+      midnight: "/logo-dark-96.png",
+      leafy: "/logo-leafy-96.png",
+      evergreen: "/logo-evergreen-96.png",
+      moonlight: "/logo-moonlight-96.png",
+    };
+
+    for (const [theme, icon] of Object.entries(icons)) {
+      expect(runBootGuard({ "nova.theme": theme }).faviconHref).toBe(icon);
+    }
+    expect(runBootGuard({ theme: "dark" }).faviconHref).toBe(icons.midnight);
+    expect(runBootGuard({}).faviconHref).toBe(icons.daylight);
+  });
+
   it("applies a saved dark palette before React hydrates", () => {
     const state = runBootGuard({ "nova.theme": "midnight" });
     expect(state.attributes["data-theme"]).toBe("midnight");

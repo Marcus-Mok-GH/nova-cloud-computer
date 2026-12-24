@@ -6,8 +6,7 @@
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FCF8F3" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17130F" />
     <meta name="description" content="A private cloud workspace for files, conversations, a terminal, and scheduled tasks. Ask Nova's AI agent to work in it and keep routines running in the cloud." />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
-    <link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" href="/favicon-dark-32.png" />
+    <link id="app-favicon" rel="icon" type="image/png" sizes="96x96" href="/logo-96.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Nova - An AI agent that works with your files and tasks</title>
     <meta property="og:type" content="website" />
@@ -27,6 +26,13 @@
         var KEY = "nova_boot_reload";
         var DARK = { midnight: 1, moonlight: 1, evergreen: 1 };
         var LIGHT = { daylight: 1, leafy: 1 };
+        var ICONS = {
+          daylight: "/logo-96.png",
+          midnight: "/logo-dark-96.png",
+          leafy: "/logo-leafy-96.png",
+          evergreen: "/logo-evergreen-96.png",
+          moonlight: "/logo-moonlight-96.png"
+        };
 
         // Keep in sync with ThemeContext: unknown values fall back to the
         // default light theme, so we simply leave the document untouched.
@@ -35,6 +41,9 @@
           stored = localStorage.getItem("nova.theme") || localStorage.getItem("theme");
         } catch (e) {}
         var id = stored === "dark" ? "midnight" : stored === "light" ? "daylight" : stored;
+        var favicon = document.getElementById("app-favicon");
+        var iconHref = Object.prototype.hasOwnProperty.call(ICONS, id) ? ICONS[id] : ICONS.daylight;
+        if (favicon) favicon.setAttribute("href", iconHref);
         // Match on the value (1), never on truthiness: an inherited key such as
         // "toString" would otherwise read as a known palette and force a theme
         // the app never resolves to. Unknown ids leave the document untouched so

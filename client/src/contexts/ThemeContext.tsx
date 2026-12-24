@@ -26,6 +26,14 @@ export const themes: ThemeOption[] = [
 export const DEFAULT_LIGHT_THEME = "daylight";
 export const DEFAULT_DARK_THEME = "midnight";
 
+const THEME_ICONS: Record<string, string> = {
+  daylight: "/logo-96.png",
+  midnight: "/logo-dark-96.png",
+  leafy: "/logo-leafy-96.png",
+  evergreen: "/logo-evergreen-96.png",
+  moonlight: "/logo-moonlight-96.png",
+};
+
 const STORAGE_KEY = "nova.theme";
 /** Older releases stored only "light" or "dark" under this key. */
 const LEGACY_STORAGE_KEY = "theme";
@@ -141,6 +149,12 @@ export function ThemeProvider({
     root.dataset.theme = themeName;
     root.classList.toggle("dark", mode === "dark");
     root.style.colorScheme = mode;
+
+    const favicon = document.getElementById("app-favicon");
+    favicon?.setAttribute(
+      "href",
+      THEME_ICONS[themeName] ?? THEME_ICONS[DEFAULT_LIGHT_THEME]
+    );
 
     if (switchable) {
       try {

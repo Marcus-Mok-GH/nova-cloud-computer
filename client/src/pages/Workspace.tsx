@@ -1202,7 +1202,10 @@ export default function Workspace() {
   const chatModels = getChatModels();
   const handlePromptModelChange = (modelId: string) => {
     setSelectedModelId(modelId);
-    const offered = effortOptionsForModelId(modelId);
+    // Re-clamp against the catalogue in use, so a level the newly selected
+    // model does not offer upstream (e.g. medium on Kimi K3.1 Pro) falls
+    // back to auto instead of travelling into the new chat.
+    const offered = effortOptionsForModelId(modelId, chatModels);
     setSelectedEffortId(previous => (offered.includes(previous) ? previous : "auto"));
   };
   const taskText = draft.trim();

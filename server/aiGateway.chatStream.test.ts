@@ -540,6 +540,39 @@ describe("AI gateway chat stream handling", () => {
     });
   });
 
+  it("maps Nova effort levels onto Kimi K3.1 Pro's native low/high/max", () => {
+    // Moonshot's Kimi K3.1 Pro API documents only low/high/max: medium
+    // folds to high and max stays "max" (never xhigh), on both the
+    // Pollinations id and a bare BYOK Moonshot id.
+    expect(reasoningParamsForModel("moonshotai/kimi-k3.1-pro", "max")).toEqual({
+      reasoning_effort: "max",
+    });
+    expect(reasoningParamsForModel("moonshotai/kimi-k3.1-pro", "medium")).toEqual({
+      reasoning_effort: "high",
+    });
+    expect(reasoningParamsForModel("moonshotai/kimi-k3.1-pro", "high")).toEqual({
+      reasoning_effort: "high",
+    });
+    expect(reasoningParamsForModel("moonshotai/kimi-k3.1-pro", "low")).toEqual({
+      reasoning_effort: "low",
+    });
+    expect(reasoningParamsForModel("kimi-k3.1-pro", "max")).toEqual({
+      reasoning_effort: "max",
+    });
+    expect(
+      reasoningParamsForModel("moonshotai/kimi-k3.1-pro-highspeed", "medium")
+    ).toEqual({ reasoning_effort: "high" });
+    // Auto-classified levels are translated the same way: an ordinary
+    // task ask classifies medium, which must reach Kimi as high.
+    expect(
+      reasoningParamsForModel(
+        "moonshotai/kimi-k3.1-pro",
+        "auto",
+        "write a short summary of this document for the team meeting tomorrow"
+      )
+    ).toEqual({ reasoning_effort: "high" });
+  });
+
   it("abandons a wedged streamed primary after the header timeout and falls back", async () => {
     // A streamed request gets its headers before generation starts, so a hop
     // that has sent nothing for 45s is wedged, not thinking: with a fallback

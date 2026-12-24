@@ -20,7 +20,7 @@ import {
 import {
   type ChatModel,
   type EffortId,
-  effortOptionsForModelId,
+  effortOptionsForModel,
   FREE_CHAT_MODEL_ID,
   modelIsUnlocked,
   type ModelAccessTier,
@@ -67,7 +67,15 @@ export function PromptModelControls({
     models.find(model => model.id === selectedModelId) ??
     models.find(model => model.id === FREE_CHAT_MODEL_ID) ??
     models[0];
-  const effortOptions = effortOptionsForModelId(selectedModelId);
+  // The effort menu adapts dynamically to the selected model: options come
+  // from the catalogue this control was handed (already capped to what the
+  // model's upstream route accepts), and a selected level the new model
+  // does not offer displays as - and sends as - auto until the parent
+  // re-clamps it on the model change.
+  const effortOptions = effortOptionsForModel(selectedModel);
+  const effectiveEffortId: EffortId = effortOptions.includes(selectedEffortId)
+    ? selectedEffortId
+    : "auto";
   const modelGroups = groupModelsByTier(models);
   // A model that takes no reasoning field offers auto alone; the trigger then
   // shows the fixed depth instead of a menu of levels that never reach it.
@@ -175,7 +183,7 @@ export function PromptModelControls({
           className={`${TRIGGER_CLASS} cursor-default hover:bg-transparent dark:hover:bg-transparent`}
         >
           <Gauge className="size-4 text-muted-foreground" />
-          <span>{EFFORT_LABELS[selectedEffortId] ?? "Auto"}</span>
+          <span>{EFFORT_LABELS[effectiveEffortId] ?? "Auto"}</span>
         </span>
       ) : (
         <DropdownMenu>
@@ -185,7 +193,7 @@ export function PromptModelControls({
             className={TRIGGER_CLASS}
           >
             <Gauge className="size-4 text-muted-foreground" />
-            <span>{EFFORT_LABELS[selectedEffortId] ?? "Auto"}</span>
+            <span>{EFFORT_LABELS[effectiveEffortId] ?? "Auto"}</span>
             <ChevronDown className="size-3.5 opacity-60" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" side="top" className="w-44">
@@ -193,7 +201,7 @@ export function PromptModelControls({
               Effort - {selectedModel?.label ?? "model"}
             </DropdownMenuLabel>
             {effortOptions.map(option => {
-              const selected = option === selectedEffortId;
+              const selected = option === effectiveEffortId;
               return (
                 <DropdownMenuItem
                   key={option}

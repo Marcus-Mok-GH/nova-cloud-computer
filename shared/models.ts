@@ -51,7 +51,11 @@ export type ChatModel = {
    * The effort levels this model's selector offers, dynamically per model.
    * Always includes `"auto"`. A route that honours `reasoning_effort` carries
    * the full depth range, mapped to that route's own value name on the way
-   * out; a route that takes no reasoning field carries `auto` alone.
+   * out; a route that takes no reasoning field carries `auto` alone. The
+   * offered levels are additionally capped to what the model's upstream
+   * route actually accepts (see `effortLevelsForUpstreamModel`), so the
+   * picker never promises a depth the gateway would have to strip,
+   * mistranslate, or see rejected at runtime.
    */
   efforts: EffortId[];
 };
@@ -65,11 +69,11 @@ const LEGACY_CHAT_MODEL_ALIASES: Readonly<Record<string, string>> = {
 };
 
 /**
- * Shown under every model picker. Nova Lite / Nova Ultra are this product's own
- * labels - they are unrelated to Amazon's Nova foundation models.
+ * Shown under every model picker. Nova Lite / Nova Plus / Nova Pro are this
+ * product's own labels - they are unrelated to Amazon's Nova foundation models.
  */
 export const NOVA_MODEL_NAME_DISCLAIMER =
-  "Nova Lite and Nova Ultra are Nova Cloud Computer model names; they have no association with Amazon's Nova foundation models.";
+  "Nova Lite, Nova Plus, and Nova Pro are Nova Cloud Computer model names; they have no association with Amazon's Nova foundation models.";
 
 /** The full depth range a reasoning-capable route exposes. */
 const NOVA_EFFORTS: EffortId[] = ["auto", "low", "medium", "high", "max"];
@@ -80,6 +84,51 @@ const NOVA_EFFORTS: EffortId[] = ["auto", "low", "medium", "high", "max"];
  * `reasoningParamsForModel`) - offering low..max would do nothing.
  */
 const AUTO_ONLY_EFFORTS: EffortId[] = ["auto"];
+
+/**
+ * Kimi K3.1 Pro upstream ids, with or without a publisher prefix: the
+ * Pollinations catalogue id is `moonshotai/kimi-k3.1-pro` (its passthrough
+ * route lands on Moonshot's own endpoint), and a BYOK workspace model can
+ * carry the bare Moonshot id `kimi-k3.1-pro`. The Highspeed twin shares the
+ * same request contract. Moonshot documents only `low` / `high` / `max`
+ * for this family - there is no `medium` level and no `xhigh` - so the
+ * selector offers exactly those Nova levels (plus `auto`), and the gateway
+ * translates any other stored/classified level onto a native one instead
+ * of sending a value the route would reject with a permanent 400.
+ */
+const KIMI_K3_1_PRO_PATTERN =
+  /^(?:[a-z0-9._-]+\/)?kimi-k3\.1-pro(?:-highspeed)?$/i;
+
+/** The Nova effort levels a Kimi K3.1 Pro route accepts natively. */
+const KIMI_K3_1_PRO_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
+
+/** Whether a model id (catalogue upstream or BYOK model id) is Kimi K3.1 Pro. */
+export function isKimiK31ProModel(
+  modelId: string | null | undefined
+): boolean {
+  return !!modelId && KIMI_K3_1_PRO_PATTERN.test(modelId.trim());
+}
+
+/**
+ * The Nova effort levels the route behind `upstreamModel` accepts, so the
+ * effort selector adapts dynamically to the selected model. Derived from
+ * the upstream id alone, which is what makes the adaptation hold for every
+ * catalogue source (built-in defaults and `NOVA_CHAT_MODELS_JSON` alike):
+ * a route with no reasoning field (APInex's free tier - mirror of
+ * `APINEX_MODELS` in server/aiGateway.ts) offers `auto` alone; Kimi K3.1
+ * Pro offers its native low/high/max; every other route Nova serves
+ * (Pollinations' generic ladder, Coarena's GPTs, GLM routes) accepts the
+ * full range, mapped onto the route's own value names gateway-side.
+ */
+export function effortLevelsForUpstreamModel(
+  upstreamModel: string | undefined
+): EffortId[] {
+  const upstream = upstreamModel?.trim();
+  if (!upstream) return [...CHAT_EFFORT_OPTIONS];
+  if (upstream === "free/gemini-4-hydrogen") return [...AUTO_ONLY_EFFORTS];
+  if (isKimiK31ProModel(upstream)) return [...KIMI_K3_1_PRO_EFFORTS];
+  return [...CHAT_EFFORT_OPTIONS];
+}
 
 /** Module-level so normalising a catalogue allocates one Set, not one per model. */
 const KNOWN_EFFORTS: ReadonlySet<string> = new Set(CHAT_EFFORT_OPTIONS);
@@ -97,12 +146,31 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     efforts: NOVA_EFFORTS,
   },
   {
+    id: "nova-plus",
+    label: "Nova Plus",
+    description:
+      "Nova's Plus model, powered by Moonshot's Kimi K3.1 Pro - deep reasoning and coding.",
+    tier: "plus",
+    // Kimi K3.1 Pro through Pollinations (the gateway's default provider),
+    // under the moonshotai org slug the NIM path already uses for Kimi K3.
+    // Its route accepts only low/high/max natively, so the selector offers
+    // Nova's matching levels - no medium, and max is sent as "max".
+    upstreamModel: "moonshotai/kimi-k3.1-pro",
+    efforts: KIMI_K3_1_PRO_EFFORTS,
+  },
+  {
+    // Renamed from Nova Ultra to Nova Pro. The id stays `nova-ultra`: it is
+    // the value saved chats store, `nova-pro` already belongs to the free
+    // Nova Lite model above (and to the public inference API's built-in
+    // name), and the gateway routes on the decision-router upstream below
+    // rather than on the id - so the label is the only user-facing change
+    // and no saved selection needs remapping.
     id: "nova-ultra",
-    label: "Nova Ultra",
+    label: "Nova Pro",
     description: "Nova's most capable model for hard problems and long tasks.",
     tier: "pro",
     // The server resolves this special route through Pollinations' decision
-    // API, then dispatches the request to one of Ultra's four candidates.
+    // API, then dispatches the request to one of Nova Pro's four candidates.
     upstreamModel: "pollinations/decision-router",
     efforts: NOVA_EFFORTS,
   },
@@ -126,7 +194,10 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     id: "gpt-6-1-terra",
     label: "GPT-6.1 Terra",
     description: "OpenAI's GPT-6.1 Terra - capable reasoning and coding.",
-    tier: "pro",
+    // Moved down from Pro: a Plus plan (or Pro) now unlocks Terra. It still
+    // routes to Coarena (see COARENA_MODELS in server/aiGateway.ts); only
+    // the gating tier changed.
+    tier: "plus",
     upstreamModel: "gpt-6-1-terra",
     efforts: NOVA_EFFORTS,
   },
@@ -258,14 +329,21 @@ function resolveCatalogue(raw: string): ChatModel[] {
   }
 }
 
-/** Guarantees every entry carries a public effort list regardless of source. */
+/**
+ * Guarantees every entry carries a public effort list regardless of source,
+ * capped to the levels its upstream route accepts so an env-supplied
+ * catalogue that copies the full range onto a narrower route (Kimi K3.1
+ * Pro, an APInex free model) still offers only levels that exist there.
+ */
 function withEfforts(models: ChatModel[]): ChatModel[] {
-  return models.map(model => ({
-    ...model,
-    efforts: normalizeEfforts(
-      model.efforts ?? NOVA_EFFORTS
-    ),
-  }));
+  return models.map(model => {
+    const offered = normalizeEfforts(model.efforts ?? NOVA_EFFORTS);
+    const allowed = effortLevelsForUpstreamModel(model.upstreamModel);
+    return {
+      ...model,
+      efforts: offered.filter(level => allowed.includes(level)),
+    };
+  });
 }
 
 /** Looks up a catalogue entry by its public id. */
@@ -277,9 +355,18 @@ export function getChatModelById(modelId: string | null | undefined, models: Cha
   return replacementId ? models.find(model => model.id === replacementId) : undefined;
 }
 
-/** The effort options a single model offers (always includes `auto`). */
+/**
+ * The effort options a single model offers (always includes `auto`),
+ * capped dynamically to what its upstream route accepts. The cap is
+ * re-applied here - not only during catalogue normalisation - so a model
+ * object that never passed through `getChatModels()` (a hand-built
+ * catalogue entry, a server response) still adapts to its route.
+ */
 export function effortOptionsForModel(model: ChatModel | undefined): EffortId[] {
-  return model?.efforts?.length ? model.efforts : ["auto"];
+  const offered: EffortId[] = model?.efforts?.length ? model.efforts : ["auto"];
+  const allowed = effortLevelsForUpstreamModel(model?.upstreamModel);
+  const capped = offered.filter(level => allowed.includes(level));
+  return capped.includes("auto") ? capped : ["auto", ...capped];
 }
 
 /**

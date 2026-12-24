@@ -10,7 +10,7 @@ import { PromptModelControls } from "./PromptModelControls";
 // Static markup escapes the apostrophe in "Amazon's" to &#x27;, so assert on
 // apostrophe-free fragments when reading rendered output.
 const FRAGMENTS = [
-  "Nova Lite and Nova Ultra are Nova Cloud Computer model names",
+  "Nova Lite, Nova Plus, and Nova Pro are Nova Cloud Computer model names",
   "no association with Amazon",
   "Nova foundation models",
 ] as const;

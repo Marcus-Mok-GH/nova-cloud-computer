@@ -1,3 +1,85 @@
+2026-12-24 - feat(models): the effort selector adapts to each model's route, and the gateway translates levels natively
+
+The deep-thinking effort a model is offered now follows what the route
+behind the selected model actually accepts, end to end, so no picker
+choice can reach a provider as a value it rejects (a permanent 400 that
+never falls back):
+
+- `shared/models.ts` derives the accepted Nova levels from the upstream
+  model id (`effortLevelsForUpstreamModel`): APInex's free route offers
+  `auto` alone (it takes no reasoning field), Kimi K3.1 Pro offers
+  `auto`/`low`/`high`/`max` (Moonshot documents only low/high/max - no
+  medium, no xhigh), and every other route Nova serves keeps the full
+  range. Catalogue normalisation caps every entry at its route's set -
+  including `NOVA_CHAT_MODELS_JSON` catalogues that copy the full range
+  onto a narrower route - and `effortOptionsForModel` re-applies the cap
+  dynamically for model objects that bypass normalisation.
+- Nova Plus therefore declares the trimmed Kimi levels. The picker
+  (`PromptModelControls`) now derives its options from the selected model
+  in the catalogue it was handed instead of re-resolving the bundled
+  defaults, and displays the *effective* effort: a stale level the new
+  model does not offer (medium carried over to Nova Plus) shows as Auto.
+  `Workspace` re-clamps on model change against the same catalogue, and
+  the server's create-time clamp (`effortOptionsForModelId`) stores such
+  a level as auto.
+- Gateway-side, `upstreamEffortValue` (`server/aiGateway.ts`) translates
+  per route. Kimi K3.1 Pro ids (Pollinations `moonshotai/kimi-k3.1-pro`,
+  verified against the live catalogue at
+  `GET /v1/models/moonshotai/kimi-k3.1-pro`, plus the bare BYOK Moonshot
+  id and the Highspeed twin) map medium→high, max→max, minimal/light→low
+  - mirroring Kimi Code's own mapping - covering explicit picks, efforts
+  stored on a chat whose model was later switched, and `auto`-classified
+  levels alike. Generic Pollinations/Coarena routes (max→xhigh) and bare
+  GLM ids (max stays max) are unchanged.
+
+Files: shared/models.ts, shared/models.test.ts, server/aiGateway.ts,
+server/aiGateway.chatStream.test.ts, server/aiGateway.client.test.ts,
+server/chats.router.test.ts, client/src/components/PromptModelControls.tsx,
+client/src/components/PromptModelControls.render.test.tsx,
+client/src/pages/Workspace.tsx, CHANGELOG.md.
+
+Tests: pnpm exec vitest run shared/models.test.ts
+server/aiGateway.client.test.ts server/aiGateway.chatStream.test.ts
+server/chats.router.test.ts client/src/components/PromptModelControls.render.test.tsx
+client/src/components/ModelNameDisclaimer.test.tsx (111 passed),
+pnpm check, pnpm build, pnpm test (2,331 passed; the 3 connector-gating
+failures in server/workspaceAgent.test.ts reproduce identically on the
+base commit in this environment).
+
+2026-12-24 - feat(models): Nova Plus (Kimi K3.1 Pro) joins on Plus, GPT-6.1 Terra moves to Plus, and Nova Ultra becomes Nova Pro
+
+Three catalogue changes in `shared/models.ts` (`DEFAULT_CHAT_MODELS`), which
+both pickers and the server gate read, so no picker code changes:
+
+- New **Nova Plus** model (`nova-plus`, Plus tier) powered by Moonshot's
+  Kimi K3.1 Pro through Pollinations (`moonshotai/kimi-k3.1-pro`, the org
+  slug the NIM path already uses for Kimi K3), offered at its native
+  low/high/max effort levels (see the dynamic-effort entry above). It sits
+  between Nova Lite and Nova Pro in the picker.
+- **GPT-6.1 Terra** moves from the Pro tier to the Plus tier. It still
+  routes to Coarena with its own credential; only the gating tier changed,
+  so a Plus plan (or Pro) now unlocks it on both the composer and the
+  gateway send path.
+- **Nova Ultra is renamed Nova Pro** (label only). The catalogue id stays
+  `nova-ultra`: that is the value saved chats store, `nova-pro` already
+  belongs to the free Nova Lite model (and to the public inference API's
+  built-in name), and the gateway routes on the `pollinations/decision-router`
+  upstream sentinel rather than on the id or label - so existing Nova Ultra
+  chats keep working with no migration. The Amazon Nova name disclaimer now
+  covers Nova Lite, Nova Plus, and Nova Pro.
+
+Files: shared/models.ts, shared/models.test.ts, server/aiGateway.ts,
+server/aiGateway.client.test.ts, server/chats.router.test.ts,
+client/src/components/ModelNameDisclaimer.test.tsx,
+docs/ai-gateway-contract.md, CHANGELOG.md.
+
+Tests: pnpm exec vitest run shared/models.test.ts
+server/aiGateway.client.test.ts server/chats.router.test.ts
+client/src/components/ModelNameDisclaimer.test.tsx (80 passed),
+pnpm check, pnpm build, pnpm test (2,324 passed; the 3 connector-gating
+failures in server/workspaceAgent.test.ts reproduce identically on the
+base commit in this environment).
+
 2026-12-24 - feat(scheduler): run automations from the database, without Forge
 
 Scheduled automations no longer depend on `BUILT_IN_FORGE_API_URL` /

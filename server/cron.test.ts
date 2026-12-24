@@ -56,6 +56,10 @@ describe("isValidCron", () => {
       "not a cron",
       "",
       "0 0 9 * * MON", // named day
+      "0 -5 * * * *", // range with an empty low end
+      "0 5- * * * *", // range with an empty high end
+      "0 1-5-9 * * * *", // extra range segment
+      "0 /5 * * * *", // step with no base value
     ]) {
       expect(isValidCron(cron), cron).toBe(false);
     }

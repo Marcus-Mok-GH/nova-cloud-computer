@@ -5,7 +5,8 @@
  * day-of-week` in UTC, and the automation planner guarantees the seconds
  * field is `0` (see `server/automationPlanner.ts`). That constraint is what
  * makes a small, dependency-free evaluator viable: every fire lands on a
- * minute boundary, so the search only has to walk minutes.
+ * minute boundary, so the search can step day by day (up to MAX_SEARCH_DAYS)
+ * and only walk hours and minutes on days whose date fields match.
  *
  * Supported field syntax is exactly what the planner can emit and the
  * scheduler validates: `*`, a single value, a range `a-b`, a step (star
@@ -43,6 +44,7 @@ function parseField(
     if (!part) return null;
     const slash = part.indexOf("/");
     const range = slash === -1 ? part : part.slice(0, slash);
+    if (!range) return null;
     const step = slash === -1 ? 1 : Number(part.slice(slash + 1));
     if (slash !== -1 && (!Number.isInteger(step) || step <= 0)) return null;
     let low: number;
@@ -51,7 +53,10 @@ function parseField(
       low = min;
       high = max;
     } else if (range.includes("-")) {
-      const [rawLow, rawHigh] = range.split("-");
+      // Both ends must be plain digits: "-5", "5-", and "1-5-9" are
+      // malformed fields, and Number("") would silently read as 0.
+      const [rawLow, rawHigh, ...extra] = range.split("-");
+      if (extra.length > 0 || !/^\d+$/.test(rawLow ?? "") || !/^\d+$/.test(rawHigh ?? "")) return null;
       low = Number(rawLow);
       high = Number(rawHigh);
       if (!Number.isInteger(low) || !Number.isInteger(high)) return null;

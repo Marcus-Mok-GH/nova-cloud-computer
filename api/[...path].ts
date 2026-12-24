@@ -72,16 +72,22 @@ function kickProcessRecoverySweep() {
 }
 
 /**
+ * True for the scheduler's own signed self-call paths (`/api/agent/schedule/*`):
+ * they must stay on this deployment, and a request to one must not kick another
+ * tick on arrival, or the kicks chain into enabled-row scans that never work.
+ */
+export function isSchedulerSelfCallPath(url: string | undefined) {
+  const pathname = (url ?? "").split(/[?#]/)[0] ?? "";
+  return pathname.startsWith("/api/agent/schedule/");
+}
+
+/**
  * Any request that reaches the API is also a chance to advance the built-in automation scheduler: a throttled,
  * fire-and-forget tick scans the enabled automation rows and runs whatever is due, so scheduled automations keep
  * firing on a busy deployment even between the scheduler's own interval ticks.
- *
- * The scheduler's own self-call paths (`/api/agent/schedule/*`) are excluded: a tick request would otherwise kick
- * another tick on arrival, chaining invocations and enabled-row scans that never do any work.
  */
 function kickAutomationScheduler(url: string | undefined) {
-  const pathname = (url ?? "").split(/[?#]/)[0] ?? "";
-  if (pathname.startsWith("/api/agent/schedule/")) return;
+  if (isSchedulerSelfCallPath(url)) return;
   try {
     getCoDeployedModule().kickSchedulerTick();
   } catch {

@@ -14,7 +14,7 @@ import { pluralize } from "@shared/text";
 
 const ERROR_LIMIT = 1000;
 
-/** Daily at 09:00 UTC. Heartbeat cron expressions include a seconds field. */
+/** Daily at 09:00 UTC. Six-field cron expressions start with a seconds field. */
 export const WORKSPACE_DIGEST_CRON = "0 0 9 * * *";
 
 type WorkspaceBriefingInput = {
@@ -249,6 +249,17 @@ async function runAutomationForOwner(
     runKey,
   });
   if (!run) {
+    // The claim rejected: today's occurrence is already owned by a succeeded or
+    // in-flight run while lastRunAt predates this fire (a manual run consumed
+    // the occurrence earlier today). Advance lastRunAt so the row leaves the due
+    // set now instead of being re-dispatched on every tick until tomorrow's new
+    // runKey claim finally succeeds.
+    await updateAutomationScheduleState({
+      automationId: automation.id,
+      ownerId,
+      workspaceId: workspace.id,
+      lastRunAt: new Date(),
+    });
     outcome.skipped = 1;
     return outcome;
   }

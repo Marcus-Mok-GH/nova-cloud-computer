@@ -6,6 +6,7 @@ import {
   getRequestHeaders,
   isCoDeployedApiPath,
   isCoDeployedApiPathFromRequestUrl,
+  isSchedulerSelfCallPath,
   isTrpcPath,
   isTrpcPathFromRequestUrl,
   normalizeProxiedSessionCookie,
@@ -87,6 +88,17 @@ describe("Neon Auth catch-all dispatch", () => {
     expect(isCoDeployedApiPath(["waitlist"])).toBe(true);
     expect(isCoDeployedApiPath("waitlist")).toBe(true);
     expect(isCoDeployedApiPathFromRequestUrl("/api/waitlist")).toBe(true);
+  });
+
+  it("excludes the scheduler's signed self-call paths from the traffic kick", () => {
+    // A tick request must not kick another tick on arrival: the kicks would
+    // chain into enabled-row scans that never do any work.
+    expect(isSchedulerSelfCallPath("/api/agent/schedule/tick")).toBe(true);
+    expect(isSchedulerSelfCallPath("/api/agent/schedule/run?x=1")).toBe(true);
+    expect(isSchedulerSelfCallPath("/api/agent/schedule")).toBe(false);
+    expect(isSchedulerSelfCallPath("/api/agent/schedulex")).toBe(false);
+    expect(isSchedulerSelfCallPath("/api/chats")).toBe(false);
+    expect(isSchedulerSelfCallPath(undefined)).toBe(false);
   });
 
   it("normalizes upstream third-party cookie directives for the first-party session proxy", () => {

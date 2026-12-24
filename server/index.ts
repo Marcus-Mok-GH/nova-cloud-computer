@@ -46,7 +46,9 @@ async function startServer() {
       }
       // Wait for scheduler work (inline runs, dispatches) to settle before
       // the pool closes, so a tick cannot reopen a pool nothing will close.
-      void drainSchedulerWork().then(() => closeDatabase());
+      // .finally keeps the pool closing even if draining itself reports a
+      // failure.
+      void drainSchedulerWork().finally(() => closeDatabase());
     });
   };
   process.once("SIGTERM", () => shutdown("SIGTERM"));

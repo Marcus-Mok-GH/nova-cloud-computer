@@ -123,6 +123,29 @@ describe("account-scoped automations", () => {
     expect(db.createWorkspaceFileForUser).toHaveBeenCalledWith(7, expect.any(Object));
   });
 
+  it("advances lastRunAt when today's run-key claim is already owned", async () => {
+    // A manual run consumed today's occurrence earlier (or a run is in flight),
+    // so the claim rejects while lastRunAt predates this fire. The row must
+    // leave the due set now - otherwise every 30-second tick re-dispatches it
+    // until tomorrow's new runKey claim succeeds.
+    db.getAutomationRecordById.mockResolvedValue({
+      id: 9,
+      ownerId: 7,
+      workspaceId: 31,
+      kind: "workspace_digest",
+      enabled: true,
+      lastRunAt: null,
+    });
+    db.claimAutomationRun.mockResolvedValue(undefined);
+
+    await expect(runAutomationById(9, now)).resolves.toEqual({ processed: 0, succeeded: 0, failed: 0, skipped: 1 });
+    expect(db.updateAutomationScheduleState).toHaveBeenCalledWith(
+      expect.objectContaining({ automationId: 9, ownerId: 7, workspaceId: 31, lastRunAt: expect.any(Date) })
+    );
+    expect(db.getWorkspaceComputer).not.toHaveBeenCalled();
+    expect(db.updateAutomationRun).not.toHaveBeenCalled();
+  });
+
   it("runs the first occurrence after enablement despite a same-day anchor", async () => {
     // Enabling at 07:00 writes lastRunAt as the activation anchor. The
     // 08:00 occurrence must still run: lastRunAt is not proof of a completed

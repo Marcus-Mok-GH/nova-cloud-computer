@@ -49,10 +49,12 @@ export function applicableScheduleClarification(
 ): ScheduleClarificationState | undefined {
   const currentIndex = messages.findLastIndex(message => message.role === "user");
   const current = currentIndex >= 0 ? messages[currentIndex] : undefined;
+  // The web routes persist content.trim() but retain the raw message in
+  // scheduleUserMessage for the tool's exact-argument guard.
   if (
     !current ||
     current.role !== "user" ||
-    current.content !== currentUserMessage
+    current.content !== currentUserMessage.trim()
   ) {
     return undefined;
   }

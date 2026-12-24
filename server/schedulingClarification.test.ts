@@ -41,7 +41,17 @@ describe("schedule clarification state", () => {
     ).toBeUndefined();
   });
 
-  it("requires the latest persisted user message to exactly match the supplied message", () => {
+  it("matches the persisted trimmed form of a raw clarification reply", () => {
+    const messages = [
+      { role: "assistant", content: marker },
+      { role: "user", content: "Weekdays" },
+    ];
+    expect(
+      applicableScheduleClarification(messages, "  Weekdays\n")
+    ).toEqual(state);
+  });
+
+  it("rejects a persisted clarification that differs beyond surrounding whitespace", () => {
     const messages = [
       { role: "assistant", content: marker },
       { role: "user", content: "Weekdays" },

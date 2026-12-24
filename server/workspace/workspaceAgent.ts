@@ -8,6 +8,7 @@ import {
 } from "@shared/const";
 import { sleep } from "@shared/timing";
 import { languageForCountry } from "@shared/countries";
+import { isKimiK3Model } from "@shared/models";
 import { isE2BConfigured, type E2BSandboxLike } from "../e2b";
 import {
   pauseAgentSandbox,
@@ -1507,6 +1508,16 @@ ${
       // settled thinking block is persisted before anything follows it.
       flushThinking("completed");
       await settleThinking();
+      // Kimi K3-family routes (Pollinations passthrough to Moonshot, or a
+      // BYOK Moonshot endpoint) require the assistant message to be
+      // replayed verbatim on the next round - reasoning_content included -
+      // or the multi-turn/tool-call continuation is rejected. Keyed off
+      // the route that actually served this round (result.model), so a
+      // fallback hop's reply never carries another provider's field.
+      const replayReasoning =
+        result.reasoning && isKimiK3Model(result.model)
+          ? result.reasoning
+          : undefined;
       // Recover a tool call the model wrote out as text: run it as a real
       // call so the action executes instead of dumping raw JSON on the user.
       const recoveredCall =
@@ -1529,7 +1540,13 @@ ${
         streamedReplyChars = streamedThisRound;
         draftReply = result.text || "";
         draftStreamedChars = streamedThisRound;
-        messages.push({ role: "assistant", content: result.text || null });
+        messages.push({
+          role: "assistant",
+          content: result.text || null,
+          ...(replayReasoning
+            ? { reasoning_content: replayReasoning }
+            : {}),
+        });
         messages.push({
           role: "user",
           content: `${END_TURN_NUDGE_PREFIX} Your turn has not ended: a plain reply does not finish this run. If the user's request is fully complete, call end_turn now with your complete final reply in the 'reply' argument. Otherwise continue the work with your next tool call - do not repeat your previous answer.`,
@@ -1549,6 +1566,7 @@ ${
       messages.push({
         role: "assistant",
         content: result.text || null,
+        ...(replayReasoning ? { reasoning_content: replayReasoning } : {}),
         tool_calls: calls.map(call => ({
           id: call.id,
           type: "function" as const,

@@ -718,6 +718,91 @@ describe("Nova tool-calling workspace agent", () => {
     );
   });
 
+  it("replays reasoning_content on Kimi K3 tool-call messages in the workspace loop", async () => {
+    chatMessages.mockResolvedValueOnce([]);
+    chatWithAiGateway
+      .mockResolvedValueOnce({
+        ...chatResult({
+          toolCalls: [
+            {
+              id: "call-kimi-1",
+              name: "start_planning",
+              arguments: JSON.stringify({ task: "create a landing page" }),
+            },
+          ],
+        }),
+        model: "moonshotai/kimi-k3.1-pro",
+        reasoning: "k3 reasoning payload",
+      })
+      .mockResolvedValueOnce(endTurnReply({ reply: "Done." }));
+    await runWorkspaceAgent(1, 3, "create a landing page");
+    // The messages array is mutated in place across rounds, so the second
+    // call's view includes the assistant tool-call row the loop appended.
+    const secondMessages = chatWithAiGateway.mock.calls[1][1] as Array<{
+      role: string;
+      reasoning_content?: string;
+      tool_calls?: Array<{ id: string }>;
+    }>;
+    const assistantToolMessage = secondMessages.find(
+      m => m.role === "assistant" && m.tool_calls?.length
+    );
+    expect(assistantToolMessage?.tool_calls?.[0].id).toBe("call-kimi-1");
+    expect(assistantToolMessage?.reasoning_content).toBe(
+      "k3 reasoning payload"
+    );
+  });
+
+  it("never sends reasoning_content back to non-Kimi routes", async () => {
+    chatMessages.mockResolvedValueOnce([]);
+    chatWithAiGateway
+      .mockResolvedValueOnce({
+        ...chatResult({
+          toolCalls: [
+            {
+              id: "call-gpt-1",
+              name: "start_planning",
+              arguments: JSON.stringify({ task: "create a landing page" }),
+            },
+          ],
+        }),
+        model: "openai/gpt-6-luna",
+        reasoning: "gpt reasoning payload",
+      })
+      .mockResolvedValueOnce(endTurnReply({ reply: "Done." }));
+    await runWorkspaceAgent(1, 3, "create a landing page");
+    const secondMessages = chatWithAiGateway.mock.calls[1][1] as Array<{
+      role: string;
+      tool_calls?: Array<{ id: string }>;
+    }>;
+    const assistantToolMessage = secondMessages.find(
+      m => m.role === "assistant" && m.tool_calls?.length
+    );
+    expect(assistantToolMessage?.tool_calls?.[0].id).toBe("call-gpt-1");
+    expect(
+      assistantToolMessage && "reasoning_content" in assistantToolMessage
+    ).toBe(false);
+  });
+
+  it("replays reasoning_content on a plain-reply round for Kimi K3 routes", async () => {
+    chatWithAiGateway.mockResolvedValueOnce({
+      ...chatResult({ text: "Here is the answer." }),
+      model: "moonshotai/kimi-k3",
+      reasoning: "plain round reasoning",
+    });
+    await runWorkspaceAgent(1, 3, "hi");
+    // Round two is the end-turn nudge round; its request carries the plain
+    // assistant reply with Kimi's reasoning replayed alongside.
+    const secondMessages = chatWithAiGateway.mock.calls[1][1] as Array<{
+      role: string;
+      content?: unknown;
+      reasoning_content?: string;
+    }>;
+    const plainReply = secondMessages.find(
+      m => m.role === "assistant" && m.content === "Here is the answer."
+    );
+    expect(plainReply?.reasoning_content).toBe("plain round reasoning");
+  });
+
   it("skips planning and builds when a chat-mode turn calls start_build", async () => {
     chatMessages.mockResolvedValueOnce([]);
     chatWithAiGateway

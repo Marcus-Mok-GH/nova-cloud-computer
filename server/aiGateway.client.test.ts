@@ -389,6 +389,41 @@ describe("AI gateway client", () => {
     });
   });
 
+  it("replays reasoning_content on assistant messages to the Kimi route verbatim", async () => {
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "continued reply" } }] }), { status: 200 }));
+
+    await chatWithAiGateway(
+      7,
+      [
+        { role: "user", content: "create a landing page" },
+        {
+          role: "assistant",
+          content: null,
+          reasoning_content: "k3 reasoning payload",
+          tool_calls: [
+            {
+              id: "call-1",
+              type: "function",
+              function: { name: "start_planning", arguments: "{}" },
+            },
+          ],
+        },
+        { role: "tool", tool_call_id: "call-1", content: "planning started" },
+      ],
+      { model: "nova-plus", effort: "max" }
+    );
+    const body = JSON.parse(String((globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[1][1].body));
+    expect(body.model).toBe("moonshotai/kimi-k3.1-pro");
+    expect(body.messages[1]).toMatchObject({
+      role: "assistant",
+      reasoning_content: "k3 reasoning payload",
+      tool_calls: [{ id: "call-1" }],
+    });
+    expect(body.messages[2]).toMatchObject({ role: "tool", tool_call_id: "call-1" });
+  });
+
   it("routes the GPT-6 Luna slot to Coarena under its upstream id", async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 200 }))

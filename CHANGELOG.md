@@ -33,11 +33,17 @@ never falls back):
   Code's own mapping - covering explicit picks, efforts stored on a chat
   whose model was later switched, and `auto`-classified levels alike.
   Generic Pollinations/Coarena routes (max→xhigh) and bare GLM ids (max
-  stays max) are unchanged.
+  stays max) are unchanged. The workspace loop also replays
+  `reasoning_content` on assistant messages for rounds the Kimi K3 family
+  served (keyed off `result.model`): Moonshot requires the complete
+  assistant message back verbatim for multi-turn/tool-call continuation,
+  and the loop previously rebuilt those messages from content and tool
+  calls alone. No other route receives the field.
 
 Files: shared/models.ts, shared/models.test.ts, server/aiGateway.ts,
 server/aiGateway.chatStream.test.ts, server/aiGateway.client.test.ts,
-server/chats.router.test.ts, client/src/components/PromptModelControls.tsx,
+server/chats.router.test.ts, server/workspace/workspaceAgent.ts,
+server/workspaceAgent.test.ts, client/src/components/PromptModelControls.tsx,
 client/src/components/PromptModelControls.render.test.tsx,
 client/src/pages/Workspace.tsx, CHANGELOG.md.
 

@@ -1061,6 +1061,14 @@ export type GatewayChatMessage = {
     type: "function";
     function: { name: string; arguments: string };
   }>;
+  /**
+   * The assistant message's own reasoning, replayed verbatim on the next
+   * round. Only the Kimi K3 family (Pollinations passthrough to Moonshot,
+   * or a BYOK Moonshot endpoint) requires this field back on multi-turn /
+   * tool-call replay; the workspace loop sets it only for results that
+   * route actually served, so no other provider ever receives it.
+   */
+  reasoning_content?: string;
 };
 
 const NOVA_ULTRA_DECISION_LABELS = {

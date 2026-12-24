@@ -1310,4 +1310,23 @@ export const WORKSPACE_TOOLS: GatewayToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "schedule_automation",
+      description:
+        "Create and enable a recurring automation from the user's complete latest request. The request argument MUST be the user's exact message copied verbatim, unchanged and untrimmed. If any schedule or task detail is ambiguous, do not guess: ask one concise clarification question, then ask the user to restate the complete revised request in one message before calling again. Once clear and safe, create it immediately without asking for a separate final confirmation. Never schedule destructive, irreversible, security-sensitive, secret-dependent, or unavailable-integration work; the tool will reject such plans.",
+      parameters: {
+        type: "object",
+        properties: {
+          request: {
+            type: "string",
+            description: "The exact complete latest user message, copied verbatim without trimming or rewriting.",
+          },
+        },
+        required: ["request"],
+        additionalProperties: false,
+      },
+    },
+  },
 ];

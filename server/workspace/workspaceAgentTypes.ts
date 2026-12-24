@@ -126,6 +126,12 @@ export type WorkspaceAgentOptions = {
    * that is already being answered.
    */
   emailReply?: boolean;
+  /** Exact latest web-chat user message for guarded schedule_automation calls. */
+  scheduleUserMessage?: string;
+  /** Browser's IANA timezone, passed as non-sensitive request metadata. */
+  scheduleTimezone?: string;
+  /** Ephemeral decoded web session cookie; never persisted in queue payloads. */
+  scheduleSessionToken?: string;
 };
 export type AgentChatRunOptions = {
   profile: AgentProfileContext;

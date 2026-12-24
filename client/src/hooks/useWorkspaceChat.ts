@@ -543,6 +543,7 @@ export function useWorkspaceChat({
         body: JSON.stringify({
           chatId: targetChatId,
           content,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
           ...(planApprovalRevision ? { planApprovalRevision } : {}),
           ...(images.length ? { images } : {}),
           ...(files.length ? { files } : {}),

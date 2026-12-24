@@ -51,6 +51,7 @@ import { toolThinker } from "../workspaceTools/thinker";
 import { toolAcceptOwnCoding, toolEditor } from "../workspaceTools/editor";
 import { toolRunBash, toolRunVmTask } from "../workspaceTools/vm";
 import { toolBrowse } from "../workspaceTools/browser";
+import { toolScheduleAutomation } from "../workspaceTools/scheduling";
 import {
   type Computer,
   type ToolCtx,
@@ -117,7 +118,12 @@ export async function executeWorkspaceTool(
    */
   onSubToolActivity?: (tool: WorkspaceToolActivity) => void | Promise<void>,
   /** Personal-agent context: scopes memory and enables the gated identity tools. */
-  agentChat?: AgentChatRunOptions
+  agentChat?: AgentChatRunOptions,
+  scheduleContext?: {
+    userMessage: string;
+    timezone: string;
+    sessionToken: string;
+  }
 ): Promise<ToolExecution> {
   let args: Record<string, unknown> = {};
   try {
@@ -164,6 +170,9 @@ export async function executeWorkspaceTool(
     channel,
     callId: call.id,
     agentChat,
+    scheduleUserMessage: scheduleContext?.userMessage,
+    scheduleTimezone: scheduleContext?.timezone,
+    scheduleSessionToken: scheduleContext?.sessionToken,
     memoryScope,
     onProgress,
     sandbox,
@@ -171,6 +180,8 @@ export async function executeWorkspaceTool(
     onSubToolActivity,
   };
   switch (call.name) {
+    case "schedule_automation":
+      return toolScheduleAutomation(ctx);
     case "search_memories":
       return toolSearchMemories(ctx);
     case "read_memory":

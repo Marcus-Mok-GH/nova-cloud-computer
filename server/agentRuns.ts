@@ -383,11 +383,19 @@ export interface ExecuteWebAgentRunInput {
   chatId: string;
   /** The clean user text for this segment (the original message, or the continuation prompt). */
   content: string;
+  /** Optional clean ledger value when the model input must preserve exact user text. */
+  persistedUserMessage?: string;
   /** Attachment context appended to the agent's turn but hidden from the chat bubble. */
   uploadContext?: string;
   imageAttachments?: string[];
   /** Explicit approval of the exact plan revision shown in the web UI. */
   planApprovalRevision?: string;
+  /** Exact original user message, supplied only by a live authenticated web request. */
+  scheduleUserMessage?: string;
+  /** Browser IANA timezone; non-sensitive and safe to validate at execution. */
+  scheduleTimezone?: string;
+  /** Ephemeral decoded session cookie; never copied into deferred queue payloads. */
+  scheduleSessionToken?: string;
   requestStartedAtMs: number;
   /** Baseline for stop requests made after queued admission or worker claim. */
   stopRequestedAfter?: Date;
@@ -465,9 +473,17 @@ export async function executeWebAgentRun(
     // turn, and everything else runs the default Nova assistant unchanged.
     const baseOptions = {
       channel: "web" as const,
+      persistedUserMessage: input.persistedUserMessage,
       uploadContext,
       imageAttachments,
       planApprovalRevision: input.planApprovalRevision,
+      ...(!continuation && route.kind === "plain"
+        ? {
+            scheduleUserMessage: input.scheduleUserMessage,
+            scheduleTimezone: input.scheduleTimezone,
+            scheduleSessionToken: input.scheduleSessionToken,
+          }
+        : {}),
       deadlineAtMs,
       continuationPlanned: mayChain && run !== undefined,
       stopRequestedAfter,

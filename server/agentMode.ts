@@ -49,17 +49,17 @@ export const START_BUILD_TOOL = "start_build";
 
 /**
  * The tools a chat-mode turn may use: read-only research, the two transition
- * tools (plan-first or build-now), and generate_image. Every other tool that
- * changes anything - files and
+ * tools (plan-first or build-now), and two narrow, separately gated actions.
+ * Every other tool that changes anything - files and
  * folders, the editor, run_bash / run_vm_task, deploys, Telegram sends, project
  * scaffolding, memory writes, connectors, the wallet and agent email - is
  * withheld by name. New tools are excluded by default, exactly like the
  * ultraplan and inbound-email allowlists.
  *
- * generate_image is the one deliberate exception: asking for a picture is the
- * whole request, not a step in a larger piece of work, and making the user go
- * through plan approval to get one would be pure friction. It stays bounded by
- * its own daily allowance and touches nothing but a new workspace file.
+ * generate_image and schedule_automation are deliberate narrow exceptions:
+ * asking for an image or a clear recurring automation is the whole request,
+ * and making the user go through plan approval or another confirmation would
+ * be pure friction. Both tools are bounded by their own safety checks.
  */
 const CHAT_MODE_TOOL_ALLOWLIST = new Set([
   "end_turn",
@@ -80,6 +80,7 @@ const CHAT_MODE_TOOL_ALLOWLIST = new Set([
   START_PLANNING_TOOL,
   START_BUILD_TOOL,
   "generate_image",
+  "schedule_automation",
   // A first-turn deck request is the whole ask, like image generation.
   "generate_presentation",
   "edit_presentation",
@@ -135,7 +136,7 @@ export async function recordAgentMode(
 export function buildChatModePromptBlock(): string {
   return (
     `\n\n[CHAT MODE] This conversation is in CHAT mode: answer questions, explain, research, and discuss - but do NOT perform any action on the user's workspace. File and folder tools, the editor, run_bash / run_vm_task, deploys, sends, project scaffolding, memory writes, and connectors are NOT available in this mode, so never attempt a change and never claim one was made. ` +
-    `The one exception is generate_image: when the user asks you for a picture, call it directly instead of planning - generating an image is the request itself. ` +
+    `The narrow exceptions are generate_image and schedule_automation: when the user asks for a picture, call generate_image directly; when they ask for a recurring automation, call schedule_automation directly with their exact complete message. It asks a clarification question instead of guessing, and creates a clear safe schedule immediately without another confirmation. Do not use it for destructive, irreversible, security-sensitive, secret-dependent, or unavailable-integration work. ` +
     `When the user asks you to DO anything else, decide which route fits and do not attempt the action yourself:` +
     `- Small, unambiguous, low risk (one file, one command, a rename, a quick fix): call ${START_BUILD_TOOL} with the concrete task. That switches this conversation into build mode, and you carry the work out immediately with the full toolkit.` +
     `- Bigger, multi-step, hard to reverse, or touching deploys, messages, money or outside accounts: call ${START_PLANNING_TOOL} with the concrete task. That switches this conversation into planning mode, where the task is researched and a plan is drafted for the user's approval before anything changes. ` +

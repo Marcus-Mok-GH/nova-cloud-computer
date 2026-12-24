@@ -864,7 +864,14 @@ ${
       tool =>
         !(options.channel === "telegram" &&
           (tool.function.name === "follow_up" ||
-            tool.function.name === "preview_file"))
+            tool.function.name === "preview_file")) &&
+        (tool.function.name !== "schedule_automation" ||
+          (options.channel === "web" &&
+            !options.emailReply &&
+            !options.agentChat &&
+            Boolean(options.scheduleSessionToken) &&
+            options.scheduleUserMessage !== undefined &&
+            Boolean(options.scheduleTimezone)))
     );
     // The full toolkit an ordinary build turn gets: everything the previous
     // filter allowed, minus the plan-writing tools and the chat transition tool.
@@ -887,6 +894,15 @@ ${
       if (
         !options.agentChat &&
         (name === "request_purchase" || name === "send_agent_email")
+      )
+        return false;
+      if (
+        name === "schedule_automation" &&
+        (options.channel !== "web" ||
+          options.agentChat ||
+          !options.scheduleSessionToken ||
+          options.scheduleUserMessage === undefined ||
+          !options.scheduleTimezone)
       )
         return false;
       return true;
@@ -1825,7 +1841,18 @@ ${
               // through emitTool, so they read back from the ledger exactly
               // like the agent's own tool calls.
               subTool => emitTool(subTool),
-              options.agentChat
+              options.agentChat,
+              options.channel === "web" &&
+                !options.agentChat &&
+                options.scheduleUserMessage !== undefined &&
+                options.scheduleTimezone !== undefined &&
+                options.scheduleSessionToken
+                ? {
+                    userMessage: options.scheduleUserMessage,
+                    timezone: options.scheduleTimezone,
+                    sessionToken: options.scheduleSessionToken,
+                  }
+                : undefined
             );
           }, deadlineAtMs);
         } catch (error) {

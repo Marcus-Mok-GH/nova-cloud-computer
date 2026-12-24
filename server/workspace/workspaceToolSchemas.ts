@@ -1315,13 +1315,13 @@ export const WORKSPACE_TOOLS: GatewayToolDefinition[] = [
     function: {
       name: "schedule_automation",
       description:
-        "Create and enable a recurring automation from the user's complete latest request. The request argument MUST be the user's exact message copied verbatim, unchanged and untrimmed. If any schedule or task detail is ambiguous, do not guess: ask one concise clarification question, then ask the user to restate the complete revised request in one message before calling again. Once clear and safe, create it immediately without asking for a separate final confirmation. Never schedule destructive, irreversible, security-sensitive, secret-dependent, or unavailable-integration work; the tool will reject such plans.",
+        "Create and enable a recurring automation. The request argument MUST always be the user's exact latest message copied verbatim, unchanged and untrimmed. If any schedule or task detail is ambiguous, do not guess: ask one concise clarification question. If the user's next message answers that scheduling question, call this tool with that answer copied exactly; Nova will append it to the original request for planning. Do not ask the user to restate the full request. If the next message is unrelated, handle it normally and do not reuse the pending schedule request. Once clear and safe, create it immediately without asking for a separate final confirmation. Never schedule destructive, irreversible, security-sensitive, secret-dependent, or unavailable-integration work; the tool will reject such plans.",
       parameters: {
         type: "object",
         properties: {
           request: {
             type: "string",
-            description: "The exact complete latest user message, copied verbatim without trimming or rewriting.",
+            description: "The exact latest user message, copied verbatim without trimming or rewriting. For a scheduling clarification, this is only the user's answer; the tool appends it internally to the original request.",
           },
         },
         required: ["request"],

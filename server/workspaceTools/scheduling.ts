@@ -1,5 +1,6 @@
 import { createHeartbeatJob, updateHeartbeatJob } from "../_core/heartbeat";
 import { planAutomation } from "../automationPlanner";
+import { recordScheduleClarification } from "../schedulingClarification";
 import type { ToolCtx } from "./types";
 
 function validTimezone(timezone: string): boolean {
@@ -18,7 +19,7 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
     return {
       ok: false,
       result:
-        "No automation was created: request must exactly match the user's complete latest message. Ask the user to restate the full request, then pass that exact message unchanged.",
+        "No automation was created: request must exactly match the user's latest message. Retry with that exact message unchanged; do not ask the user to restate it.",
       action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
     };
   }
@@ -40,11 +41,37 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
     };
   }
 
-  const plan = await planAutomation(ctx.ownerId, request, timezone);
+  const planningRequest = ctx.scheduleClarification
+    ? [
+        ctx.scheduleClarification.request,
+        ...ctx.scheduleClarification.clarifications.map(
+          answer => `Clarification: ${answer}`
+        ),
+        `Clarification: ${request}`,
+      ].join("\n\n")
+    : request;
+  const savePendingClarification = async (question: string) => {
+    if (!ctx.chatId) return;
+    await recordScheduleClarification(ctx.ownerId, ctx.chatId, {
+      request: ctx.scheduleClarification?.request ?? request,
+      clarifications: [
+        ...(ctx.scheduleClarification?.clarifications ?? []),
+        ...(ctx.scheduleClarification ? [request] : []),
+      ],
+      question,
+    });
+  };
+  const plan = await planAutomation(ctx.ownerId, planningRequest, timezone);
   if (plan.needsClarification) {
+    const clarificationQuestion =
+      typeof plan.clarificationQuestion === "string" &&
+      plan.clarificationQuestion.trim()
+        ? plan.clarificationQuestion.trim()
+        : "Which schedule detail should I use?";
+    await savePendingClarification(clarificationQuestion);
     return {
       ok: true,
-      result: `No automation was created because a detail is ambiguous. Ask the user: ${plan.clarificationQuestion} Then ask them to restate the complete revised request in one message, and pass that message verbatim to schedule_automation.`,
+      result: `No automation was created because a detail is ambiguous. Ask the user this concise question: ${clarificationQuestion} If they answer it, call schedule_automation with only their exact latest reply; the original request is retained and their answer will be appended automatically. Do not ask them to restate the full request. If they send an unrelated message, handle it normally without reusing this request.`,
     };
   }
   if (plan.definition.requiresApproval === true) {
@@ -61,9 +88,11 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
     fields[0] !== "0" ||
     !fields.every(field => /^[0-9*,/-]+$/.test(field) && field.length <= 32)
   ) {
+    const clarificationQuestion = "What schedule timing should I use?";
+    await savePendingClarification(clarificationQuestion);
     return {
       ok: false,
-      result: "No automation was created because the generated schedule is invalid. Ask the user to clarify the timing.",
+      result: `No automation was created because the generated schedule is invalid. Ask the user: ${clarificationQuestion} Pass their exact next reply to schedule_automation; Nova will append it to the original request. Do not ask them to restate the full request.`,
       action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
     };
   }
@@ -78,7 +107,7 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
   } = await import("../userAutomations");
   const automation = await createUserAutomation(ctx.ownerId, {
     name: plan.name,
-    instructions: request,
+    instructions: planningRequest,
     frequency: plan.frequency,
     scheduleCron: plan.scheduleCron,
     scheduleTimezone: timezone,
@@ -107,7 +136,7 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
     if (!enabled) throw new Error("Nova could not enable the scheduled automation.");
     return {
       ok: true,
-      result: `Created and enabled “${plan.name}” (${plan.scheduleHuman}, ${timezone}). The request was saved exactly as provided.`,
+      result: `Created and enabled “${plan.name}” (${plan.scheduleHuman}, ${timezone}). The original request and any clarification answers were saved together.`,
       action: { kind: "tool" as const, name: plan.name, operation: "created" as const },
     };
   } catch (error) {

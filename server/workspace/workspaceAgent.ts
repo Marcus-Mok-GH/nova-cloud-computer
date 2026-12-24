@@ -3,6 +3,7 @@ import {
   GOAL_MESSAGE_PREFIX,
   INTERNAL_MESSAGE_PREFIXES,
   PLAN_APPROVAL_STATE_MESSAGE_PREFIX,
+  SCHEDULE_CLARIFICATION_MESSAGE_PREFIX,
   TOOL_ACTIVITY_MESSAGE_PREFIX,
 } from "@shared/const";
 import { sleep } from "@shared/timing";
@@ -134,6 +135,7 @@ import {
   executeWorkspaceTool,
   toolNeedsSandbox,
 } from "./workspaceToolExecutor";
+import { applicableScheduleClarification } from "../schedulingClarification";
 import { describeDeploymentsForUser } from "../siteDeploy";
 import { describeWorkspaceEnvVarsForUser } from "../db";
 import { launchPreparingNextTurn } from "../agentsInit";
@@ -283,7 +285,8 @@ export async function autoTitleChatForUser(
         !m.content.startsWith(SPECIALIST_ACCEPTANCE_MESSAGE_PREFIX) &&
         !m.content.startsWith(AGENT_MODE_MESSAGE_PREFIX) &&
         !m.content.startsWith(FOLLOW_UP_MESSAGE_PREFIX) &&
-        !m.content.startsWith(GOAL_MESSAGE_PREFIX)
+        !m.content.startsWith(GOAL_MESSAGE_PREFIX) &&
+        !m.content.startsWith(SCHEDULE_CLARIFICATION_MESSAGE_PREFIX)
     );
     if (!firstUser || !lastAssistant) return;
     const prompt = [
@@ -731,6 +734,14 @@ ${
     const modesEnabled = !ultraplan && !options.emailReply && !options.agentChat;
     const priorMessages =
       (await listChatMessagesForUser(ownerId, chatId)) ?? [];
+    const pendingScheduleClarification =
+      options.channel === "web" &&
+      options.scheduleUserMessage !== undefined
+        ? applicableScheduleClarification(
+            priorMessages,
+            options.scheduleUserMessage
+          )
+        : undefined;
     const resolvedMode = modesEnabled
       ? resolveAgentMode(priorMessages)
       : { mode: "build" as const, isNewChat: false, fromPlan: false };
@@ -1058,7 +1069,8 @@ ${
           !m.content.startsWith(AGENT_MODE_MESSAGE_PREFIX) &&
           !m.content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX) &&
           !m.content.startsWith(FOLLOW_UP_MESSAGE_PREFIX) &&
-          !m.content.startsWith(GOAL_MESSAGE_PREFIX)
+          !m.content.startsWith(GOAL_MESSAGE_PREFIX) &&
+          !m.content.startsWith(SCHEDULE_CLARIFICATION_MESSAGE_PREFIX)
       )
       .slice(-MAX_HISTORY_MESSAGES)) {
       const turn: GatewayChatMessage = {
@@ -1851,6 +1863,7 @@ ${
                     userMessage: options.scheduleUserMessage,
                     timezone: options.scheduleTimezone,
                     sessionToken: options.scheduleSessionToken,
+                    clarification: pendingScheduleClarification,
                   }
                 : undefined
             );

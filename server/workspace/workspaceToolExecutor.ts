@@ -27,6 +27,7 @@ import {
   type AgentChatRunOptions,
   type WorkspaceToolActivity,
 } from "./workspaceAgentTypes";
+import type { ScheduleClarificationState } from "../schedulingClarification";
 import { describeWorkspace } from "../workspaceTools/resolve";
 import { toolCreateFile, toolReadFile, toolPreviewFile, toolEditFile, toolRenameFile, toolMoveFile, toolDeleteFile } from "../workspaceTools/files";
 import { toolCreateFolder, toolRenameFolder, toolMoveFolder, toolDeleteFolder } from "../workspaceTools/folders";
@@ -123,6 +124,7 @@ export async function executeWorkspaceTool(
     userMessage: string;
     timezone: string;
     sessionToken: string;
+    clarification?: ScheduleClarificationState;
   }
 ): Promise<ToolExecution> {
   let args: Record<string, unknown> = {};
@@ -171,6 +173,7 @@ export async function executeWorkspaceTool(
     callId: call.id,
     agentChat,
     scheduleUserMessage: scheduleContext?.userMessage,
+    scheduleClarification: scheduleContext?.clarification,
     scheduleTimezone: scheduleContext?.timezone,
     scheduleSessionToken: scheduleContext?.sessionToken,
     memoryScope,

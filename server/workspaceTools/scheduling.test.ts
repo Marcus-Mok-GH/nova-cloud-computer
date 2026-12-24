@@ -7,6 +7,7 @@ const createUserAutomation = vi.fn();
 const deleteUserAutomation = vi.fn();
 const setUserAutomationScheduleTask = vi.fn();
 const updateUserAutomation = vi.fn();
+const recordScheduleClarification = vi.fn();
 
 vi.mock("../automationPlanner", () => ({ planAutomation }));
 vi.mock("../_core/heartbeat", () => ({ createHeartbeatJob, updateHeartbeatJob }));
@@ -16,6 +17,7 @@ vi.mock("../userAutomations", () => ({
   setUserAutomationScheduleTask,
   updateUserAutomation,
 }));
+vi.mock("../schedulingClarification", () => ({ recordScheduleClarification }));
 
 const { toolScheduleAutomation } = await import("./scheduling");
 
@@ -37,6 +39,7 @@ const request = "Create a daily report at 9am";
 function context(overrides: Record<string, unknown> = {}) {
   return {
     ownerId: 7,
+    chatId: "chat-1",
     args: { request },
     channel: "web",
     scheduleUserMessage: request,
@@ -81,7 +84,7 @@ describe("schedule_automation tool", () => {
     expect(createUserAutomation).not.toHaveBeenCalled();
   });
 
-  it("asks for one clarification and does not create anything", async () => {
+  it("asks for one clarification, stores its request, and does not create anything", async () => {
     planAutomation.mockResolvedValue({
       ...basePlan,
       needsClarification: true,
@@ -90,8 +93,73 @@ describe("schedule_automation tool", () => {
     const result = await toolScheduleAutomation(context());
     expect(result.ok).toBe(true);
     expect(result.result).toContain("What time should it run?");
-    expect(result.result).toContain("restate the complete revised request");
+    expect(result.result).toContain("Do not ask them to restate the full request");
     expect(planAutomation).toHaveBeenCalledWith(7, request, "Asia/Tokyo");
+    expect(recordScheduleClarification).toHaveBeenCalledWith(7, "chat-1", {
+      request,
+      clarifications: [],
+      question: "What time should it run?",
+    });
+    expect(createUserAutomation).not.toHaveBeenCalled();
+  });
+
+  it("appends the exact clarification to the original request and creates once clear", async () => {
+    const originalRequest = "Create a daily report";
+    const clarification = "At 9am on weekdays";
+    const planningRequest = `${originalRequest}\n\nClarification: ${clarification}`;
+
+    const result = await toolScheduleAutomation(
+      context({
+        args: { request: clarification },
+        scheduleUserMessage: clarification,
+        scheduleClarification: {
+          request: originalRequest,
+          clarifications: [],
+          question: "What time should it run?",
+        },
+      })
+    );
+
+    expect(planAutomation).toHaveBeenCalledWith(7, planningRequest, "Asia/Tokyo");
+    expect(createUserAutomation).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({
+        instructions: planningRequest,
+        scheduleTimezone: "Asia/Tokyo",
+      })
+    );
+    expect(result.ok).toBe(true);
+    expect(recordScheduleClarification).not.toHaveBeenCalled();
+  });
+
+  it("does not let pending clarification context bypass the exact latest-message guard", async () => {
+    const result = await toolScheduleAutomation(
+      context({
+        args: { request: "9am" },
+        scheduleClarification: {
+          request,
+          clarifications: [],
+          question: "What time should it run?",
+        },
+      })
+    );
+    expect(result.ok).toBe(false);
+    expect(planAutomation).not.toHaveBeenCalled();
+    expect(createUserAutomation).not.toHaveBeenCalled();
+  });
+
+  it("retains the original request when asking the user to resolve invalid timing", async () => {
+    planAutomation.mockResolvedValue({
+      ...basePlan,
+      scheduleCron: "not a cron",
+    });
+    const result = await toolScheduleAutomation(context());
+    expect(result.result).toContain("Do not ask them to restate the full request");
+    expect(recordScheduleClarification).toHaveBeenCalledWith(7, "chat-1", {
+      request,
+      clarifications: [],
+      question: "What schedule timing should I use?",
+    });
     expect(createUserAutomation).not.toHaveBeenCalled();
   });
 

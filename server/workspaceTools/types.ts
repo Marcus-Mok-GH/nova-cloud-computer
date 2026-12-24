@@ -4,6 +4,7 @@ import type {
   AgentChatRunOptions,
   WorkspaceToolActivity,
 } from "../workspace/workspaceAgentTypes";
+import type { ScheduleClarificationState } from "../schedulingClarification";
 import type { ExaCitation } from "../exa";
 import type { DesktopCapture } from "../desktopBrowser";
 import type { SandboxOp } from "../sandboxWorkspace";
@@ -104,6 +105,8 @@ export type ToolCtx = {
   agentChat?: AgentChatRunOptions;
   /** Exact latest web-chat user message; scheduling rejects any mismatch. */
   scheduleUserMessage?: string;
+  /** Pending prior request, available only for its immediate clarification reply. */
+  scheduleClarification?: ScheduleClarificationState;
   /** Browser-provided IANA timezone, validated by the scheduling tool. */
   scheduleTimezone?: string;
   /** Ephemeral decoded session token for Heartbeat user association; never queued. */

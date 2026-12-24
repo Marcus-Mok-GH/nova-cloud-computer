@@ -33,6 +33,11 @@ describe("schedule_automation executor routing", () => {
         userMessage: request,
         timezone: "Asia/Tokyo",
         sessionToken: "ephemeral-session",
+        clarification: {
+          request: "Create a report",
+          clarifications: [],
+          question: "When should it run?",
+        },
       }
     );
 
@@ -43,6 +48,11 @@ describe("schedule_automation executor routing", () => {
         args: { request },
         channel: "web",
         scheduleUserMessage: request,
+        scheduleClarification: {
+          request: "Create a report",
+          clarifications: [],
+          question: "When should it run?",
+        },
         scheduleTimezone: "Asia/Tokyo",
         scheduleSessionToken: "ephemeral-session",
       })

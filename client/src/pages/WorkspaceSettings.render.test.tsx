@@ -47,10 +47,10 @@ describe("Workspace settings page", () => {
   it("renders workspace rules and the Telegram connection, without the automations that moved to their own page", () => {
     const markup = renderToStaticMarkup(<WorkspaceSettings />);
     expect(markup).toContain('role="tablist"');
-    // The tab bar wraps so every tab stays visible instead of scrolling
-    // off-screen.
-    expect(markup).toMatch(/role="tablist"[^>]*flex flex-wrap/);
-    expect(markup).not.toMatch(/role="tablist"[^>]*overflow-x-auto/);
+    // The tab bar scrolls sideways so every tab stays reachable instead of
+    // wrapping to a second row.
+    expect(markup).toMatch(/role="tablist"[^>]*overflow-x-auto/);
+    expect(markup).not.toMatch(/role="tablist"[^>]*flex-wrap/);
     expect(markup).toContain("General");
     expect(markup).toContain("AI provider (BYOK)");
     expect(markup).toContain("Connections");

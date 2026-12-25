@@ -52,6 +52,9 @@ describe("Automations page", () => {
     expect(markup).toContain("What should Nova do?");
     expect(markup).toContain("<textarea");
     expect(markup).toContain("Create automation</button>");
+    // The manual editor is offered beside the list, for users who would
+    // rather pick a time and timezone than describe them.
+    expect(markup).toContain("Create manually");
   });
 
   it("offers ready-made requests while the composer is empty", () => {

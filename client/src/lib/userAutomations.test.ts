@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AutomationRequestError,
   automationRuntime,
+  createUserAutomationManual,
   deleteUserAutomation,
   fetchUserAutomations,
   frequencyLabelKey,
   orderAutomations,
+  planUserAutomationEdit,
   setUserAutomationEnabled,
+  updateUserAutomation,
   runFreshness,
   summarizeAutomations,
   type UserAutomation,
@@ -221,5 +224,88 @@ describe("the /api/user-automations client", () => {
     await expect(deleteUserAutomation(3)).rejects.toThrow(
       "Could not delete that automation."
     );
+  });
+
+  it("posts a manual creation to the collection URL", async () => {
+    const fetchMock = respond(201, automation());
+    await createUserAutomationManual({
+      name: "Morning brief",
+      instructions: "List today's work.",
+      frequency: "weekdays",
+      time: "08:00",
+      scheduleTimezone: "Asia/Tokyo",
+      enabled: true,
+    });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("/api/user-automations");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      name: "Morning brief",
+      time: "08:00",
+      scheduleTimezone: "Asia/Tokyo",
+      enabled: true,
+    });
+  });
+
+  it("patches structured schedule fields to the row's own URL", async () => {
+    const fetchMock = respond(200, automation());
+    await updateUserAutomation(42, {
+      frequency: "weekly",
+      time: "17:00",
+      weekdays: [5],
+      scheduleTimezone: "Asia/Tokyo",
+      expectedUpdatedAt: "2026-12-25T00:00:00.000Z",
+    });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("/api/user-automations/42");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(String(init.body))).toEqual({
+      frequency: "weekly",
+      time: "17:00",
+      weekdays: [5],
+      scheduleTimezone: "Asia/Tokyo",
+      expectedUpdatedAt: "2026-12-25T00:00:00.000Z",
+    });
+  });
+
+  it("asks the edit planner without writing anything", async () => {
+    const fetchMock = respond(200, {
+      edited: true,
+      plan: { name: "Evening report", scheduleCron: "0 0 18 * * 1-5" },
+      currentUpdatedAt: "2026-12-25T00:00:00.000Z",
+    });
+    const result = await planUserAutomationEdit(
+      7,
+      "Move to 6 PM",
+      "Asia/Tokyo"
+    );
+    expect(result.edited).toBe(true);
+    expect(result.plan?.scheduleCron).toBe("0 0 18 * * 1-5");
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("/api/user-automations/7/edit-plan");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      prompt: "Move to 6 PM",
+      timezone: "Asia/Tokyo",
+    });
+  });
+
+  it("reads a clarification result as not-edited, not as an error", async () => {
+    respond(200, { edited: false, clarification: "Which timezone?" });
+    await expect(
+      planUserAutomationEdit(7, "Move it later", "UTC")
+    ).resolves.toMatchObject({
+      edited: false,
+      clarification: "Which timezone?",
+    });
   });
 });

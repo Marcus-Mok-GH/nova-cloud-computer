@@ -8,13 +8,15 @@
  */
 import React, { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Pause, Zap } from "lucide-react";
+import { AlertTriangle, Pause, Plus, Zap } from "lucide-react";
 import { toast } from "sonner";
 import DashboardLayout from "@/components/DashboardLayout";
 import AutomationComposer, {
   AUTOMATION_PROMPT_ID,
 } from "@/components/AutomationComposer";
 import AutomationList from "@/components/AutomationList";
+import AutomationEditor from "@/components/AutomationEditor";
+import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/contexts/LanguageContext";
 import {
   AutomationRequestError,
@@ -39,6 +41,13 @@ export default function Automations() {
   });
   /** The row just created, outlined until the eye has found it. */
   const [highlightId, setHighlightId] = useState<number | null>(null);
+  /**
+   * The manual editor's target: null automation means "create new", a row
+   * means "edit this one", and no target means the dialog is closed.
+   */
+  const [editorTarget, setEditorTarget] = useState<{
+    automation: UserAutomation | null;
+  } | null>(null);
 
   const rows = orderAutomations(automations.data ?? []);
   const summary = summarizeAutomations(automations.data ?? []);
@@ -160,30 +169,43 @@ export default function Automations() {
               <Zap className="size-4 text-primary" />
               {t("settings.automations.list.title")}
             </h2>
-            {summary.total > 0 && (
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
-                  <span className="size-1.5 rounded-full bg-emerald-500" />
-                  {t("automations.summary.scheduled", {
-                    count: summary.scheduled,
-                  })}
-                </span>
-                {summary.paused > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-muted-foreground">
-                    <Pause className="size-3" />
-                    {t("automations.summary.paused", { count: summary.paused })}
-                  </span>
-                )}
-                {summary.failing > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
-                    <AlertTriangle className="size-3" />
-                    {t("automations.summary.failing", {
-                      count: summary.failing,
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => setEditorTarget({ automation: null })}
+              >
+                <Plus className="size-3.5" />
+                {t("automations.manual.create")}
+              </Button>
+              {summary.total > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                    {t("automations.summary.scheduled", {
+                      count: summary.scheduled,
                     })}
                   </span>
-                )}
-              </div>
-            )}
+                  {summary.paused > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-muted-foreground">
+                      <Pause className="size-3" />
+                      {t("automations.summary.paused", {
+                        count: summary.paused,
+                      })}
+                    </span>
+                  )}
+                  {summary.failing > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+                      <AlertTriangle className="size-3" />
+                      {t("automations.summary.failing", {
+                        count: summary.failing,
+                      })}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="mt-3">
@@ -207,10 +229,36 @@ export default function Automations() {
                 })
               }
               onDelete={automation => remove.mutate(automation.id)}
+              onEdit={automation => setEditorTarget({ automation })}
+              onApplied={writeRow}
               onCompose={focusComposer}
+              onCreateManual={() => setEditorTarget({ automation: null })}
             />
           </div>
         </section>
+
+        <AutomationEditor
+          automation={editorTarget?.automation ?? null}
+          open={editorTarget !== null}
+          onOpenChange={open => {
+            if (!open) setEditorTarget(null);
+          }}
+          onSaved={saved => {
+            queryClient.setQueryData<UserAutomation[]>(
+              AUTOMATIONS_QUERY_KEY,
+              current => {
+                const rowsNow = current ?? [];
+                return rowsNow.some(row => row.id === saved.id)
+                  ? rowsNow.map(row =>
+                      row.id === saved.id ? { ...row, ...saved } : row
+                    )
+                  : [...rowsNow, saved];
+              }
+            );
+            setHighlightId(saved.id);
+            refresh();
+          }}
+        />
       </section>
     </DashboardLayout>
   );

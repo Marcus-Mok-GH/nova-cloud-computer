@@ -8,6 +8,13 @@
  * without a server or a browser.
  */
 import type { TranslationKey } from "@/i18n";
+import {
+  listTimezones,
+  localTimezone,
+  type AutomationFrequency,
+} from "@shared/automationSchedule";
+
+export { localTimezone, listTimezones, type AutomationFrequency };
 
 export type UserAutomationFrequency =
   | "hourly"
@@ -65,6 +72,8 @@ export type AutomationPlanResult = {
   plan?: AutomationPlan;
   /** The one question Nova needs answered before it can schedule the job. */
   clarification?: string;
+  /** The compiler marked the job as needing approval; nothing was scheduled. */
+  blocked?: boolean;
 };
 
 const FREQUENCY_KEYS: Record<string, TranslationKey> = {
@@ -225,6 +234,104 @@ export async function planUserAutomation(input: {
     .json()
     .catch(() => ({}))) as AutomationPlanResult;
   return { ...data, created: Boolean(data.created) };
+}
+
+/**
+ * The fields a manual save or an applied AI edit can change. Schedule fields
+ * are structured (frequency/time/weekdays/timezone) or a raw cron for the
+ * advanced editor; the server rebuilds and validates the expression either
+ * way, and stamps wall-clock semantics when any schedule field is present.
+ */
+export type UserAutomationPatch = {
+  name?: string;
+  instructions?: string;
+  frequency?: string;
+  /** "HH:MM" 24-hour wall-clock time in `scheduleTimezone`. */
+  time?: string;
+  /** Weekday numbers 0 (Sun) – 6 (Sat) for weekly/custom schedules. */
+  weekdays?: number[];
+  /** Raw six-field cron, interpreted in `scheduleTimezone`. */
+  customCron?: string;
+  scheduleCron?: string;
+  scheduleTimezone?: string;
+  executionPrompt?: string;
+  args?: Record<string, unknown>;
+  definition?: Record<string, unknown>;
+  enabled?: boolean;
+  /** The row's `updatedAt` when the editor opened it; a mismatch is a 409. */
+  expectedUpdatedAt?: string | null;
+};
+
+/** Creates an automation from the manual editor's structured fields. */
+export async function createUserAutomationManual(
+  input: UserAutomationPatch & { name: string; instructions: string }
+): Promise<UserAutomation> {
+  const response = await fetch("/api/user-automations", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok)
+    await throwResponseError(response, "Could not create that automation.");
+  return (await response.json()) as UserAutomation;
+}
+
+/** Saves a manual edit or an applied AI edit to one automation. */
+export async function updateUserAutomation(
+  id: number,
+  patch: UserAutomationPatch
+): Promise<UserAutomation> {
+  const response = await fetch(`/api/user-automations/${id}`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!response.ok)
+    await throwResponseError(response, "Could not update that automation.");
+  return (await response.json()) as UserAutomation;
+}
+
+export type AutomationEditPlanResult = {
+  edited: boolean;
+  plan?: AutomationPlan & {
+    instructions?: string;
+    frequency?: string;
+    executionPrompt?: string;
+    args?: Record<string, unknown>;
+    definition?: Record<string, unknown>;
+  };
+  /** The one question Nova needs answered before it can revise the job. */
+  clarification?: string;
+  /** The compiler marked the revision as needing approval; nothing was applied. */
+  blocked?: boolean;
+  /** The row's `updatedAt` when the plan was made, for the apply-time stale check. */
+  currentUpdatedAt?: string | null;
+};
+
+/**
+ * Compiles a natural-language change into a revised plan for one automation.
+ * Nothing is written: the caller previews `plan` against the current row and
+ * applies it with `updateUserAutomation` only after the user confirms.
+ */
+export async function planUserAutomationEdit(
+  id: number,
+  prompt: string,
+  timezone: string
+): Promise<AutomationEditPlanResult> {
+  const response = await fetch(`/api/user-automations/${id}/edit-plan`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt, timezone }),
+  });
+  if (!response.ok)
+    await throwResponseError(response, "Nova could not plan that change.");
+  const data = (await response
+    .json()
+    .catch(() => ({}))) as AutomationEditPlanResult;
+  return { ...data, edited: Boolean(data.edited) };
 }
 
 /** Pauses or resumes one automation; the schedule is re-anchored server-side. */

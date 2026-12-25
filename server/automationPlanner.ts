@@ -1,11 +1,22 @@
 import { z } from "zod";
 import { completeWithWorkspaceModel } from "./byokGateway";
 import { LONG_COMPLETION_TIMEOUT_MS } from "./aiGateway";
-import { isValidCron } from "./cron";
+import { isValidCron, isValidTimezone } from "@shared/cronSchedule";
+import {
+  buildScheduleCron,
+  deriveScheduleForm,
+} from "@shared/automationSchedule";
 
 export type PlannedAutomation = {
   name: string;
+  /**
+   * The complete plain-language description of the job, including when it
+   * runs. Stored as the row's instructions so an edit can show (and revise)
+   * the whole description rather than only the latest edit command.
+   */
+  instructions: string;
   frequency: "hourly" | "daily" | "weekdays" | "weekly" | "custom";
+  /** Wall-clock cron fields in `scheduleTimezone`; the scheduler keeps local time across DST. */
   scheduleCron: string;
   scheduleTimezone: string;
   scheduleHuman: string;
@@ -28,24 +39,24 @@ function validCron(cron: string): boolean {
 }
 
 function validTimezone(timezone: string): boolean {
-  try {
-    Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
-    return true;
-  } catch {
-    return timezone === "UTC";
-  }
+  return isValidTimezone(timezone);
 }
 
-function sanitizePlan(
-  plan: PlannedAutomation,
-  userTimezone: string
-): PlannedAutomation {
-  const timezone = validTimezone(plan.scheduleTimezone)
-    ? plan.scheduleTimezone
-    : userTimezone;
-  const normalized = {
+function sanitizePlan(plan: PlannedAutomation): PlannedAutomation {
+  // The cron fields are wall-clock in scheduleTimezone, so an invalid zone
+  // cannot be papered over by substituting the user's zone (the old UTC
+  // contract could: the instant was already converted). Rejecting here
+  // feeds the retry loop a fresh attempt instead of a shifted schedule.
+  if (!validTimezone(plan.scheduleTimezone))
+    throw new AutomationPlanValidationError(
+      "Nova generated an invalid timezone. Please name the timezone explicitly and try again.",
+      "scheduleTimezone:invalid_timezone"
+    );
+  const timezone = plan.scheduleTimezone;
+  const normalized: PlannedAutomation = {
     ...plan,
     name: plan.name.trim().slice(0, 120),
+    instructions: (plan.instructions ?? "").trim().slice(0, 8000),
     scheduleTimezone: timezone,
     executionPrompt: plan.executionPrompt.trim().slice(0, 8000),
   };
@@ -73,8 +84,9 @@ const automationSystemPrompt = (userTimezone: string, now: string) =>
   [
     "You are Nova's automation compiler. Convert a user's natural-language recurring-job request into a safe, executable structured automation.",
     "Return ONLY the requested JSON object. Do not wrap it in markdown fences or add commentary.",
-    "The scheduler accepts exactly six cron fields: second minute hour day-of-month month day-of-week, in UTC. The first field MUST be 0. Never schedule more frequently than once per minute.",
-    `The user's IANA timezone is ${userTimezone}. Current UTC time is ${now}. Convert explicit local times into a UTC cron using this timezone. Store the original timezone too. If the request depends on daylight-saving changes, set definition.scheduleNote explaining that the current scheduler is UTC-based and set needsClarification=true if exact local wall-clock behavior cannot be represented safely.`,
+    "The scheduler accepts exactly six cron fields: second minute hour day-of-month month day-of-week. The first field MUST be 0. Never schedule more frequently than once per minute.",
+    `The user's IANA timezone is ${userTimezone}. Current UTC time is ${now}. The scheduler reads scheduleCron as wall-clock time in scheduleTimezone, so store the local time the user asked for (9 AM in Asia/Tokyo is hour 9) and store that timezone in scheduleTimezone. Do NOT convert the time to UTC: the scheduler keeps the same local wall-clock time across daylight-saving changes. If the user named another timezone, use that one as scheduleTimezone.`,
+    "instructions is a complete plain-language description of the whole job, including when it runs, written so the user can read it back later and recognize their automation.",
     "If the user did not provide a usable schedule, choose needsClarification=true and ask exactly one concise question about when it should run. Do not silently invent a schedule.",
     "If the requested task is destructive, irreversible, security-sensitive, asks for secrets, or requires an unavailable external integration, do not invent permissions or credentials. Mark the definition with requiresApproval=true and explain the limitation in definition.constraints.",
     "executionPrompt is the prompt that will be sent to Nova's LLM at every run. It must contain the user's intent, relevant args, explicit boundaries, and an instruction to report what it actually did rather than claim unavailable actions.",
@@ -85,6 +97,10 @@ const automationSystemPrompt = (userTimezone: string, now: string) =>
 const plannedAutomationSchema = z
   .object({
     name: z.string(),
+    // Optional on the wire: a model that omits it falls back to the user's
+    // own words (create) or the current instructions (edit) at apply time.
+    // The JSON schema below still requires it, so compliant models send it.
+    instructions: z.string().optional(),
     frequency: z.enum(["hourly", "daily", "weekdays", "weekly", "custom"]),
     scheduleCron: z.string(),
     scheduleTimezone: z.string(),
@@ -103,6 +119,7 @@ const plannedAutomationJsonSchema = {
   additionalProperties: false,
   required: [
     "name",
+    "instructions",
     "frequency",
     "scheduleCron",
     "scheduleTimezone",
@@ -116,6 +133,7 @@ const plannedAutomationJsonSchema = {
   ],
   properties: {
     name: { type: "string" },
+    instructions: { type: "string" },
     frequency: {
       type: "string",
       enum: ["hourly", "daily", "weekdays", "weekly", "custom"],
@@ -186,35 +204,31 @@ function parsePlan(raw: string): PlannedAutomation {
       summarizePlanSchemaIssues(result.error)
     );
   }
-  return result.data;
+  return { ...result.data, instructions: result.data.instructions ?? "" };
 }
 
-export async function planAutomation(
-  ownerId: number,
-  request: string,
-  userTimezone = "UTC"
-) {
-  const cleaned = request.trim();
-  if (cleaned.length < 3)
-    throw new Error("Tell Nova what you want the automation to do.");
-  if (cleaned.length > 8000)
+function assertUsableRequest(text: string, tooShort: string) {
+  if (text.length < 3) throw new Error(tooShort);
+  if (text.length > 8000)
     throw new Error(
       "That automation request is too long. Keep it under 8,000 characters."
     );
-  const now = new Date().toISOString();
-  const prompt = [
-    automationSystemPrompt(userTimezone, now),
-    "The output MUST conform to this JSON Schema exactly. Include every required property, use the specified types and enum values, and do not add any other top-level properties:",
-    JSON.stringify(plannedAutomationJsonSchema, null, 2),
-    `Convert this automation request into the requested JSON object.\n${cleaned}`,
-  ].join("\n");
+}
 
-  // The model returns free-form text. Instruct it to emit the plan as a single
-  // JSON object and retry only when parsing/sanitizing the returned plan fails,
-  // so model output quirks cannot break automation creation. Gateway failures
-  // (configuration, rate limit, unreachable) must propagate immediately: every
-  // attempt claims an inference allowance unit, so retrying them would silently
-  // burn up to three allowances for a single request.
+const planOutputContract =
+  "The output MUST conform to this JSON Schema exactly. Include every required property, use the specified types and enum values, and do not add any other top-level properties:";
+
+/**
+ * Runs one planner prompt to a sanitized plan. The model returns free-form
+ * text, so parsing/sanitizing failures retry (up to three attempts) while
+ * gateway failures (configuration, rate limit, unreachable) propagate
+ * immediately: every attempt claims an inference allowance unit, so
+ * retrying those would silently burn up to three allowances per request.
+ */
+async function completePlan(
+  ownerId: number,
+  prompt: string
+): Promise<PlannedAutomation> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     // The planner emits a full JSON plan in one non-streaming completion, so
@@ -235,7 +249,7 @@ export async function planAutomation(
           "empty_response"
         );
       }
-      return sanitizePlan(parsePlan(raw), userTimezone);
+      return sanitizePlan(parsePlan(raw));
     } catch (error) {
       lastError = error;
       const diagnostic =
@@ -253,4 +267,106 @@ export async function planAutomation(
       ? lastError.message
       : "Nova could not create the automation plan. Please try again."
   );
+}
+
+export async function planAutomation(
+  ownerId: number,
+  request: string,
+  userTimezone = "UTC"
+) {
+  const cleaned = request.trim();
+  assertUsableRequest(cleaned, "Tell Nova what you want the automation to do.");
+  const prompt = [
+    automationSystemPrompt(userTimezone, new Date().toISOString()),
+    planOutputContract,
+    JSON.stringify(plannedAutomationJsonSchema, null, 2),
+    `Convert this automation request into the requested JSON object.\n${cleaned}`,
+  ].join("\n");
+  return completePlan(ownerId, prompt);
+}
+
+/** The current automation as the edit planner may see it: no runtime bookkeeping. */
+export type ExistingAutomationForEdit = {
+  name: string;
+  instructions: string;
+  frequency: string;
+  scheduleCron: string;
+  scheduleTimezone: string;
+  executionPrompt: string;
+  args: Record<string, unknown>;
+  definition: Record<string, unknown>;
+};
+
+const automationEditSystemPrompt = (userTimezone: string, now: string) =>
+  [
+    automationSystemPrompt(userTimezone, now),
+    "You are now REVISING an existing automation, not creating a new one. Return the complete revised plan in the same JSON schema.",
+    "Change only what the user's edit request asks for. Every field the edit does not touch - name, task, executionPrompt, args, and definition constraints - must carry over from the current automation faithfully, copied rather than rewritten in new words.",
+    "instructions must be the complete revised plain-language description of the whole job with the change folded in (never just the edit command, and never a before/after explanation). executionPrompt likewise is the complete revised prompt.",
+    "Keep the current scheduleTimezone unless the edit asks to change the timezone or names a different one. scheduleHuman must describe the revised schedule, naming the timezone when it is not the user's.",
+    "If the edit request is ambiguous about what should change, choose needsClarification=true and ask exactly one concise question. Do not guess at a destructive or irreversible change.",
+  ].join("\n");
+
+/**
+ * Compiles a natural-language edit ("move it to weekday evenings", "also
+ * check the backup folder") into a revised plan for an existing automation.
+ * Nothing is written here: the caller previews the plan against the current
+ * row and applies it only after the user confirms, so a misread edit can
+ * never silently rewrite a live schedule.
+ */
+export async function planAutomationEdit(
+  ownerId: number,
+  existing: ExistingAutomationForEdit,
+  editRequest: string,
+  userTimezone = "UTC"
+) {
+  const cleaned = editRequest.trim();
+  assertUsableRequest(cleaned, "Tell Nova what change you want to make.");
+  const definitionForPlanner = { ...existing.definition };
+  delete definitionForPlanner.runtime;
+  // A legacy row's cron is UTC fields. Present it to the planner already
+  // converted to the equivalent wall-clock fields in its own timezone, so
+  // preserving "the same time" is a copy, not arithmetic the model can
+  // misjudge. Advanced legacy expressions keep their raw cron plus a note.
+  const derived = deriveScheduleForm({
+    scheduleCron: existing.scheduleCron,
+    scheduleTimezone: existing.scheduleTimezone,
+    definition: existing.definition,
+  });
+  let currentCron = existing.scheduleCron;
+  let currentFrequency = existing.frequency;
+  if (!derived.advanced) {
+    try {
+      currentCron = buildScheduleCron(derived);
+      currentFrequency = derived.frequency;
+    } catch {
+      /* keep the stored reading below */
+    }
+  }
+  const current: Record<string, unknown> = {
+    name: existing.name,
+    instructions: existing.instructions,
+    frequency: currentFrequency,
+    scheduleCron: currentCron,
+    scheduleTimezone: existing.scheduleTimezone,
+    executionPrompt: existing.executionPrompt,
+    args: existing.args,
+    definition: definitionForPlanner,
+  };
+  const legacyNote =
+    derived.legacy && derived.advanced
+      ? "The current scheduleCron was stored as UTC fields and does not fit the preset shapes. In the revised plan, express the same fire times as wall-clock fields in scheduleTimezone (converting the time of day from UTC) unless the edit itself changes the time."
+      : "";
+  const prompt = [
+    automationEditSystemPrompt(userTimezone, new Date().toISOString()),
+    planOutputContract,
+    JSON.stringify(plannedAutomationJsonSchema, null, 2),
+    "Current automation (JSON):",
+    JSON.stringify(current, null, 2),
+    legacyNote,
+    `Apply this edit to the current automation and return the complete revised plan as the requested JSON object.\n${cleaned}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return completePlan(ownerId, prompt);
 }

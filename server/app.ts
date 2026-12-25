@@ -10,9 +10,10 @@ import { appRouter } from "./routers";
 import { createContext } from "./_core/context";
 import { sdk } from "./_core/sdk";
 import { runAutomationById } from "./automations";
-import { getUserAutomation, createUserAutomation, deleteUserAutomation, listUserAutomations, runUserAutomationById, updateUserAutomation, USER_AUTOMATION_CRONS } from "./userAutomations";
+import { getUserAutomation, createUserAutomation, deleteUserAutomation, listUserAutomations, runUserAutomationById, updateUserAutomation, USER_AUTOMATION_CRONS, withPreservedRuntime, withPreservedScheduleSemantics } from "./userAutomations";
+import { buildScheduleCron, deriveScheduleForm, withWallClockSchedule, type AutomationFrequency } from "@shared/automationSchedule";
 import { dispatchDueAutomations } from "./scheduler";
-import { isValidCron } from "./cron";
+import { isValidCron, isValidTimezone } from "./cron";
 import { automationPlannerRouter } from "./automationPlannerRoute";
 import { findWorkspaceOwnerByTelegramLinkCode, findWorkspaceOwnerByTelegramToken, getTelegramCredentialsForUser, deleteChatForUser, listChatsForUser, listMessagelessChatsForUser, updateTelegramChatForUser, createChatForUser, createWorkspaceFileForUser, isUserBanned, cancelActiveAgentVmRunsForUser, requestAgentStopForUser, claimTelegramUpdate, claimAgentRunContinuation, claimRunningProcess, enqueueInferenceQueueItem, getInferenceQueuePosition, cancelWaitingInferenceQueueItemsForUser, activatePriorityWindowForUser } from "./db";
 import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";
@@ -255,8 +256,226 @@ app.post("/api/support/stream", async (req: express.Request, res: express.Respon
 });
 
 app.get("/api/user-automations", async (req, res) => { try { const user = await authenticatedUser(req, res); if (!user) return; return res.json(await listUserAutomations(user.id)); } catch (error) { console.error("User automation list failed", error); return res.status(500).json({ error: "Could not load automations." }); } });
-app.post("/api/user-automations", async (req, res) => { try { const user = await authenticatedUser(req, res); if (!user) return; const { name, instructions, frequency = "daily" } = req.body ?? {}; if (typeof name !== "string" || name.trim().length < 1 || name.trim().length > 120) return res.status(400).json({ error: "Give the automation a name." }); if (typeof instructions !== "string" || instructions.trim().length < 3 || instructions.trim().length > 8000) return res.status(400).json({ error: "Describe what the automation should do." }); if (!(frequency in USER_AUTOMATION_CRONS)) return res.status(400).json({ error: "Invalid automation schedule." }); return res.status(201).json(await createUserAutomation(user.id, { name: name.trim(), instructions: instructions.trim(), frequency: frequency as any, scheduleCron: USER_AUTOMATION_CRONS[frequency as keyof typeof USER_AUTOMATION_CRONS], scheduleTimezone: "UTC", executionPrompt: instructions.trim(), args: {}, definition: {} })); } catch (error) { console.error("User automation create failed", error); return res.status(500).json({ error: "Could not create automation." }); } });
-app.patch("/api/user-automations/:id", async (req, res) => { try { const user = await authenticatedUser(req, res); if (!user) return; const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid automation." }); const existing = await getUserAutomation(user.id, id); if (!existing) return res.status(404).json({ error: "Automation not found." }); const body = req.body ?? {}; const frequency = body.frequency === undefined ? undefined : String(body.frequency); if (frequency !== undefined && !(frequency in USER_AUTOMATION_CRONS) && frequency !== "custom") return res.status(400).json({ error: "Invalid automation schedule." }); const nextEnabled = body.enabled === undefined ? existing.enabled : Boolean(body.enabled); const nextCron = typeof body.scheduleCron === "string" ? body.scheduleCron : existing.scheduleCron; if (nextEnabled && !isValidCron(nextCron)) return res.status(400).json({ error: "This automation has an invalid schedule." }); const updated = await updateUserAutomation(user.id, id, { name: typeof body.name === "string" ? body.name.trim() : undefined, instructions: typeof body.instructions === "string" ? body.instructions.trim() : undefined, frequency: frequency as any, scheduleCron: nextCron, scheduleTimezone: typeof body.scheduleTimezone === "string" ? body.scheduleTimezone : undefined, executionPrompt: typeof body.executionPrompt === "string" ? body.executionPrompt.trim() : undefined, args: body.args && typeof body.args === "object" ? body.args : undefined, definition: body.definition && typeof body.definition === "object" ? body.definition : undefined, enabled: nextEnabled }); if (!updated) return res.status(404).json({ error: "Automation not found." }); return res.json(updated); } catch (error) { console.error("User automation update failed", error); return res.status(500).json({ error: error instanceof Error ? error.message : "Could not update automation." }); } });
+/**
+ * Creates an automation. Two shapes are accepted:
+ *  - Structured (the manual editor): frequency + time/weekdays (or a raw
+ *    customCron) + scheduleTimezone. The cron is built here, server-side,
+ *    and stamped wall-clock so the scheduler reads it in that timezone.
+ *  - Legacy preset: just a frequency, mapped to the historical UTC preset
+ *    crons exactly as before, for older API callers.
+ * With `enabled: true` the row is switched on in the same call; if that
+ * fails the half-created row is removed rather than left behind silently.
+ */
+app.post("/api/user-automations", async (req, res) => {
+  try {
+    const user = await authenticatedUser(req, res); if (!user) return;
+    const body = req.body ?? {};
+    const { name, instructions } = body;
+    if (typeof name !== "string" || name.trim().length < 1 || name.trim().length > 120) return res.status(400).json({ error: "Give the automation a name." });
+    if (typeof instructions !== "string" || instructions.trim().length < 3 || instructions.trim().length > 8000) return res.status(400).json({ error: "Describe what the automation should do." });
+    if (body.enabled !== undefined && typeof body.enabled !== "boolean") return res.status(400).json({ error: "Invalid automation." });
+    if (body.scheduleTimezone !== undefined && (typeof body.scheduleTimezone !== "string" || !isValidTimezone(body.scheduleTimezone.trim()))) return res.status(400).json({ error: "That timezone is not valid." });
+    const frequency = body.frequency === undefined ? "daily" : String(body.frequency);
+    if (!(frequency in USER_AUTOMATION_CRONS) && frequency !== "custom") return res.status(400).json({ error: "Invalid automation schedule." });
+    let executionPrompt = instructions.trim();
+    if (typeof body.executionPrompt === "string" && body.executionPrompt.trim().length > 0) {
+      if (body.executionPrompt.trim().length > 8000) return res.status(400).json({ error: "Describe what the automation should do." });
+      executionPrompt = body.executionPrompt.trim();
+    }
+    const timezone = typeof body.scheduleTimezone === "string" ? body.scheduleTimezone.trim() : "UTC";
+    let scheduleCron: string;
+    let definition: Record<string, unknown> = {};
+    const rawCron = typeof body.customCron === "string" && body.customCron.trim() ? body.customCron.trim()
+      : typeof body.scheduleCron === "string" && body.scheduleCron.trim() ? body.scheduleCron.trim() : null;
+    if (rawCron) {
+      if (!isValidCron(rawCron)) return res.status(400).json({ error: "That schedule is not valid." });
+      scheduleCron = rawCron;
+    } else if (body.time !== undefined || body.weekdays !== undefined || body.scheduleTimezone !== undefined) {
+      try {
+        scheduleCron = buildScheduleCron({
+          frequency: frequency as keyof typeof USER_AUTOMATION_CRONS | "custom",
+          time: body.time === undefined ? "09:00" : String(body.time),
+          weekdays: body.weekdays,
+        });
+      } catch (error) {
+        return res.status(400).json({ error: error instanceof Error ? error.message : "Invalid automation schedule." });
+      }
+    } else {
+      // Legacy preset path: frequency presets only, UTC semantics as stored
+      // by every caller that predates structured schedules.
+      if (!(frequency in USER_AUTOMATION_CRONS)) return res.status(400).json({ error: "Invalid automation schedule." });
+      scheduleCron = USER_AUTOMATION_CRONS[frequency as keyof typeof USER_AUTOMATION_CRONS];
+      const created = await createUserAutomation(user.id, { name: name.trim(), instructions: instructions.trim(), frequency: frequency as any, scheduleCron, scheduleTimezone: "UTC", executionPrompt, args: {}, definition });
+      if (body.enabled !== true) return res.status(201).json(created);
+      try {
+        const enabled = await updateUserAutomation(user.id, created.id, { enabled: true });
+        return res.status(201).json(enabled ?? created);
+      } catch (scheduleError) { await deleteUserAutomation(user.id, created.id).catch(() => {}); throw scheduleError; }
+    }
+    definition = withWallClockSchedule(definition);
+    const created = await createUserAutomation(user.id, { name: name.trim(), instructions: instructions.trim(), frequency: frequency as any, scheduleCron, scheduleTimezone: timezone, executionPrompt, args: {}, definition });
+    if (body.enabled !== true) return res.status(201).json(created);
+    try {
+      const enabled = await updateUserAutomation(user.id, created.id, { enabled: true });
+      return res.status(201).json(enabled ?? created);
+    } catch (scheduleError) { await deleteUserAutomation(user.id, created.id).catch(() => {}); throw scheduleError; }
+  } catch (error) { console.error("User automation create failed", error); return res.status(500).json({ error: "Could not create automation." }); }
+});
+
+/**
+ * Updates an automation: the manual editor's structured fields, a raw cron,
+ * an applied natural-language edit plan, or a plain pause/resume. Schedule
+ * fields are rebuilt server-side from the effective form (stored schedule
+ * overlaid with what was sent) and stamped wall-clock; a definition sent by
+ * the client always keeps the server's runtime block; and
+ * `expectedUpdatedAt` turns a stale editor into a 409 instead of a silent
+ * overwrite of a schedule that changed under it.
+ */
+app.patch("/api/user-automations/:id", async (req, res) => {
+  try {
+    const user = await authenticatedUser(req, res); if (!user) return;
+    const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid automation." });
+    const existing = await getUserAutomation(user.id, id); if (!existing) return res.status(404).json({ error: "Automation not found." });
+    const body = req.body ?? {};
+    const has = (key: string) => body[key] !== undefined;
+    const plainObject = (value: unknown): value is Record<string, unknown> =>
+      typeof value === "object" && value !== null && !Array.isArray(value);
+
+    let name: string | undefined;
+    if (has("name")) {
+      if (typeof body.name !== "string" || body.name.trim().length < 1 || body.name.trim().length > 120) return res.status(400).json({ error: "Give the automation a name." });
+      name = body.name.trim();
+    }
+    let instructions: string | undefined;
+    if (has("instructions")) {
+      if (typeof body.instructions !== "string" || body.instructions.trim().length < 3 || body.instructions.trim().length > 8000) return res.status(400).json({ error: "Describe what the automation should do." });
+      instructions = body.instructions.trim();
+    }
+    let executionPrompt: string | undefined;
+    if (has("executionPrompt")) {
+      if (typeof body.executionPrompt !== "string" || body.executionPrompt.trim().length < 1 || body.executionPrompt.trim().length > 8000) return res.status(400).json({ error: "Describe what the automation should do." });
+      executionPrompt = body.executionPrompt.trim();
+    }
+    if (has("enabled") && typeof body.enabled !== "boolean") return res.status(400).json({ error: "Invalid automation." });
+    let frequency: string | undefined;
+    if (has("frequency")) {
+      frequency = String(body.frequency);
+      if (!(frequency in USER_AUTOMATION_CRONS) && frequency !== "custom") return res.status(400).json({ error: "Invalid automation schedule." });
+    }
+    let scheduleTimezone: string | undefined;
+    if (has("scheduleTimezone")) {
+      if (typeof body.scheduleTimezone !== "string" || !isValidTimezone(body.scheduleTimezone.trim())) return res.status(400).json({ error: "That timezone is not valid." });
+      scheduleTimezone = body.scheduleTimezone.trim();
+    }
+    if (has("args") && !plainObject(body.args)) return res.status(400).json({ error: "Invalid automation." });
+    if (has("definition") && !plainObject(body.definition)) return res.status(400).json({ error: "Invalid automation." });
+    if (has("definition") && body.definition.requiresApproval === true) return res.status(422).json({ error: "Nova marked this automation as needing approval before it can run, so the change was not saved." });
+    // The stale check is enforced in the UPDATE predicate itself (see the
+    // updateUserAutomation call below), not by comparing here: two saves
+    // that both read the same version must not both pass and overwrite.
+    let expectedUpdatedAt: Date | undefined;
+    if (has("expectedUpdatedAt")) {
+      const parsed = typeof body.expectedUpdatedAt === "string" ? new Date(body.expectedUpdatedAt) : null;
+      if (!parsed || Number.isNaN(parsed.getTime())) return res.status(400).json({ error: "Invalid automation." });
+      expectedUpdatedAt = parsed;
+    }
+
+    const derived = deriveScheduleForm({ scheduleCron: existing.scheduleCron, scheduleTimezone: existing.scheduleTimezone, definition: existing.definition ?? {} });
+    const wantsSchedule = has("time") || has("weekdays") || has("customCron") || has("scheduleCron") || has("frequency") || has("scheduleTimezone");
+    let nextCron = existing.scheduleCron;
+    let keepLegacySemantics = false;
+    if (has("customCron") || has("scheduleCron")) {
+      const raw = has("customCron") ? body.customCron : body.scheduleCron;
+      if (typeof raw !== "string" || raw.trim().length < 1) return res.status(400).json({ error: "That schedule is not valid." });
+      nextCron = raw.trim();
+    } else if (has("time") || has("weekdays") || has("frequency")) {
+      // A partial preset edit on an advanced row would need fields derived
+      // from an expression the presets cannot read back — reject it. A
+      // complete replacement (frequency + time, plus weekdays where the
+      // frequency needs them) is fine: nothing is derived from the old
+      // expression, it is simply replaced.
+      const effectiveFrequency = frequency ?? derived.frequency;
+      const completePresetReplacement =
+        has("time") &&
+        has("frequency") &&
+        (effectiveFrequency === "weekly" || effectiveFrequency === "custom" ? has("weekdays") : true);
+      if (derived.advanced && !completePresetReplacement) return res.status(400).json({ error: "This schedule doesn't fit the presets above. Edit its cron expression directly instead." });
+      try {
+        nextCron = buildScheduleCron({
+          frequency: (frequency ?? derived.frequency) as AutomationFrequency,
+          time: has("time") ? String(body.time) : derived.time,
+          weekdays: has("weekdays") ? body.weekdays : derived.weekdays,
+        });
+      } catch (error) {
+        return res.status(400).json({ error: error instanceof Error ? error.message : "Invalid automation schedule." });
+      }
+    } else if (has("scheduleTimezone") && derived.legacy && derived.advanced) {
+      // Advanced legacy rows were never converted (the raw expression is
+      // shown as UTC), so a timezone-only change must not stamp the
+      // unchanged cron as wall-clock in the new zone: that would move every
+      // fire by the offset difference. Keep the row on UTC semantics with
+      // its stored zone label — only the label changes here.
+      keepLegacySemantics = true;
+    } else if (has("scheduleTimezone") && derived.legacy && !derived.advanced) {
+      // A timezone-only change on a legacy (UTC) row: preserve the fire
+      // instant by re-expressing the same UTC pattern in the new zone,
+      // rather than stamping the old UTC fields as wall-clock in the new
+      // zone, which would move every fire by the offset difference.
+      const converted = deriveScheduleForm({
+        scheduleCron: existing.scheduleCron,
+        scheduleTimezone,
+        definition: {},
+      });
+      if (!converted.advanced) {
+        try { nextCron = buildScheduleCron(converted); } catch { /* keep the stored cron */ }
+      }
+    }
+    const nextEnabled = has("enabled") ? body.enabled : existing.enabled;
+    if (nextEnabled && !isValidCron(nextCron)) return res.status(400).json({ error: "This automation has an invalid schedule." });
+
+    let definition: Record<string, unknown> | undefined;
+    if (has("definition")) definition = withPreservedRuntime(existing.definition ?? {}, body.definition);
+    // The wall-clock marker is server-owned schedule state: a save that is
+    // not a schedule edit (a definition-only patch) keeps the row's
+    // current reading instead of whichever definition the client sent.
+    // Saves carrying no definition write none at all, leaving the stored
+    // marker (and any concurrent runner runtime) untouched.
+    if (!wantsSchedule && definition !== undefined) definition = withPreservedScheduleSemantics(existing.definition ?? {}, definition);
+    // Stamping flips a legacy row from UTC to wall-clock reading. That is
+    // the point of a schedule edit - except when nothing about the schedule
+    // actually changed on a row whose expression the presets cannot
+    // represent: there the raw cron was not converted, so stamping would
+    // silently shift every fire by the timezone offset on what was meant
+    // to be a rename-class save. The timezone-only change on an advanced
+    // legacy row keeps legacy semantics for the same reason (see above).
+    const scheduleUnchangedReinterpretation =
+      derived.legacy &&
+      derived.advanced &&
+      nextCron === existing.scheduleCron &&
+      (scheduleTimezone ?? existing.scheduleTimezone) === existing.scheduleTimezone;
+    if (wantsSchedule && !keepLegacySemantics && !scheduleUnchangedReinterpretation) definition = withWallClockSchedule(definition ?? existing.definition ?? {});
+    const updated = await updateUserAutomation(user.id, id, {
+      name,
+      instructions,
+      frequency: frequency as any,
+      scheduleCron: wantsSchedule ? nextCron : undefined,
+      scheduleTimezone,
+      executionPrompt,
+      args: has("args") ? body.args : undefined,
+      definition,
+      enabled: has("enabled") ? body.enabled : undefined,
+    }, { expectedUpdatedAt });
+    // Zero rows matched: either the row vanished (404) or a concurrent save
+    // moved `updatedAt` after our read (409). The row was read moments ago
+    // and callers holding an expected version are editing an open draft,
+    // so a mismatch under an expected version is the stale case.
+    if (!updated) {
+      if (expectedUpdatedAt) return res.status(409).json({ error: "This automation changed since you opened it. Reload the list and try again." });
+      return res.status(404).json({ error: "Automation not found." });
+    }
+    return res.json(updated);
+  } catch (error) { console.error("User automation update failed", error); return res.status(500).json({ error: error instanceof Error ? error.message : "Could not update automation." }); }
+});
 app.delete("/api/user-automations/:id", async (req, res) => { try { const user = await authenticatedUser(req, res); if (!user) return; const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid automation." }); const existing = await getUserAutomation(user.id, id); if (!existing) return res.status(404).json({ error: "Automation not found." }); await deleteUserAutomation(user.id, id); return res.json({ success: true }); } catch (error) { console.error("User automation delete endpoint error", error); return res.status(500).json({ error: "Could not delete automation." }); } });
 /**
  * True when a platform cron (Vercel Cron Jobs / Schedules) reached this
@@ -320,9 +539,21 @@ app.post("/api/agent/schedule/run", async (req, res) => {
   const hasWorkspaceRow = Number.isInteger(automationId) && automationId > 0;
   if (!hasUserRow && !hasWorkspaceRow)
     return res.status(400).json({ error: "bad-payload" });
+  // Tick-dispatched user rows carry the occurrence the scan found due; the
+  // runner re-proves it against the row's current schedule before firing.
+  // Absent (operator replay) the run proceeds unconditionally.
+  const expectedNextFireAt =
+    typeof req.body?.nextFireAt === "string" && req.body.nextFireAt.length > 0
+      ? new Date(req.body.nextFireAt)
+      : undefined;
   res.status(202).json({ ok: true });
   const work: Promise<unknown> = hasUserRow
-    ? runUserAutomationById(userAutomationId)
+    ? runUserAutomationById(userAutomationId, new Date(), {
+        expectedNextFireAt:
+          expectedNextFireAt && !Number.isNaN(expectedNextFireAt.getTime())
+            ? expectedNextFireAt
+            : undefined,
+      })
     : runAutomationById(automationId);
   trackBackgroundWork(
     work.catch(error => console.error("[Scheduler] scheduled run failed", error))

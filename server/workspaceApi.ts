@@ -399,13 +399,20 @@ workspaceApiRouter.patch("/automations/:id", handle(async (req: Request, res: Re
     fail(res, 404, "That automation does not exist.", "not_found_error", "automation_not_found");
     return;
   }
+  // A frequency change here installs one of the preset UTC crons. If the
+  // row was created in the app with a wall-clock schedule, the marker must
+  // go with it - otherwise the preset would be read in the row's timezone
+  // and fire hours away from the preset time this API has always meant.
+  // Clear the marker atomically (a JSONB `-` key in the UPDATE) rather
+  // than writing back a definition snapshot: a runner that finishes
+  // between our read and this update must not lose its runtime block.
   const automation = await updateUserAutomation(ownerId, id, {
     ...body,
     scheduleCron:
       body.frequency !== undefined
         ? AUTOMATION_CRON_BY_FREQUENCY[body.frequency] ?? existing.scheduleCron
         : undefined,
-  });
+  }, { clearScheduleSemantics: body.frequency !== undefined });
   if (!automation) {
     fail(res, 404, "That automation does not exist.", "not_found_error", "automation_not_found");
     return;

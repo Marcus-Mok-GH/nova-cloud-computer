@@ -59,6 +59,7 @@ const {
   isAutomationDue,
   kickSchedulerTick,
   collectDueAutomations,
+  nextUserAutomationFireAfter,
   SCHEDULER_TICK_THROTTLE_MS,
 } = await import("./scheduler");
 
@@ -117,6 +118,35 @@ describe("isAutomationDue", () => {
   });
 });
 
+describe("nextUserAutomationFireAfter", () => {
+  const wallClockRow = {
+    scheduleCron: "0 0 9 * * *",
+    scheduleTimezone: "America/New_York",
+    definition: { scheduleSemantics: "wall-clock" },
+  };
+
+  it("reads a wall-clock row's cron in its timezone, across DST", () => {
+    // 09:00 EST on 2026-03-07 -> next fire is 09:00 EDT on 2026-03-08.
+    expect(
+      nextUserAutomationFireAfter(wallClockRow, new Date("2026-03-07T14:00:00.000Z"))
+    ).toEqual(new Date("2026-03-08T13:00:00.000Z"));
+  });
+
+  it("keeps a legacy row on the UTC reading its cron was stored under", () => {
+    const legacyRow = { ...wallClockRow, definition: {} };
+    expect(
+      nextUserAutomationFireAfter(legacyRow, new Date("2026-03-07T14:00:00.000Z"))
+    ).toEqual(new Date("2026-03-08T09:00:00.000Z"));
+  });
+
+  it("falls back to UTC for a wall-clock row with an unusable timezone label", () => {
+    const damaged = { ...wallClockRow, scheduleTimezone: "Not/A_Zone" };
+    expect(
+      nextUserAutomationFireAfter(damaged, new Date("2026-03-07T14:00:00.000Z"))
+    ).toEqual(new Date("2026-03-08T09:00:00.000Z"));
+  });
+});
+
 describe("collectDueAutomations", () => {
   it("returns only the enabled rows whose next fire has passed", async () => {
     const now = new Date("2026-08-18T09:30:00.000Z");
@@ -132,7 +162,7 @@ describe("collectDueAutomations", () => {
     ];
 
     await expect(collectDueAutomations(now)).resolves.toEqual([
-      { kind: "user", id: 1 },
+      { kind: "user", id: 1, nextFireAt: new Date("2026-08-18T09:00:00.000Z") },
       { kind: "workspace", id: 9 },
     ]);
   });
@@ -163,7 +193,11 @@ describe("dispatchDueAutomations", () => {
       due: 2,
       dispatched: 2,
     });
-    expect(hoisted.runUserAutomationById).toHaveBeenCalledWith(4);
+    expect(hoisted.runUserAutomationById).toHaveBeenCalledWith(
+      4,
+      expect.any(Date),
+      { expectedNextFireAt: new Date("2026-08-18T09:00:00.000Z") }
+    );
     expect(hoisted.runAutomationById).toHaveBeenCalledWith(9);
     expect(hoisted.postSignedSelfCall).not.toHaveBeenCalled();
   });
@@ -186,7 +220,9 @@ describe("dispatchDueAutomations", () => {
       expect.objectContaining({
         url: "https://nova.example/api/agent/schedule/run",
         secret: "test-secret",
-        body: '{"userAutomationId":4}',
+        // The run carries the occurrence the scan proved due, so the
+        // runner can re-prove it against the row's schedule at run time.
+        body: '{"userAutomationId":4,"nextFireAt":"2026-08-18T09:00:00.000Z"}',
       })
     );
     expect(hoisted.postSignedSelfCall).toHaveBeenCalledWith(

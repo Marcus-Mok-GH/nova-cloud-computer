@@ -1,3 +1,23 @@
+2026-12-24 - feat(models): GPT-6 Luna moves to the Plus tier
+
+The direct GPT-6 Luna catalogue model (`gpt-6-luna`) moves from the Pro
+tier to Plus in `shared/models.ts` (`DEFAULT_CHAT_MODELS`), mirroring the
+GPT-6.1 Terra move: a Plus plan (or Pro) now unlocks it under the shared
+`modelIsUnlocked` gating. Routing is unchanged - it still goes to Coarena
+under its upstream id `gpt-6-luna` (`COARENA_MODELS` in
+`server/aiGateway.ts`) - and the catalogue id is unchanged, so saved
+selections need no remapping. The free Nova Lite entry is a separate
+model whose Pollinations upstream (`openai/gpt-6-luna`) stays free.
+
+Files: shared/models.ts, shared/models.test.ts,
+docs/ai-gateway-contract.md, CHANGELOG.md.
+
+Tests: pnpm exec vitest run shared/models.test.ts
+server/aiGateway.client.test.ts server/chats.router.test.ts
+client/src/components/ModelNameDisclaimer.test.tsx
+client/src/components/PromptModelControls.render.test.tsx (91 passed),
+pnpm check.
+
 2026-12-24 - feat(models): the effort selector adapts to each model's route, and the gateway translates levels natively
 
 The deep-thinking effort a model is offered now follows what the route

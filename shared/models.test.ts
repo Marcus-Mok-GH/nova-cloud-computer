@@ -127,6 +127,13 @@ describe("shared model catalogue - effort options", () => {
     expect(model.upstreamModel).toBe("gpt-6-1-terra");
   });
 
+  it("moves GPT-6 Luna to the Plus tier (still through Coarena)", () => {
+    const model = getChatModelById("gpt-6-luna")!;
+    expect(model.label).toBe("GPT-6 Luna");
+    expect(model.tier).toBe("plus");
+    expect(model.upstreamModel).toBe("gpt-6-luna");
+  });
+
   it("replaces the Gemini slot with Coarena GPT-6.2 Sol", () => {
     const model = getChatModelById("gpt-6-2-sol")!;
     expect(model.label).toBe("GPT-6.2 Sol");

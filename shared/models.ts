@@ -236,7 +236,11 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     id: "gpt-6-luna",
     label: "GPT-6 Luna",
     description: "OpenAI's GPT-6 Luna - fast, strong coding and reasoning.",
-    tier: "pro",
+    // Moved down from Pro: a Plus plan (or Pro) now unlocks Luna. It still
+    // routes to Coarena (see COARENA_MODELS in server/aiGateway.ts); only
+    // the gating tier changed. Nova Lite above is a separate free entry
+    // whose Pollinations Luna upstream is unaffected.
+    tier: "plus",
     upstreamModel: "gpt-6-luna",
     efforts: NOVA_EFFORTS,
   },

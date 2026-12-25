@@ -142,7 +142,7 @@ def draw_env(c, t):
 
 
 def draw_auto(c, t):
-    c.header("Settings", "Automations")
+    c.header("Workspace", "Automations")
     # cycle ring: fills once per loop, with the run counter in the middle
     cx, cy, r = c.x0 + 96, c.y0 + 168, 48
     cycle = 4.5

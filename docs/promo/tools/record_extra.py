@@ -1,5 +1,5 @@
-"""Extra walkthrough takes: linger on Settings > Environment / Automations /
-API keys, and a slow scroll through the API docs page."""
+"""Extra walkthrough takes: linger on Settings > Environment, the Automations
+page, and Settings > API keys, then a slow scroll through the API docs page."""
 import json
 import os
 import time
@@ -55,7 +55,9 @@ with sync_playwright() as p:
         args=["--no-sandbox", "--disable-dev-shm-usage"],
     )
 
-    # --- X1: settings tour, lingering on the three elaborated tabs --------
+    # --- X1: one take lingering on the three elaborated sections ----------
+    # Environment and API keys are settings tabs; Automations is its own page
+    # in the main navigation, so the take leaves Settings for it and returns.
     c = ctx_seeded(browser, "x_takes_env")
     pg = c.new_page()
     pg.goto(BASE + "/app/settings", wait_until="domcontentloaded", timeout=90000)
@@ -64,11 +66,9 @@ with sync_playwright() as p:
     start_take()
 
     def click_tab(name):
-        tab = pg.get_by_role("tab", name=name)
-        if tab.count():
-            tab.first.click()
-        else:
-            pg.get_by_text(name, exact=True).first.click()
+        # Settings tabs only, matched by role. A text fallback would also match
+        # a sidebar entry of the same name and navigate away from Settings.
+        pg.get_by_role("tab", name=name, exact=True).first.click(timeout=10000)
         pg.wait_for_timeout(1800)
         dismiss_dialogs(pg)
 
@@ -79,13 +79,19 @@ with sync_playwright() as p:
         pg.wait_for_timeout(2000)
     mark("x1", "env_out")
 
-    click_tab("Automations")
+    pg.goto(BASE + "/app/automations", wait_until="domcontentloaded", timeout=90000)
+    pg.locator("main textarea").first.wait_for(timeout=15000)
+    pg.wait_for_timeout(1800)
+    dismiss_dialogs(pg)
+    pg.mouse.move(640, 360)     # over the page body, so the wheel scrolls it
     mark("x1", "auto_in")
     for i in range(9):          # ~18s hold
         pg.mouse.wheel(0, 120)
         pg.wait_for_timeout(2000)
     mark("x1", "auto_out")
 
+    # Deep-link the tab so the film does not flash Environment on the way back.
+    pg.goto(BASE + "/app/settings?tab=api", wait_until="domcontentloaded", timeout=90000)
     click_tab("API keys")
     mark("x1", "api_in")
     pg.wait_for_timeout(8000)

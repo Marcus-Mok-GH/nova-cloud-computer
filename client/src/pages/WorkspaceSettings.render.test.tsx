@@ -44,11 +44,11 @@ describe("Workspace settings page", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders workspace rules, Telegram connection, and natural-language automations", () => {
+  it("renders workspace rules and the Telegram connection, without the automations that moved to their own page", () => {
     const markup = renderToStaticMarkup(<WorkspaceSettings />);
     expect(markup).toContain('role="tablist"');
-    // The tab bar wraps so every tab — including Automations, which sits
-    // sixth of eight — stays visible instead of scrolling off-screen.
+    // The tab bar wraps so every tab stays visible instead of scrolling
+    // off-screen.
     expect(markup).toMatch(/role="tablist"[^>]*flex flex-wrap/);
     expect(markup).not.toMatch(/role="tablist"[^>]*overflow-x-auto/);
     expect(markup).toContain("General");
@@ -58,7 +58,10 @@ describe("Workspace settings page", () => {
     expect(markup).toContain("Connect over SSH");
     expect(markup).toContain("ssh user@your-host");
     expect(markup).toContain("OpenAI Codex");
-    expect(markup).toContain("Automations");
+    // Automations is a primary-navigation destination now, not a settings tab.
+    expect(markup).not.toContain("settings-tab-automations");
+    expect(markup).not.toContain("settings-panel-automations");
+    expect(markup).not.toContain("Automations</button>");
     expect(markup).toContain("API keys");
     expect(markup).toContain("Account</button>");
     expect(markup).toContain("Workspace rules");
@@ -90,7 +93,7 @@ describe("Workspace settings page", () => {
     expect(markup).not.toContain("Nova managed AI service");
     expect(markup).toContain("Add your own provider");
     expect(markup).toContain("Test connection");
-    expect(markup).toContain("Tell Nova what to automate");
+    expect(markup).not.toContain("Tell Nova what to automate");
     // The environment tab renders its saved variable NAMES only; the stored
     // value never reaches the browser (the agent sees names too).
     expect(markup).toContain("Environment</button>");
@@ -102,7 +105,6 @@ describe("Workspace settings page", () => {
     expect(markup).toContain("Connect Gmail");
     expect(markup).toContain("Vercel");
     expect(markup).toContain("Connect Vercel");
-    expect(markup).toContain("Enter");
     expect(markup).not.toContain("Open Telegram");
     expect(markup).not.toContain("provider-specific controls");
     expect(markup).not.toContain("provider-specific-api-key");

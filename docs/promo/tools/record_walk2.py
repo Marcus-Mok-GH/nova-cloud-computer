@@ -8,8 +8,27 @@ from playwright.sync_api import sync_playwright
 BASE = "https://nova-cloud-computer.vercel.app"
 WORK = "/home/marcus/.hermes/cache/scratch/nova-demo"
 
-TABS = ["General", "Personalisation", "AI provider (BYOK)", "Connections",
-        "Environment", "Automations", "API keys", "Account"]
+# Settings tab label -> the id the page accepts as `/app/settings?tab=<id>`.
+# Tabs are always found by label, never by position, so a tab that is added,
+# removed, or moved cannot shift every later capture onto the wrong section.
+SETTINGS_TABS = {
+    "General": "general",
+    "Personalisation": "personalisation",
+    "AI provider (BYOK)": "ai",
+    "Connections": "connections",
+    "Environment": "environment",
+    "API keys": "api",
+    "Account": "account",
+}
+
+# Automations is its own page in the main navigation, not a settings tab.
+AUTOMATIONS = "Automations"
+
+# The W7 tour in film order. It leaves Settings for the Automations page and
+# comes back for the remaining tabs; build_walk.py reads the marks and the
+# walk-w7-<name>.png stills under these same names.
+TOUR = ["General", "Personalisation", "AI provider (BYOK)", "Connections",
+        "Environment", AUTOMATIONS, "API keys", "Account"]
 
 marks = {}
 started = 0.0
@@ -31,6 +50,10 @@ def dismiss_dialogs(pg):
             return
         pg.keyboard.press("Escape")
         pg.wait_for_timeout(700)
+
+
+def open_settings_tab(pg, name):
+    pg.get_by_role("tab", name=name, exact=True).first.click(timeout=6000)
 
 
 def ctx(browser, take):
@@ -92,10 +115,22 @@ with sync_playwright() as p:
     dismiss_dialogs(pg)
     pg.wait_for_timeout(3500)
     start_take()
-    tabs = pg.locator('[role="tab"]')
-    for index, name in enumerate(TABS):
+    on_settings = True
+    for name in TOUR:
         try:
-            tabs.nth(index).click(timeout=6000)
+            if name == AUTOMATIONS:
+                on_settings = False
+                pg.goto(BASE + "/app/automations", wait_until="domcontentloaded", timeout=90000)
+                dismiss_dialogs(pg)
+            else:
+                if not on_settings:
+                    # Deep-link the tab so the film does not flash the tab
+                    # Settings last had open before cutting to this one.
+                    pg.goto(BASE + "/app/settings?tab=" + SETTINGS_TABS[name],
+                            wait_until="domcontentloaded", timeout=90000)
+                    dismiss_dialogs(pg)
+                    on_settings = True
+                open_settings_tab(pg, name)
             pg.wait_for_timeout(2600)
             mark("W7", name)
             safe = name.replace(" ", "_").replace("(", "").replace(")", "")
@@ -142,9 +177,8 @@ with sync_playwright() as p:
     pg.goto(BASE + "/app/settings", wait_until="domcontentloaded", timeout=90000)
     dismiss_dialogs(pg)
     pg.wait_for_timeout(3500)
-    tabs = pg.locator('[role="tab"]')
     try:
-        tabs.nth(3).click(timeout=6000)  # Connections
+        open_settings_tab(pg, "Connections")
         pg.wait_for_timeout(3000)
         start_take()
         mark("W10", "connections")

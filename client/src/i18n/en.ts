@@ -21,6 +21,8 @@ export const en = {
   "nav.agents.desc": "Your personal team of agents",
   "nav.skills": "Skills",
   "nav.skills.desc": "Reusable instructions Nova follows",
+  "nav.automations": "Automations",
+  "nav.automations.desc": "Scheduled work",
   "nav.deployments": "Deployments",
   "nav.deployments.desc": "Manage your deployed apps and services",
   "nav.billing": "Billing",
@@ -125,12 +127,11 @@ export const en = {
   "settings.tabs.ai": "AI provider (BYOK)",
   "settings.tabs.connections": "Connections",
   "settings.tabs.environment": "Environment",
-  "settings.tabs.automations": "Automations",
   "settings.tabs.api": "API keys",
   "settings.tabs.account": "Account",
   "settings.hero.eyebrow": "Your personal cloud",
   "settings.hero.title": "Preferences with a memory.",
-  "settings.hero.subtitle": "Give Nova the standing rules and recurring jobs that make your workspace feel like yours.",
+  "settings.hero.subtitle": "Give Nova the standing rules and preferences that make your workspace feel like yours.",
   "settings.loadError.title": "Settings could not load.",
   "settings.loadError.body": "Your saved preferences have not been changed. Check your connection and try again.",
 
@@ -354,7 +355,8 @@ export const en = {
   "settings.env.needBoth": "Every environment variable needs both a name and a value - or remove the empty row.",
   "settings.env.duplicate": "'{{name}}' is defined more than once - keep a single entry per name.",
 
-  // Settings: automations
+  // Automations page (its own destination in the primary navigation; the
+  // keys keep the settings.* prefix they had as a settings tab)
   "settings.automations.eyebrow": "Automations",
   "settings.automations.title": "Tell Nova what to automate",
   "settings.automations.body": "Describe the job naturally. Nova will turn it into a structured automation with a schedule, reusable arguments, an execution prompt, safety constraints, and a recurring background job.",

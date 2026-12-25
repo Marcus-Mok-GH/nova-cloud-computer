@@ -81,7 +81,7 @@ export default function UserAutomationsCard() {
 
   return <section className="rounded-2xl border bg-card p-5 text-card-foreground shadow-sm sm:p-7">
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-      <div><p className="text-[10px] font-bold uppercase tracking-[.14em] text-muted-foreground">{t("settings.automations.eyebrow")}</p><h2 className="mt-1 text-xl font-bold tracking-tight">{t("settings.automations.title")}</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{t("settings.automations.body")}</p></div>
+      <div><p className="text-[10px] font-bold uppercase tracking-[.14em] text-muted-foreground">{t("settings.automations.eyebrow")}</p><h1 className="mt-1 text-2xl font-extrabold tracking-tight">{t("settings.automations.title")}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{t("settings.automations.body")}</p></div>
       <div className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Zap size={22} /></div>
     </div>
     <div className="mt-6 rounded-2xl border bg-muted/20 p-5">

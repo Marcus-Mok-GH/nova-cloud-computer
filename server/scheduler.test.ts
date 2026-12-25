@@ -162,7 +162,7 @@ describe("collectDueAutomations", () => {
     ];
 
     await expect(collectDueAutomations(now)).resolves.toEqual([
-      { kind: "user", id: 1 },
+      { kind: "user", id: 1, nextFireAt: new Date("2026-08-18T09:00:00.000Z") },
       { kind: "workspace", id: 9 },
     ]);
   });
@@ -193,7 +193,11 @@ describe("dispatchDueAutomations", () => {
       due: 2,
       dispatched: 2,
     });
-    expect(hoisted.runUserAutomationById).toHaveBeenCalledWith(4);
+    expect(hoisted.runUserAutomationById).toHaveBeenCalledWith(
+      4,
+      expect.any(Date),
+      { expectedNextFireAt: new Date("2026-08-18T09:00:00.000Z") }
+    );
     expect(hoisted.runAutomationById).toHaveBeenCalledWith(9);
     expect(hoisted.postSignedSelfCall).not.toHaveBeenCalled();
   });
@@ -216,7 +220,9 @@ describe("dispatchDueAutomations", () => {
       expect.objectContaining({
         url: "https://nova.example/api/agent/schedule/run",
         secret: "test-secret",
-        body: '{"userAutomationId":4}',
+        // The run carries the occurrence the scan proved due, so the
+        // runner can re-prove it against the row's schedule at run time.
+        body: '{"userAutomationId":4,"nextFireAt":"2026-08-18T09:00:00.000Z"}',
       })
     );
     expect(hoisted.postSignedSelfCall).toHaveBeenCalledWith(

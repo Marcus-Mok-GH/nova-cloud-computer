@@ -10,7 +10,7 @@ import { appRouter } from "./routers";
 import { createContext } from "./_core/context";
 import { sdk } from "./_core/sdk";
 import { runAutomationById } from "./automations";
-import { getUserAutomation, createUserAutomation, deleteUserAutomation, listUserAutomations, runUserAutomationById, updateUserAutomation, USER_AUTOMATION_CRONS, withPreservedRuntime } from "./userAutomations";
+import { getUserAutomation, createUserAutomation, deleteUserAutomation, listUserAutomations, runUserAutomationById, updateUserAutomation, USER_AUTOMATION_CRONS, withPreservedRuntime, withPreservedScheduleSemantics } from "./userAutomations";
 import { buildScheduleCron, deriveScheduleForm, withWallClockSchedule, type AutomationFrequency } from "@shared/automationSchedule";
 import { dispatchDueAutomations } from "./scheduler";
 import { isValidCron, isValidTimezone } from "./cron";
@@ -370,21 +370,36 @@ app.patch("/api/user-automations/:id", async (req, res) => {
     if (has("args") && !plainObject(body.args)) return res.status(400).json({ error: "Invalid automation." });
     if (has("definition") && !plainObject(body.definition)) return res.status(400).json({ error: "Invalid automation." });
     if (has("definition") && body.definition.requiresApproval === true) return res.status(422).json({ error: "Nova marked this automation as needing approval before it can run, so the change was not saved." });
+    // The stale check is enforced in the UPDATE predicate itself (see the
+    // updateUserAutomation call below), not by comparing here: two saves
+    // that both read the same version must not both pass and overwrite.
+    let expectedUpdatedAt: Date | undefined;
     if (has("expectedUpdatedAt")) {
-      const expected = typeof body.expectedUpdatedAt === "string" ? new Date(body.expectedUpdatedAt).getTime() : NaN;
-      if (!Number.isFinite(expected)) return res.status(400).json({ error: "Invalid automation." });
-      if (existing.updatedAt && existing.updatedAt.getTime() !== expected) return res.status(409).json({ error: "This automation changed since you opened it. Reload the list and try again." });
+      const parsed = typeof body.expectedUpdatedAt === "string" ? new Date(body.expectedUpdatedAt) : null;
+      if (!parsed || Number.isNaN(parsed.getTime())) return res.status(400).json({ error: "Invalid automation." });
+      expectedUpdatedAt = parsed;
     }
 
     const derived = deriveScheduleForm({ scheduleCron: existing.scheduleCron, scheduleTimezone: existing.scheduleTimezone, definition: existing.definition ?? {} });
     const wantsSchedule = has("time") || has("weekdays") || has("customCron") || has("scheduleCron") || has("frequency") || has("scheduleTimezone");
     let nextCron = existing.scheduleCron;
+    let keepLegacySemantics = false;
     if (has("customCron") || has("scheduleCron")) {
       const raw = has("customCron") ? body.customCron : body.scheduleCron;
       if (typeof raw !== "string" || raw.trim().length < 1) return res.status(400).json({ error: "That schedule is not valid." });
       nextCron = raw.trim();
     } else if (has("time") || has("weekdays") || has("frequency")) {
-      if (derived.advanced) return res.status(400).json({ error: "This schedule doesn't fit the presets above. Edit its cron expression directly instead." });
+      // A partial preset edit on an advanced row would need fields derived
+      // from an expression the presets cannot read back — reject it. A
+      // complete replacement (frequency + time, plus weekdays where the
+      // frequency needs them) is fine: nothing is derived from the old
+      // expression, it is simply replaced.
+      const effectiveFrequency = frequency ?? derived.frequency;
+      const completePresetReplacement =
+        has("time") &&
+        has("frequency") &&
+        (effectiveFrequency === "weekly" || effectiveFrequency === "custom" ? has("weekdays") : true);
+      if (derived.advanced && !completePresetReplacement) return res.status(400).json({ error: "This schedule doesn't fit the presets above. Edit its cron expression directly instead." });
       try {
         nextCron = buildScheduleCron({
           frequency: (frequency ?? derived.frequency) as AutomationFrequency,
@@ -394,6 +409,13 @@ app.patch("/api/user-automations/:id", async (req, res) => {
       } catch (error) {
         return res.status(400).json({ error: error instanceof Error ? error.message : "Invalid automation schedule." });
       }
+    } else if (has("scheduleTimezone") && derived.legacy && derived.advanced) {
+      // Advanced legacy rows were never converted (the raw expression is
+      // shown as UTC), so a timezone-only change must not stamp the
+      // unchanged cron as wall-clock in the new zone: that would move every
+      // fire by the offset difference. Keep the row on UTC semantics with
+      // its stored zone label — only the label changes here.
+      keepLegacySemantics = true;
     } else if (has("scheduleTimezone") && derived.legacy && !derived.advanced) {
       // A timezone-only change on a legacy (UTC) row: preserve the fire
       // instant by re-expressing the same UTC pattern in the new zone,
@@ -413,18 +435,25 @@ app.patch("/api/user-automations/:id", async (req, res) => {
 
     let definition: Record<string, unknown> | undefined;
     if (has("definition")) definition = withPreservedRuntime(existing.definition ?? {}, body.definition);
+    // The wall-clock marker is server-owned schedule state: a save that is
+    // not a schedule edit (a definition-only patch) keeps the row's
+    // current reading instead of whichever definition the client sent.
+    // Saves carrying no definition write none at all, leaving the stored
+    // marker (and any concurrent runner runtime) untouched.
+    if (!wantsSchedule && definition !== undefined) definition = withPreservedScheduleSemantics(existing.definition ?? {}, definition);
     // Stamping flips a legacy row from UTC to wall-clock reading. That is
     // the point of a schedule edit - except when nothing about the schedule
     // actually changed on a row whose expression the presets cannot
     // represent: there the raw cron was not converted, so stamping would
     // silently shift every fire by the timezone offset on what was meant
-    // to be a rename-class save.
+    // to be a rename-class save. The timezone-only change on an advanced
+    // legacy row keeps legacy semantics for the same reason (see above).
     const scheduleUnchangedReinterpretation =
       derived.legacy &&
       derived.advanced &&
       nextCron === existing.scheduleCron &&
       (scheduleTimezone ?? existing.scheduleTimezone) === existing.scheduleTimezone;
-    if (wantsSchedule && !scheduleUnchangedReinterpretation) definition = withWallClockSchedule(definition ?? existing.definition ?? {});
+    if (wantsSchedule && !keepLegacySemantics && !scheduleUnchangedReinterpretation) definition = withWallClockSchedule(definition ?? existing.definition ?? {});
     const updated = await updateUserAutomation(user.id, id, {
       name,
       instructions,
@@ -435,8 +464,15 @@ app.patch("/api/user-automations/:id", async (req, res) => {
       args: has("args") ? body.args : undefined,
       definition,
       enabled: has("enabled") ? body.enabled : undefined,
-    });
-    if (!updated) return res.status(404).json({ error: "Automation not found." });
+    }, { expectedUpdatedAt });
+    // Zero rows matched: either the row vanished (404) or a concurrent save
+    // moved `updatedAt` after our read (409). The row was read moments ago
+    // and callers holding an expected version are editing an open draft,
+    // so a mismatch under an expected version is the stale case.
+    if (!updated) {
+      if (expectedUpdatedAt) return res.status(409).json({ error: "This automation changed since you opened it. Reload the list and try again." });
+      return res.status(404).json({ error: "Automation not found." });
+    }
     return res.json(updated);
   } catch (error) { console.error("User automation update failed", error); return res.status(500).json({ error: error instanceof Error ? error.message : "Could not update automation." }); }
 });
@@ -503,9 +539,21 @@ app.post("/api/agent/schedule/run", async (req, res) => {
   const hasWorkspaceRow = Number.isInteger(automationId) && automationId > 0;
   if (!hasUserRow && !hasWorkspaceRow)
     return res.status(400).json({ error: "bad-payload" });
+  // Tick-dispatched user rows carry the occurrence the scan found due; the
+  // runner re-proves it against the row's current schedule before firing.
+  // Absent (operator replay) the run proceeds unconditionally.
+  const expectedNextFireAt =
+    typeof req.body?.nextFireAt === "string" && req.body.nextFireAt.length > 0
+      ? new Date(req.body.nextFireAt)
+      : undefined;
   res.status(202).json({ ok: true });
   const work: Promise<unknown> = hasUserRow
-    ? runUserAutomationById(userAutomationId)
+    ? runUserAutomationById(userAutomationId, new Date(), {
+        expectedNextFireAt:
+          expectedNextFireAt && !Number.isNaN(expectedNextFireAt.getTime())
+            ? expectedNextFireAt
+            : undefined,
+      })
     : runAutomationById(automationId);
   trackBackgroundWork(
     work.catch(error => console.error("[Scheduler] scheduled run failed", error))

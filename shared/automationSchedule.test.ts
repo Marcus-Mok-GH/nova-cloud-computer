@@ -138,6 +138,40 @@ describe("deriveScheduleForm (wall-clock rows)", () => {
     });
   });
 
+  it("marks a weekday-restricted hourly expression advanced instead of widening it to every day", () => {
+    // The hourly preset rebuilds as every-hour-every-day; deriving it from
+    // `0 0 * * * 1-5` would add weekend runs on the next save.
+    const form = deriveScheduleForm({
+      scheduleCron: "0 0 * * * 1-5",
+      scheduleTimezone: "UTC",
+      definition: wallClock,
+    });
+    expect(form.advanced).toBe(true);
+    expect(form.customCron).toBe("0 0 * * * 1-5");
+  });
+
+  it("treats a full-range day-of-month plus restricted weekday as advanced, not weekly", () => {
+    // Under the evaluator's DOM-or-DOW rule, `1-31` restricted plus `1`
+    // restricted fires every day. Deriving weekly would rebuild to
+    // Mondays only and silently drop six of seven fires.
+    const form = deriveScheduleForm({
+      scheduleCron: "0 0 9 1-31 * 1",
+      scheduleTimezone: "UTC",
+      definition: wallClock,
+    });
+    expect(form.advanced).toBe(true);
+    expect(form.customCron).toBe("0 0 9 1-31 * 1");
+  });
+
+  it("still reads a full-range day-of-month with an unrestricted weekday as daily", () => {
+    const form = deriveScheduleForm({
+      scheduleCron: "0 0 9 1-31 * *",
+      scheduleTimezone: "UTC",
+      definition: wallClock,
+    });
+    expect(form).toMatchObject({ frequency: "daily", advanced: false });
+  });
+
   it("marks expressions the presets cannot represent as advanced, cron kept verbatim", () => {
     for (const cron of [
       "0 0 9 1 * *",

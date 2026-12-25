@@ -37,6 +37,12 @@ export const SCHEDULER_TICK_THROTTLE_MS = 30_000;
 export type DueAutomation = {
   kind: "user" | "workspace";
   id: number;
+  /**
+   * The occurrence the scan found due (user rows only), carried into the
+   * run so the runner can re-prove the row still owes exactly this fire
+   * under its current schedule before executing.
+   */
+  nextFireAt?: Date;
 };
 
 let lastOpportunisticTickAtMs = 0;
@@ -140,7 +146,7 @@ export async function collectDueAutomations(
       row.lastRunAt ?? row.createdAt
     );
     if (next !== null && next.getTime() <= now.getTime()) {
-      due.push({ kind: "user", id: row.id });
+      due.push({ kind: "user", id: row.id, nextFireAt: next });
     }
   }
 
@@ -166,7 +172,9 @@ export async function collectDueAutomations(
 async function runDueAutomationInline(item: DueAutomation): Promise<void> {
   if (item.kind === "user") {
     const { runUserAutomationById } = await import("./userAutomations");
-    await runUserAutomationById(item.id);
+    await runUserAutomationById(item.id, new Date(), {
+      expectedNextFireAt: item.nextFireAt,
+    });
     return;
   }
   const { runAutomationById } = await import("./automations");
@@ -202,10 +210,16 @@ async function dispatchDue(
   let dispatched = 0;
   for (const item of due) {
     // The run endpoint addresses the row by its own id, so the payload uses
-    // the field name its route parses.
+    // the field name its route parses. User rows also carry the occurrence
+    // the scan found due, so a schedule edited between scan and self-call
+    // is re-proved at run time instead of firing under the new schedule at
+    // the old schedule's moment.
     const body = JSON.stringify(
       item.kind === "user"
-        ? { userAutomationId: item.id }
+        ? {
+            userAutomationId: item.id,
+            nextFireAt: item.nextFireAt?.toISOString(),
+          }
         : { automationId: item.id }
     );
     const accepted = await postSignedSelfCall({

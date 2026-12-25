@@ -23,7 +23,6 @@ import {
   updateUserAutomation,
   deleteUserAutomation,
   USER_AUTOMATION_CRONS,
-  withPreservedRuntime,
 } from "./userAutomations";
 import { listSiteDeploymentRegistryForUser } from "./db/deployments";
 import { deleteWorkspaceSite } from "./siteDeploy";
@@ -404,21 +403,16 @@ workspaceApiRouter.patch("/automations/:id", handle(async (req: Request, res: Re
   // row was created in the app with a wall-clock schedule, the marker must
   // go with it - otherwise the preset would be read in the row's timezone
   // and fire hours away from the preset time this API has always meant.
-  // The runner's runtime block is preserved either way.
-  const presetDefinition = ((): Record<string, unknown> | undefined => {
-    if (body.frequency === undefined) return undefined;
-    const stripped = { ...(existing.definition ?? {}) };
-    delete stripped.scheduleSemantics;
-    return withPreservedRuntime(existing.definition ?? {}, stripped);
-  })();
+  // Clear the marker atomically (a JSONB `-` key in the UPDATE) rather
+  // than writing back a definition snapshot: a runner that finishes
+  // between our read and this update must not lose its runtime block.
   const automation = await updateUserAutomation(ownerId, id, {
     ...body,
     scheduleCron:
       body.frequency !== undefined
         ? AUTOMATION_CRON_BY_FREQUENCY[body.frequency] ?? existing.scheduleCron
         : undefined,
-    definition: presetDefinition,
-  });
+  }, { clearScheduleSemantics: body.frequency !== undefined });
   if (!automation) {
     fail(res, 404, "That automation does not exist.", "not_found_error", "automation_not_found");
     return;

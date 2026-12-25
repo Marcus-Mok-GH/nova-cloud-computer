@@ -173,6 +173,51 @@ describe("nextCronFireAfterInTimezone", () => {
     ).toEqual(new Date("2026-11-01T05:30:00.000Z"));
   });
 
+  it("fires a Berlin fall-back time at its first (CEST) occurrence", () => {
+    // 02:30 happens twice on 2026-10-25 in Berlin; the first is CEST
+    // (UTC+2) = 00:30Z. A single-offset guess can converge to the second
+    // occurrence (01:30Z) depending on which regime the guess starts in.
+    expect(
+      nextCronFireAfterInTimezone(
+        "0 30 2 * * *",
+        new Date("2026-10-24T12:00:00.000Z"),
+        "Europe/Berlin"
+      )
+    ).toEqual(new Date("2026-10-25T00:30:00.000Z"));
+  });
+
+  it("fires a Sydney fall-back time at its first (AEDT) occurrence", () => {
+    // DST ends 2026-04-05 in Sydney; 02:30 happens twice, first at
+    // UTC+11 = 2026-04-04T15:30Z.
+    expect(
+      nextCronFireAfterInTimezone(
+        "0 30 2 * * *",
+        new Date("2026-04-04T00:00:00.000Z"),
+        "Australia/Sydney"
+      )
+    ).toEqual(new Date("2026-04-04T15:30:00.000Z"));
+  });
+
+  it("finds the next minute for a per-minute schedule late in the local day", () => {
+    // 23:59:30 JST on 2026-08-17: the elapsed-candidate shortcut must not
+    // skip the coming midnight minute.
+    expect(
+      nextCronFireAfterInTimezone(
+        "0 * * * * *",
+        new Date("2026-08-17T14:59:30.000Z"),
+        "Asia/Tokyo"
+      )
+    ).toEqual(new Date("2026-08-17T15:00:00.000Z"));
+    // Mid-afternoon (14:00:30 JST): next fire is 14:01 JST.
+    expect(
+      nextCronFireAfterInTimezone(
+        "0 * * * * *",
+        new Date("2026-08-17T05:00:30.000Z"),
+        "Asia/Tokyo"
+      )
+    ).toEqual(new Date("2026-08-17T05:01:00.000Z"));
+  });
+
   it("matches weekdays in the zone's calendar, not UTC's", () => {
     // Monday 09:00 in Tokyo is Sunday 00:00 UTC.
     expect(
@@ -223,6 +268,25 @@ describe("zonedWallTimeToUtcMs", () => {
       zonedWallTimeToUtcMs(
         { year: 2026, month: 3, day: 8, hour: 2, minute: 30 },
         "America/New_York"
+      )
+    ).toBeNull();
+  });
+
+  it("returns the earliest instant for an ambiguous Berlin wall time", () => {
+    expect(
+      zonedWallTimeToUtcMs(
+        { year: 2026, month: 10, day: 25, hour: 2, minute: 30 },
+        "Europe/Berlin"
+      )
+    ).toBe(Date.UTC(2026, 9, 25, 0, 30));
+  });
+
+  it("returns null for a Berlin spring-forward gap time", () => {
+    // 02:30 does not exist on 2026-03-29 in Berlin (02:00 -> 03:00).
+    expect(
+      zonedWallTimeToUtcMs(
+        { year: 2026, month: 3, day: 29, hour: 2, minute: 30 },
+        "Europe/Berlin"
       )
     ).toBeNull();
   });

@@ -18,7 +18,23 @@ vi.mock("./db/core", () => ({ requireDb }));
 vi.mock("./agentRuns", () => ({ executeWebAgentRun }));
 vi.mock("./autonomousMission", () => ({ buildAutonomousMissionPrompt }));
 
-const { runUserAutomationById, updateUserAutomation, withPreservedRuntime } = await import("./userAutomations");
+const { runUserAutomationById, updateUserAutomation, withPreservedRuntime, withPreservedScheduleSemantics } = await import("./userAutomations");
+
+/** Flatten a drizzle SQL condition's chunks into its text/param values. */
+function flattenSqlValues(condition: unknown): unknown[] {
+  const out: unknown[] = [];
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    const chunks = (node as { queryChunks?: unknown[] }).queryChunks;
+    if (Array.isArray(chunks)) {
+      for (const chunk of chunks) walk(chunk);
+      return;
+    }
+    if ("value" in node) out.push((node as { value: unknown }).value);
+  };
+  walk(condition);
+  return out;
+}
 
 const now = new Date("2026-08-18T09:00:00.000Z");
 const previousRunAt = new Date("2026-08-17T09:00:00.000Z");
@@ -33,6 +49,7 @@ function fakeDb(
   claimResult: Array<{ id: number }>
 ) {
   const updates: UpdateRecord[] = [];
+  const wheres: unknown[] = [];
   const db = {
     select: vi.fn(() => ({
       from: vi.fn(() => ({
@@ -43,7 +60,8 @@ function fakeDb(
     })),
     update: vi.fn(() => ({
       set: vi.fn((set: Record<string, unknown>) => ({
-        where: vi.fn(() => {
+        where: vi.fn((condition: unknown) => {
+          wheres.push(condition);
           const record: UpdateRecord = { set, claimed: false };
           updates.push(record);
           const pending: Promise<unknown> = Promise.resolve(undefined);
@@ -57,7 +75,7 @@ function fakeDb(
     })),
   };
   requireDb.mockResolvedValue(db);
-  return { db, updates };
+  return { db, updates, wheres };
 }
 
 const baseRow = {
@@ -91,13 +109,23 @@ beforeEach(() => {
 
 describe("runUserAutomationById", () => {
   it("claims the occurrence before starting the mission", async () => {
-    const { updates } = fakeDb(baseRow, [{ id: 7 }]);
+    const { updates, wheres } = fakeDb(baseRow, [{ id: 7 }]);
 
     const result = await runUserAutomationById(7, now);
 
     expect(result).toMatchObject({ skipped: false, success: true });
     // The claim is the first write and consumes the occurrence up front.
-    expect(updates).toHaveLength(3);
+    // Then: runtime merge at start, runtime merge + clear error at finish,
+    // and the guarded anchor re-assert.
+    expect(updates).toHaveLength(4);
+    // The finish-time anchor write matches only while the anchor still
+    // holds this run's claim, so a mid-run edit's re-anchor survives.
+    expect(updates[3].set).toMatchObject({ lastRunAt: now });
+    const anchorValues = flattenSqlValues(wheres[3]);
+    expect(
+      anchorValues.some(value => value instanceof Date && value.getTime() === now.getTime())
+    ).toBe(true);
+    expect(anchorValues.map(String).join(" ")).toContain(" and ");
     expect(updates[0].claimed).toBe(true);
     expect(updates[0].set).toMatchObject({ lastRunAt: now });
     expect(executeWebAgentRun).toHaveBeenCalledTimes(1);
@@ -159,6 +187,46 @@ describe("runUserAutomationById", () => {
       expect.objectContaining({ previousRunAt })
     );
   });
+
+  it("runs when the row still owes the occurrence the tick proved due", async () => {
+    // baseRow is daily 09:00 UTC anchored at 2026-08-17T09:00Z, so the
+    // occurrence due at `now` is 2026-08-18T09:00Z.
+    const { updates } = fakeDb(baseRow, [{ id: 7 }]);
+    const result = await runUserAutomationById(7, now, {
+      expectedNextFireAt: new Date("2026-08-18T09:00:00.000Z"),
+    });
+    expect(result).toMatchObject({ skipped: false, success: true });
+    expect(updates[0].claimed).toBe(true);
+  });
+
+  it("skips when the schedule moved after the tick proved the row due", async () => {
+    // The scan handed off an 18:00 occurrence, but the row as read now
+    // (edited/rescheduled in between) next fires at 09:00 - running would
+    // execute the new schedule at the old schedule's moment.
+    const { updates } = fakeDb(baseRow, [{ id: 7 }]);
+    const result = await runUserAutomationById(7, now, {
+      expectedNextFireAt: new Date("2026-08-18T18:00:00.000Z"),
+    });
+    expect(result).toEqual({ skipped: true });
+    expect(updates).toHaveLength(0);
+    expect(executeWebAgentRun).not.toHaveBeenCalled();
+  });
+
+  it("writes runtime back as an atomic JSON merge, not a whole-definition snapshot", async () => {
+    // A snapshot write would clobber a concurrent edit's definition (its
+    // schedule-semantics stamp, its prompt edits) when this run finishes.
+    const { updates } = fakeDb(
+      { ...baseRow, definition: { scheduleSemantics: "wall-clock" } },
+      [{ id: 7 }]
+    );
+    await runUserAutomationById(7, now);
+    const definitionWrites = updates.filter(update => "definition" in update.set);
+    expect(definitionWrites.length).toBeGreaterThan(0);
+    for (const write of definitionWrites) {
+      const chunks = (write.set.definition as { queryChunks?: unknown }).queryChunks;
+      expect(Array.isArray(chunks)).toBe(true);
+    }
+  });
 });
 
 describe("updateUserAutomation re-anchoring", () => {
@@ -214,6 +282,77 @@ describe("updateUserAutomation re-anchoring", () => {
     await updateUserAutomation(3, 7, { scheduleTimezone: "UTC", name: "Renamed" });
     expect(updates[0].set).not.toHaveProperty("lastRunAt");
   });
+
+  it("re-anchors when the wall-clock marker is cleared under an identical cron", async () => {
+    // The workspace frequency update strips the marker while installing a
+    // preset cron that can equal the stored text. The interpretation
+    // flipped, so yesterday's anchor would read today's 09:00 occurrence
+    // as overdue and dispatch immediately.
+    const wallClockRow = { ...baseRow, definition: { scheduleSemantics: "wall-clock" } };
+    const { updates } = fakeDb(wallClockRow, [wallClockRow]);
+    await updateUserAutomation(
+      3,
+      7,
+      { frequency: "daily", scheduleCron: "0 0 9 * * *" },
+      { clearScheduleSemantics: true }
+    );
+    expect(updates[0].set).toHaveProperty("lastRunAt");
+    // The clear is an atomic JSONB key removal, not a definition snapshot.
+    const chunks = (updates[0].set.definition as { queryChunks?: unknown }).queryChunks;
+    expect(Array.isArray(chunks)).toBe(true);
+  });
+
+  it("re-anchors when a legacy row is stamped wall-clock with the same cron text", async () => {
+    // Stamping flips the reading from UTC to the stored zone; the instant
+    // changes even though neither cron nor zone text moved.
+    const { updates } = fakeDb(baseRow, [baseRow]);
+    await updateUserAutomation(3, 7, {
+      definition: { scheduleSemantics: "wall-clock" },
+    });
+    expect(updates[0].set).toHaveProperty("lastRunAt");
+  });
+
+  it("keeps the anchor when the schedule semantics are unchanged", async () => {
+    const wallClockRow = { ...baseRow, definition: { scheduleSemantics: "wall-clock" } };
+    const { updates } = fakeDb(wallClockRow, [wallClockRow]);
+    await updateUserAutomation(3, 7, {
+      definition: { scheduleSemantics: "wall-clock", note: "x" },
+    });
+    expect(updates[0].set).not.toHaveProperty("lastRunAt");
+  });
+
+  it("includes expectedUpdatedAt in the UPDATE predicate", async () => {
+    // Two saves anchored to the same version must not both land: the guard
+    // lives in the WHERE clause, not in a read-then-compare.
+    const expected = new Date("2026-08-18T08:00:00.000Z");
+    const { updates, wheres } = fakeDb(baseRow, [baseRow]);
+    await updateUserAutomation(
+      3,
+      7,
+      { name: "Renamed" },
+      { expectedUpdatedAt: expected }
+    );
+    expect(wheres).toHaveLength(1);
+    const values = flattenSqlValues(wheres[0]);
+    expect(
+      values.some(value => value instanceof Date && value.getTime() === expected.getTime())
+    ).toBe(true);
+    // The guard is conjoined with the id predicate, not a standalone check.
+    expect(values.map(String).join(" ")).toContain(" and ");
+    expect(updates[0].set).not.toHaveProperty("expectedUpdatedAt");
+  });
+
+  it("returns undefined when the version guard matches no row", async () => {
+    const { } = fakeDb(baseRow, []);
+    await expect(
+      updateUserAutomation(
+        3,
+        7,
+        { name: "Renamed" },
+        { expectedUpdatedAt: new Date("2026-08-18T08:00:00.000Z") }
+      )
+    ).resolves.toBeUndefined();
+  });
 });
 
 describe("withPreservedRuntime", () => {
@@ -232,5 +371,25 @@ describe("withPreservedRuntime", () => {
     expect(withPreservedRuntime({ intent: "x" }, { intent: "y" })).toEqual({ intent: "y" });
     expect(withPreservedRuntime(undefined, { intent: "y" })).toEqual({ intent: "y" });
     expect(withPreservedRuntime({ runtime: "nope" }, { intent: "y" })).toEqual({ intent: "y" });
+  });
+});
+
+describe("withPreservedScheduleSemantics", () => {
+  it("restores the wall-clock marker onto a definition sent without it", () => {
+    // A definition-only PATCH must not silently unstamp a wall-clock row
+    // and flip its unchanged cron back to the UTC reading.
+    const existing = { scheduleSemantics: "wall-clock", runtime: { chatId: "c1" } };
+    expect(withPreservedScheduleSemantics(existing, { intent: "x" })).toEqual({
+      intent: "x",
+      scheduleSemantics: "wall-clock",
+    });
+  });
+
+  it("leaves legacy rows untouched", () => {
+    expect(withPreservedScheduleSemantics({ intent: "x" }, { intent: "y" })).toEqual({ intent: "y" });
+    expect(withPreservedScheduleSemantics(undefined, { intent: "y" })).toEqual({ intent: "y" });
+    expect(
+      withPreservedScheduleSemantics({ scheduleSemantics: "utc" }, { intent: "y" })
+    ).toEqual({ intent: "y" });
   });
 });

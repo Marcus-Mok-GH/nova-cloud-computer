@@ -16,6 +16,7 @@ import {
   cronFieldValues,
   isValidCron,
   isValidTimezone,
+  parseCron,
   splitCronFields,
   utcToZonedParts,
 } from "./cronSchedule";
@@ -228,12 +229,28 @@ export function deriveScheduleForm(input: {
     ));
   }
 
+  // Two restrictions the value counts alone cannot see:
+  //  - Hourly with a weekday restriction (`0 0 * * * 1-5`): the hourly
+  //    preset rebuilds as every-hour-every-day and would add weekend runs.
+  //  - A restricted day-of-month together with a restricted day-of-week
+  //    (`0 0 9 1-31 * 1`): the evaluator's DOM-or-DOW rule fires on either,
+  //    so this is daily, not the weekly the counts suggest. parseCron
+  //    keeps a restricted field non-null even when it expands to every
+  //    value, which is exactly the distinction needed here. (After a
+  //    legacy conversion a full weekday set matches every day under the
+  //    AND reading too, so it does not count as restricted.)
+  const parsed = parseCron(input.scheduleCron);
+  const domRestricted = parsed !== null && parsed.daysOfMonth !== null;
+  const dowRestricted =
+    parsed !== null && parsed.daysOfWeek !== null && daysOfWeek.length < 7;
   const advanced =
     daysOfMonth.length !== FULL_DAYS_OF_MONTH ||
     months.length !== FULL_MONTHS ||
     hours.length > 24 ||
     minutes.length !== 1 ||
-    (hours.length !== 24 && hours.length !== 1);
+    (hours.length !== 24 && hours.length !== 1) ||
+    (hours.length === 24 && daysOfWeek.length !== 7) ||
+    (domRestricted && dowRestricted);
   if (advanced) {
     return {
       ...fallback,

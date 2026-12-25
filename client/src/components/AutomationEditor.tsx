@@ -13,7 +13,7 @@
  *    verbatim, so saving an unrelated field (a rename, a pause) can never
  *    silently rewrite part of the schedule the form cannot show.
  */
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -96,10 +96,18 @@ export function AutomationEditorForm({
   const [weekdays, setWeekdays] = useState<number[]>(
     initial?.weekdays?.length ? initial.weekdays : [1]
   );
+  // A pre-timezone-aware row whose expression the presets cannot represent
+  // keeps its stored UTC meaning: the raw cron is shown as UTC (never
+  // paired with a local zone it does not fire in) until the user replaces
+  // it with a preset schedule.
+  const legacyRawUtc = Boolean(automation && initial?.legacy && initial?.advanced);
   const [timezone, setTimezone] = useState(
-    automation?.scheduleTimezone && isValidTimezone(automation.scheduleTimezone)
-      ? automation.scheduleTimezone
-      : localTimezone()
+    legacyRawUtc
+      ? "UTC"
+      : automation?.scheduleTimezone &&
+          isValidTimezone(automation.scheduleTimezone)
+        ? automation.scheduleTimezone
+        : localTimezone()
   );
   const [enabled, setEnabled] = useState(
     automation ? automation.enabled : true
@@ -108,6 +116,7 @@ export function AutomationEditorForm({
   const [rawCron, setRawCron] = useState(
     initial?.customCron ?? automation?.scheduleCron ?? ""
   );
+  const [rawCronDirty, setRawCronDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const timezones = useMemo(
@@ -128,9 +137,25 @@ export function AutomationEditorForm({
     }
   }, [frequency, time, weekdays]);
 
+  // Whether the preset controls currently differ from how the row opened.
+  // Entering direct-cron mode syncs the expression from the presets only
+  // when they carry edits the stored expression doesn't know about;
+  // otherwise a row that opened in direct mode keeps its expression
+  // verbatim instead of being silently replaced by the fallback fields.
+  const presetDirty = !initial
+    ? true
+    : frequency !== initial.frequency ||
+      time !== initial.time ||
+      [...weekdays].sort((a, b) => a - b).join(",") !==
+        [...(initial.weekdays ?? [])].sort((a, b) => a - b).join(",");
+
   const toggleCronDirect = (next: boolean) => {
     setCronDirect(next);
-    if (next && !rawCron.trim()) setRawCron(builtCron ?? "0 0 9 * * *");
+    if (!next || rawCronDirty) return;
+    if (!initial?.advanced || presetDirty) {
+      if (builtCron) setRawCron(builtCron);
+      else if (!rawCron.trim()) setRawCron("0 0 9 * * *");
+    }
   };
 
   const toggleWeekday = (day: number) => {
@@ -147,7 +172,8 @@ export function AutomationEditorForm({
 
   /** One-line human reading of the form, shown under the timezone control. */
   const scheduleText = useMemo(() => {
-    if (cronDirect) return `${rawCron.trim() || "…"} · ${timezone}`;
+    if (cronDirect)
+      return `${rawCron.trim() || "…"} · ${legacyRawUtc ? "UTC" : timezone}`;
     const label = t(FREQUENCY_LABEL_KEYS[frequency]);
     if (frequency === "hourly")
       return `${label} · :${time.slice(3)} · ${timezone}`;
@@ -189,6 +215,10 @@ export function AutomationEditorForm({
         weekdays.length === 0
       ) {
         toast.error(t("automations.editor.error.weekday"));
+        return;
+      }
+      if (frequency === "weekly" && weekdays.length !== 1) {
+        toast.error(t("automations.editor.error.weekdayOne"));
         return;
       }
     }
@@ -241,7 +271,7 @@ export function AutomationEditorForm({
 
   return (
     <fieldset disabled={saving} className="space-y-4">
-      {initial?.legacy && automation && (
+      {initial?.legacy && !initial.advanced && automation && (
         <p
           className="rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3 text-xs leading-5 text-amber-800 dark:text-amber-200/90"
           data-testid="automation-editor-legacy-note"
@@ -251,7 +281,15 @@ export function AutomationEditorForm({
           })}
         </p>
       )}
-      {initial?.advanced && cronDirect && (
+      {legacyRawUtc && (
+        <p
+          className="rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-3 text-xs leading-5 text-amber-800 dark:text-amber-200/90"
+          data-testid="automation-editor-legacy-raw-note"
+        >
+          {t("automations.editor.legacyRawNote")}
+        </p>
+      )}
+      {initial?.advanced && cronDirect && !legacyRawUtc && (
         <p
           className="rounded-xl border border-border bg-muted/40 p-3 text-xs leading-5 text-muted-foreground"
           data-testid="automation-editor-advanced-note"
@@ -304,6 +342,12 @@ export function AutomationEditorForm({
               onClick={() => {
                 setFrequency(value);
                 setCronDirect(false);
+                // Weekly is exactly one day; normalize on entry so a
+                // Mon–Fri selection carried over from Daily/Weekdays
+                // doesn't leave the form unsaveable.
+                if (value === "weekly" && weekdays.length !== 1) {
+                  setWeekdays([weekdays[0] ?? 1]);
+                }
               }}
               className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
                 frequency === value && !cronDirect
@@ -401,13 +445,20 @@ export function AutomationEditorForm({
           <Input
             id={fieldId("cron")}
             value={rawCron}
-            onChange={event => setRawCron(event.target.value)}
+            onChange={event => {
+              setRawCron(event.target.value);
+              setRawCronDirty(true);
+            }}
             className="font-mono text-xs"
             autoComplete="off"
             spellCheck={false}
           />
           <p className="text-[11px] text-muted-foreground">
-            {t("automations.editor.advancedCronHint")}
+            {t(
+              legacyRawUtc
+                ? "automations.editor.legacyRawCronHint"
+                : "automations.editor.advancedCronHint"
+            )}
           </p>
           <div className="space-y-1.5">
             <Label htmlFor={fieldId("timezone-direct")}>
@@ -416,6 +467,7 @@ export function AutomationEditorForm({
             <select
               id={fieldId("timezone-direct")}
               value={timezone}
+              disabled={legacyRawUtc}
               onChange={event => setTimezone(event.target.value)}
               className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
             >
@@ -485,6 +537,15 @@ export default function AutomationEditor({
   onSaved,
 }: AutomationEditorProps) {
   const { t } = useTranslation();
+  // The form's identity for the draft currently on screen. A save that
+  // resolves after the user closed the dialog and opened another draft
+  // must still update the list, but must not close the new draft: only
+  // the session that started the save may close itself.
+  const activeSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeSessionRef.current = open ? String(automation?.id ?? "new") : null;
+  }, [open, automation?.id]);
+  const session = automation?.id ?? "new";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto">
@@ -498,11 +559,13 @@ export default function AutomationEditor({
         </DialogHeader>
         {open && (
           <AutomationEditorForm
-            key={automation?.id ?? "new"}
+            key={session}
             automation={automation}
             onSaved={saved => {
               onSaved(saved);
-              onOpenChange(false);
+              if (activeSessionRef.current === String(session)) {
+                onOpenChange(false);
+              }
             }}
             onCancel={() => onOpenChange(false)}
           />

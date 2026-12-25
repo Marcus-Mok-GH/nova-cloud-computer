@@ -52,7 +52,26 @@ function snippet(text: string): string {
     : trimmed;
 }
 
-type DiffRow = { labelKey: TranslationKey; before: string; after: string };
+/**
+ * One before/after line of the preview. Long texts render a clamped
+ * snippet plus a "show full text" toggle, so a change buried past the
+ * first 240 characters is still reviewable before Apply sends the full
+ * value.
+ */
+type DiffRow = {
+  labelKey: TranslationKey;
+  before: string;
+  after: string;
+  expandable?: boolean;
+};
+
+function formatParams(args: Record<string, unknown> | null | undefined): string {
+  try {
+    return JSON.stringify(args ?? {}, null, 2);
+  } catch {
+    return String(args ?? "");
+  }
+}
 
 export type AutomationAiEditProps = {
   automation: UserAutomation;
@@ -74,6 +93,22 @@ export default function AutomationAiEdit({
   const [clarification, setClarification] = useState("");
   const [blocked, setBlocked] = useState(false);
   const [result, setResult] = useState<AutomationEditPlanResult | null>(null);
+  const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(
+    new Set()
+  );
+  /**
+   * Snapshot of the row the plan was requested from. The server plans
+   * against the stored row and reports its `updatedAt`; if the displayed
+   * row has moved since (a background refresh, another tab), the preview
+   * must still compare against the version the plan was made from, and
+   * Apply stays guarded by that version, so the diff never understates
+   * what the save will change.
+   */
+  const [planBase, setPlanBase] = useState<UserAutomation | null>(null);
+  const base = planBase ?? automation;
+  const baseStale = Boolean(
+    result?.currentUpdatedAt && base.updatedAt !== result.currentUpdatedAt
+  );
 
   const plan = result?.plan;
   const busy = planning || applying;
@@ -92,6 +127,8 @@ export default function AutomationAiEdit({
     setClarification("");
     setBlocked(false);
     setResult(null);
+    setPlanBase(automation);
+    setExpandedRows(new Set());
     setPlanning(true);
     try {
       const next = await planUserAutomationEdit(
@@ -126,12 +163,12 @@ export default function AutomationAiEdit({
     }
   };
 
-  /** What the current row fires at, in its own timezone reading. */
+  /** What the row the plan was made from fires at, in its own timezone reading. */
   const currentScheduleText = () => {
     const form = deriveScheduleForm({
-      scheduleCron: automation.scheduleCron ?? "",
-      scheduleTimezone: automation.scheduleTimezone,
-      definition: automation.definition,
+      scheduleCron: base.scheduleCron ?? "",
+      scheduleTimezone: base.scheduleTimezone,
+      definition: base.definition,
     });
     const freqKey = {
       hourly: "settings.automations.frequency.hourly",
@@ -152,27 +189,27 @@ export default function AutomationAiEdit({
             .join(", ")}`
         : "";
     const when = form.advanced
-      ? (form.customCron ?? automation.scheduleCron ?? "")
+      ? (form.customCron ?? base.scheduleCron ?? "")
       : form.frequency === "hourly"
         ? `:${form.time.slice(3)}`
         : ` ${form.time}`;
-    return `${t(freqKey)}${when}${days} · ${automation.scheduleTimezone || "UTC"}`;
+    return `${t(freqKey)}${when}${days} · ${base.scheduleTimezone || "UTC"}`;
   };
 
   const diffRows = (): DiffRow[] => {
     if (!plan) return [];
     const rows: DiffRow[] = [];
-    if (plan.name && plan.name !== automation.name) {
+    if (plan.name && plan.name !== base.name) {
       rows.push({
         labelKey: "automations.aiEdit.changed.name",
-        before: automation.name,
+        before: base.name,
         after: plan.name,
       });
     }
     const scheduleChanged =
-      plan.scheduleCron !== automation.scheduleCron ||
-      plan.scheduleTimezone !== automation.scheduleTimezone ||
-      plan.frequency !== automation.frequency;
+      plan.scheduleCron !== base.scheduleCron ||
+      plan.scheduleTimezone !== base.scheduleTimezone ||
+      plan.frequency !== base.frequency;
     if (scheduleChanged) {
       rows.push({
         labelKey: "automations.aiEdit.changed.schedule",
@@ -181,44 +218,79 @@ export default function AutomationAiEdit({
           `${plan.scheduleHuman || plan.scheduleCron || ""} · ${plan.scheduleTimezone || ""}`.trim(),
       });
     }
-    if (plan.instructions && plan.instructions !== automation.instructions) {
+    if (plan.instructions && plan.instructions !== base.instructions) {
       rows.push({
         labelKey: "automations.aiEdit.changed.instructions",
-        before: snippet(automation.instructions),
-        after: snippet(plan.instructions),
+        before: base.instructions,
+        after: plan.instructions,
+        expandable: true,
       });
     }
-    const promptChanged =
-      (plan.executionPrompt &&
-        plan.executionPrompt !== (automation.executionPrompt ?? "")) ||
-      JSON.stringify(plan.args ?? {}) !== JSON.stringify(automation.args ?? {});
-    if (promptChanged) {
+    // Show the job text and the run parameters separately: an args-only
+    // revision otherwise renders as an unchanged prompt, hiding exactly
+    // what Apply will save.
+    if (
+      plan.executionPrompt &&
+      plan.executionPrompt !== (base.executionPrompt ?? "")
+    ) {
       rows.push({
         labelKey: "automations.aiEdit.changed.prompt",
-        before: snippet(automation.executionPrompt ?? ""),
-        after: snippet(plan.executionPrompt ?? ""),
+        before: base.executionPrompt ?? "",
+        after: plan.executionPrompt,
+        expandable: true,
+      });
+    }
+    if (JSON.stringify(plan.args ?? {}) !== JSON.stringify(base.args ?? {})) {
+      rows.push({
+        labelKey: "automations.aiEdit.changed.params",
+        before: formatParams(base.args),
+        after: formatParams(plan.args),
+        expandable: true,
+      });
+    }
+    // The planner's definition carries the run's constraints and steps -
+    // recipients, paths, safety notes the runner follows - so a change
+    // there must be visible before Apply saves it. The server-owned keys
+    // (runtime bookkeeping, the schedule-semantics stamp) are excluded:
+    // they are not the planner's to change and the server overlays them.
+    const planVisible = (definition: unknown) => {
+      if (!definition || typeof definition !== "object" || Array.isArray(definition)) {
+        return {};
+      }
+      const { runtime: _runtime, scheduleSemantics: _semantics, ...rest } =
+        definition as Record<string, unknown>;
+      return rest;
+    };
+    const definitionBefore = planVisible(base.definition);
+    const definitionAfter = planVisible(plan.definition);
+    if (JSON.stringify(definitionBefore) !== JSON.stringify(definitionAfter)) {
+      rows.push({
+        labelKey: "automations.aiEdit.changed.definition",
+        before: formatParams(definitionBefore),
+        after: formatParams(definitionAfter),
+        expandable: true,
       });
     }
     return rows;
   };
 
   const apply = async () => {
-    if (!plan || applying) return;
+    if (!plan || applying || baseStale) return;
     setApplying(true);
     try {
       const updated = await updateUserAutomation(automation.id, {
-        name: plan.name || automation.name,
+        name: plan.name || base.name,
         instructions: plan.instructions?.trim()
           ? plan.instructions
-          : automation.instructions,
+          : base.instructions,
         frequency: plan.frequency,
         scheduleCron: plan.scheduleCron,
         scheduleTimezone: plan.scheduleTimezone,
         executionPrompt: plan.executionPrompt,
-        args: plan.args ?? automation.args ?? {},
+        args: plan.args ?? base.args ?? {},
         definition: plan.definition ?? {},
         expectedUpdatedAt:
-          result?.currentUpdatedAt ?? automation.updatedAt ?? undefined,
+          result?.currentUpdatedAt ?? base.updatedAt ?? undefined,
       });
       toast.success(t("automations.toast.saved"));
       onApplied(updated);
@@ -338,25 +410,61 @@ export default function AutomationAiEdit({
           <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
             {t("automations.aiEdit.previewTitle")}
           </p>
+          {baseStale && (
+            <p className="mt-2 text-xs leading-5 text-amber-800 dark:text-amber-200">
+              {t("automations.aiEdit.stale")}
+            </p>
+          )}
           {rows.length === 0 ? (
             <p className="mt-2 text-xs leading-5 text-muted-foreground">
               {t("automations.aiEdit.unchangedTask")}
             </p>
           ) : (
             <dl className="mt-2 space-y-2.5">
-              {rows.map(row => (
-                <div key={row.labelKey}>
-                  <dt className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                    {t(row.labelKey)}
-                  </dt>
-                  <dd className="mt-0.5 text-xs leading-5 text-muted-foreground line-through decoration-muted-foreground/40">
-                    {row.before}
-                  </dd>
-                  <dd className="text-xs leading-5 text-foreground">
-                    {row.after}
-                  </dd>
-                </div>
-              ))}
+              {rows.map(row => {
+                const expanded = expandedRows.has(row.labelKey);
+                const truncated =
+                  row.before.length > PREVIEW_SNIPPET_CHARS ||
+                  row.after.length > PREVIEW_SNIPPET_CHARS;
+                return (
+                  <div key={row.labelKey}>
+                    <dt className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+                      {t(row.labelKey)}
+                    </dt>
+                    <dd className="mt-0.5 whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground line-through decoration-muted-foreground/40">
+                      {expanded && row.expandable
+                        ? row.before
+                        : snippet(row.before)}
+                    </dd>
+                    <dd className="whitespace-pre-wrap break-words text-xs leading-5 text-foreground">
+                      {expanded && row.expandable
+                        ? row.after
+                        : snippet(row.after)}
+                    </dd>
+                    {(row.expandable || truncated) && (
+                      <button
+                        type="button"
+                        className="mt-0.5 text-[11px] font-medium text-primary hover:underline"
+                        onClick={() =>
+                          setExpandedRows(prev => {
+                            const next = new Set(prev);
+                            if (next.has(row.labelKey)) {
+                              next.delete(row.labelKey);
+                            } else {
+                              next.add(row.labelKey);
+                            }
+                            return next;
+                          })
+                        }
+                      >
+                        {expanded
+                          ? t("automations.aiEdit.showLess")
+                          : t("automations.aiEdit.showFull")}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </dl>
           )}
           <div className="mt-3 flex flex-wrap justify-end gap-2">
@@ -374,7 +482,7 @@ export default function AutomationAiEdit({
             <Button
               size="sm"
               className="gap-1.5"
-              disabled={busy}
+              disabled={busy || baseStale}
               onClick={() => void apply()}
             >
               {applying ? (

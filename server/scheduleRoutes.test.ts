@@ -154,7 +154,27 @@ describe("POST /api/agent/schedule/run", () => {
       { signed: true }
     );
     expect(response.status).toBe(202);
-    await vi.waitFor(() => expect(runUserAutomationById).toHaveBeenCalledWith(7));
+    await vi.waitFor(() =>
+      expect(runUserAutomationById).toHaveBeenCalledWith(7, expect.any(Date), {
+        expectedNextFireAt: undefined,
+      })
+    );
+  });
+
+  it("forwards the tick-proved occurrence to the runner for re-proof", async () => {
+    const response = await post(
+      "/api/agent/schedule/run",
+      '{"userAutomationId":7,"nextFireAt":"2026-08-18T09:00:00.000Z"}',
+      { signed: true }
+    );
+    expect(response.status).toBe(202);
+    await vi.waitFor(() =>
+      expect(runUserAutomationById).toHaveBeenCalledWith(
+        7,
+        expect.any(Date),
+        { expectedNextFireAt: new Date("2026-08-18T09:00:00.000Z") }
+      )
+    );
   });
 
   it("acks and runs a signed workspace-automation row", async () => {

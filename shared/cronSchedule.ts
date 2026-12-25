@@ -207,11 +207,36 @@ export function isValidCron(cron: string): boolean {
   return parseCron(cron) !== null;
 }
 
+/**
+ * One formatter per zone, reused for every conversion. The scheduler runs
+ * on a 30-second tick and a per-minute schedule asks for the next fire many
+ * times a day; constructing an `Intl.DateTimeFormat` per call dominates
+ * that cost. Invalid zones throw on construction and are never cached.
+ */
+const zonedFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function zonedFormatter(timezone: string): Intl.DateTimeFormat {
+  const cached = zonedFormatters.get(timezone);
+  if (cached) return cached;
+  const created = Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  zonedFormatters.set(timezone, created);
+  return created;
+}
+
 /** True when `timezone` is an IANA zone name this runtime can format dates in. */
 export function isValidTimezone(timezone: string): boolean {
   if (!timezone) return false;
   try {
-    Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
+    zonedFormatter(timezone);
     return true;
   } catch {
     return false;
@@ -235,16 +260,7 @@ export function utcToZonedParts(
   timezone: string
 ): ZonedDateTimeParts | null {
   if (!isValidTimezone(timezone)) return null;
-  const parts = Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
+  const parts = zonedFormatter(timezone).formatToParts(date);
   const values = new Map(parts.map(part => [part.type, Number(part.value)]));
   const year = values.get("year") ?? NaN;
   const month = values.get("month") ?? NaN;
@@ -292,7 +308,13 @@ export type WallClockTime = {
  * time. Returns null when that wall time does not exist (it falls in a
  * daylight-saving spring-forward gap) - the caller skips that occurrence
  * rather than firing at a different local time than the one requested.
- * For an ambiguous fall-back time the first occurrence is returned.
+ * For an ambiguous fall-back time the first occurrence is returned. That
+ * takes trying every offset the zone uses around the requested time: the
+ * first guess can land on the winter side of the transition and converge
+ * to the second occurrence (e.g. Berlin 02:30 on fall-back day), so both
+ * neighboring offsets are probed (±2 days covers any transition regime)
+ * and the earliest instant that round-trips to the requested wall time
+ * wins.
  */
 export function zonedWallTimeToUtcMs(
   wall: WallClockTime,
@@ -306,26 +328,38 @@ export function zonedWallTimeToUtcMs(
     wall.hour,
     wall.minute
   );
+  const offsets = new Set<number>();
+  for (const probeMs of [wallAsUtc - 172_800_000, wallAsUtc, wallAsUtc + 172_800_000]) {
+    const offset = timezoneOffsetMsAt(new Date(probeMs), timezone);
+    if (offset !== null) offsets.add(offset);
+  }
+  // The iterated guess contributes its regime's offset as well.
   let guess = wallAsUtc;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const offset = timezoneOffsetMsAt(new Date(guess), timezone);
-    if (offset === null) return null;
+    if (offset === null) break;
+    offsets.add(offset);
     const refined = wallAsUtc - offset;
     if (refined === guess) break;
     guess = refined;
   }
-  const roundTrip = utcToZonedParts(new Date(guess), timezone);
-  if (
-    !roundTrip ||
-    roundTrip.year !== wall.year ||
-    roundTrip.month !== wall.month ||
-    roundTrip.day !== wall.day ||
-    roundTrip.hour !== wall.hour ||
-    roundTrip.minute !== wall.minute
-  ) {
-    return null;
+  let earliest: number | null = null;
+  for (const offset of Array.from(offsets)) {
+    const candidate = wallAsUtc - offset;
+    const roundTrip = utcToZonedParts(new Date(candidate), timezone);
+    if (
+      roundTrip &&
+      roundTrip.year === wall.year &&
+      roundTrip.month === wall.month &&
+      roundTrip.day === wall.day &&
+      roundTrip.hour === wall.hour &&
+      roundTrip.minute === wall.minute &&
+      (earliest === null || candidate < earliest)
+    ) {
+      earliest = candidate;
+    }
   }
-  return guess;
+  return earliest;
 }
 
 /** Day matching for a zoned calendar date, mirroring `dayMatches`. */
@@ -375,6 +409,18 @@ export function nextCronFireAfterInTimezone(
     if (!zonedDayMatches(schedule, year, month, day)) continue;
     for (const hour of hours) {
       for (const minute of minutes) {
+        // On the starting day, wall times at or before the reference's own
+        // clock reading are already elapsed — the earliest instant reading
+        // them precedes `firstMinute` (fall-back included) — so skip the
+        // conversion. A per-minute schedule late in the day would otherwise
+        // convert ~1,440 elapsed candidates on every scheduler poll.
+        if (
+          dayOffset === 0 &&
+          (hour < start.hour ||
+            (hour === start.hour && minute <= start.minute))
+        ) {
+          continue;
+        }
         const candidate = zonedWallTimeToUtcMs(
           { year, month, day, hour, minute },
           timezone

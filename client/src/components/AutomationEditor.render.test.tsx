@@ -72,6 +72,24 @@ describe("AutomationEditorForm", () => {
     expect(markup).toContain('value="0 0 9 1 * *"');
   });
 
+  it("shows a legacy unconvertible cron in UTC, never paired with a local zone", () => {
+    // The stored expression runs 09:00 UTC. Pairing its preview with the
+    // row's Asia/Tokyo label claimed an 09:00 Tokyo fire (00:00Z) that
+    // would never happen.
+    const markup = renderForm(
+      automation({
+        scheduleCron: "0 0 9 1 * *",
+        frequency: "custom",
+        scheduleTimezone: "Asia/Tokyo",
+        definition: {},
+      })
+    );
+    expect(markup).toContain('data-testid="automation-editor-legacy-raw-note"');
+    expect(markup).not.toContain('data-testid="automation-editor-legacy-note"');
+    expect(markup).toContain("Runs 0 0 9 1 * * · UTC");
+    expect(markup).not.toContain("Runs 0 0 9 1 * * · Asia/Tokyo");
+  });
+
   it("defaults a new automation to daily at 09:00 in the local timezone", () => {
     const markup = renderForm(null);
     expect(markup).toContain('value="09:00"');

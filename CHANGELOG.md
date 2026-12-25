@@ -1,3 +1,34 @@
+2026-12-25 - fix(settings): make the Automations tab impossible to miss
+
+The Automations section lives on the Settings page (`/app/settings`) as the
+sixth of eight tabs. The tab bar already wraps instead of scrolling
+horizontally (#491), but the bar itself scrolled away with the hero card on a
+multi-screen page and the tab labels were wide enough to push the eight tabs
+onto four ragged rows on a phone - so the section could still be hard to find
+even though it was rendered and wired up.
+
+- `client/src/pages/WorkspaceSettings.tsx`: the tab bar keeps `flex flex-wrap`
+  (no tab may ever be clipped or scrolled out of view) and now also sticks
+  under the header from `md` up (`md:sticky md:top-0`, `z-20`), so every
+  section stays visible and switchable from any scroll position. Phone padding
+  and label size are tightened (`p-1 sm:p-1.5`, `px-2.5 text-[13px]
+  sm:px-3.5 sm:text-sm`) so the eight tabs stay two-to-three rows instead of
+  four. No route, panel, i18n, or backend change: the tab, its panel, and
+  `UserAutomationsCard` were already present.
+- `client/src/pages/WorkspaceSettings.render.test.tsx`: the render test now
+  pins the whole bar - all eight tab ids in order, `automations` among them,
+  each tab naming its panel (`aria-controls` / `aria-labelledby`), the wrapping
+  layout, and the sticky modifier - plus a new test that
+  `/app/settings?tab=automations` selects the Automations tab and consumes the
+  `tab` param.
+
+Files: client/src/pages/WorkspaceSettings.tsx,
+client/src/pages/WorkspaceSettings.render.test.tsx, CHANGELOG.md.
+
+Tests: pnpm exec vitest run client/src/pages/WorkspaceSettings.render.test.tsx
+(5 passed), pnpm check (tsc clean, SPA cache convention verified),
+pnpm exec vite build.
+
 2026-12-24 - feat(models): GPT-6 Luna moves to the Plus tier
 
 The direct GPT-6 Luna catalogue model (`gpt-6-luna`) moves from the Pro

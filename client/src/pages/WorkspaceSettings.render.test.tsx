@@ -51,6 +51,17 @@ describe("Workspace settings page", () => {
     // sixth of eight — stays visible instead of scrolling off-screen.
     expect(markup).toMatch(/role="tablist"[^>]*flex flex-wrap/);
     expect(markup).not.toMatch(/role="tablist"[^>]*overflow-x-auto/);
+    // The bar stays under the header on desktop, so the tabs are still there
+    // from any scroll position - not only at the top of a multi-screen page.
+    expect(markup).toMatch(/role="tablist"[^>]*md:sticky/);
+    // Every section is a tab of this one bar, in order, and each tab names the
+    // panel it opens: a tab rendered without a panel is as invisible as one
+    // that scrolled off-screen.
+    expect(Array.from(markup.matchAll(/id="settings-tab-([a-z]+)"/g), match => match[1])).toEqual([
+      "general", "personalisation", "ai", "connections", "environment", "automations", "api", "account",
+    ]);
+    expect(markup).toContain('id="settings-tab-automations" aria-selected="false" aria-controls="settings-panel-automations"');
+    expect(markup).toMatch(/id="settings-panel-automations"[^>]*aria-labelledby="settings-tab-automations"/);
     expect(markup).toContain("General");
     expect(markup).toContain("AI provider (BYOK)");
     expect(markup).toContain("Connections");
@@ -119,6 +130,23 @@ describe("Workspace settings page", () => {
     expect(markup).toContain("Confirmed with a code sent to your email");
     expect(markup).not.toContain("Change password");
     expect(markup).not.toContain("Current password");
+  });
+
+  it("opens the Automations tab straight from the ?tab=automations deep link", () => {
+    // The escape hatch when a visitor cannot find the tab: the URL selects the
+    // panel itself, and the param is consumed so the address bar stays clean.
+    const replaceState = vi.fn();
+    vi.stubGlobal("window", {
+      location: { search: "?tab=automations", pathname: "/app/settings", hash: "" },
+      history: { replaceState },
+    });
+    const markup = renderToStaticMarkup(<WorkspaceSettings />);
+    expect(markup).toContain('id="settings-tab-automations" aria-selected="true"');
+    expect(markup).toContain('id="settings-panel-automations" aria-labelledby="settings-tab-automations" class="space-y-7"');
+    expect(markup).toContain("Tell Nova what to automate");
+    // The param is consumed, so a reload keeps the visitor on Automations
+    // instead of re-applying the deep link over their next manual choice.
+    expect(replaceState).toHaveBeenCalledWith({}, "", "/app/settings");
   });
 
   it("restores the last selected settings tab from localStorage on reload", () => {

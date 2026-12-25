@@ -29,9 +29,18 @@ followed the sidebar entry out of Settings. Mark names and still filenames
 are unchanged, so `build_walk.py` needs no edit. The Automations overlay
 card's eyebrow reads "Workspace" instead of "Settings".
 
-Not changed: the Settings hero subtitle still mentions "recurring jobs"
-(rewording it needs a real translation run), and the `settings.automations.*`
-keys keep their prefix.
+Follow-up from a self-review of the pull request: the Settings page
+introduction (`settings.hero.subtitle`) no longer says Settings holds
+"recurring jobs"; it now reads "standing rules and preferences". Only the
+English string is changed. The translation service was not reachable from
+the environment the change was made in, so the sixteen locales keep their
+previous wording and the manifest hash for this key is deliberately left
+stale: the next `pnpm i18n:translate` run retranslates it. The dashboard
+layout suite gains two cases for the new entry: it is rendered in the
+desktop rail and the mobile drawer and is the current page on
+`/app/automations`, and it is not current on `/app/settings`.
+
+Not changed: the `settings.automations.*` keys keep their prefix.
 
 Files: client/src/pages/Automations.tsx,
 client/src/pages/Automations.render.test.tsx, client/src/App.tsx,
@@ -39,6 +48,7 @@ client/src/lib/nav.ts, client/src/pages/WorkspaceSettings.tsx,
 client/src/pages/WorkspaceSettings.render.test.tsx,
 client/src/components/UserAutomationsCard.tsx, client/src/pages/Status.tsx,
 client/src/pages/Status.render.test.tsx, client/src/i18n/*,
+client/src/components/DashboardLayout.verify.test.tsx,
 docs/promo/tools/record_walk2.py, docs/promo/tools/record_extra.py,
 docs/promo/tools/gen_overlays_claude.py, CHANGELOG.md.
 
@@ -46,7 +56,10 @@ Tests: pnpm check, pnpm build, pnpm test (2343 passed; the 3 failures in
 server/workspaceAgent.test.ts come from a GitHub token in the sandbox
 environment and pass with it unset). The recorders were compiled and
 dry-run against a stand-in for Playwright; they were not run against the
-live app, which needs a saved session.
+live app, which needs a saved session. The page, both menus, the Settings
+tab bar and the create flow were also exercised in headless Chromium
+against the Vite dev server with a stand-in API (no real backend or
+account).
 
 2026-12-24 - feat(models): GPT-6 Luna moves to the Plus tier
 

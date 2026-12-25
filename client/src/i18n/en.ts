@@ -131,7 +131,7 @@ export const en = {
   "settings.tabs.account": "Account",
   "settings.hero.eyebrow": "Your personal cloud",
   "settings.hero.title": "Preferences with a memory.",
-  "settings.hero.subtitle": "Give Nova the standing rules and recurring jobs that make your workspace feel like yours.",
+  "settings.hero.subtitle": "Give Nova the standing rules and preferences that make your workspace feel like yours.",
   "settings.loadError.title": "Settings could not load.",
   "settings.loadError.body": "Your saved preferences have not been changed. Check your connection and try again.",
 

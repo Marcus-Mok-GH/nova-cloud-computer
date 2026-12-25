@@ -274,6 +274,32 @@ describe("DashboardLayout sidebar profile", () => {
   });
 });
 
+describe("DashboardLayout Automations entry", () => {
+  it("lists Automations in both menus for a standard user and marks it active on its route", () => {
+    mockUser = { name: "Test", email: "t@t.com" };
+    mockErrorLogs = [];
+    mockPath = "/app/automations";
+    const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
+    // Once in the desktop rail and once in the mobile drawer.
+    const entries = html.match(/<button[^>]*aria-label="Automations"[^>]*>/g) ?? [];
+    expect(entries).toHaveLength(2);
+    for (const entry of entries) expect(entry).toContain('aria-current="page"');
+    // Settings is a different destination and is not the current page here.
+    const settings = html.match(/<button[^>]*aria-label="Settings"[^>]*>/g) ?? [];
+    expect(settings).toHaveLength(2);
+    for (const entry of settings) expect(entry).not.toContain("aria-current");
+  });
+
+  it("does not mark Automations active on the Settings route", () => {
+    mockUser = { name: "Test", email: "t@t.com" };
+    mockPath = "/app/settings";
+    const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
+    const entries = html.match(/<button[^>]*aria-label="Automations"[^>]*>/g) ?? [];
+    expect(entries).toHaveLength(2);
+    for (const entry of entries) expect(entry).not.toContain("aria-current");
+  });
+});
+
 describe("DashboardLayout operator navigation", () => {
   it("shows an always-visible Notifications entry with a count badge for admins", () => {
     mockUser = { name: "Owner", email: "owner@example.com", role: "admin" };

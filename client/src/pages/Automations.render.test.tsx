@@ -33,4 +33,8 @@ describe("Automations page", () => {
   it("is no longer a settings tab in the translations", () => {
     expect(Object.keys(en)).not.toContain("settings.tabs.automations");
   });
+
+  it("is no longer promised by the settings page introduction", () => {
+    expect(en["settings.hero.subtitle"]).not.toMatch(/recurring jobs|automation/i);
+  });
 });

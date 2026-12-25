@@ -36,7 +36,10 @@ function renderList(
       onRetry={vi.fn()}
       onToggle={vi.fn()}
       onDelete={vi.fn()}
+      onEdit={vi.fn()}
+      onApplied={vi.fn()}
       onCompose={vi.fn()}
+      onCreateManual={vi.fn()}
       {...overrides}
     />
   );
@@ -52,6 +55,24 @@ describe("AutomationList", () => {
     expect(markup).toContain("UTC");
     expect(markup).toContain("3h ago");
     expect(markup).toContain("Pause");
+  });
+
+  it("offers both ways to change an automation on every row", () => {
+    const markup = renderList();
+    expect(markup).toContain("Edit");
+    expect(markup).toContain("Describe a change");
+  });
+
+  it("shows the row's own timezone in its schedule line", () => {
+    const markup = renderList({
+      rows: [
+        automation({
+          scheduleTimezone: "Asia/Tokyo",
+          definition: { scheduleSemantics: "wall-clock" },
+        }),
+      ],
+    });
+    expect(markup).toContain("Asia/Tokyo");
   });
 
   it("offers Resume for a paused automation instead of Pause", () => {
@@ -107,5 +128,6 @@ describe("AutomationList", () => {
     expect(markup).toContain('data-testid="automations-empty"');
     expect(markup).toContain("No automations yet");
     expect(markup).toContain("Create automation");
+    expect(markup).toContain("Create manually");
   });
 });

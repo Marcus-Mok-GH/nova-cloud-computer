@@ -22,7 +22,9 @@ import { eq } from "drizzle-orm";
 import { automations, userAutomations } from "../drizzle/schema";
 import { requireDb } from "./db/core";
 import { ENV } from "./_core/env";
-import { nextCronFireAfter } from "./cron";
+import { nextCronFireAfter, nextCronFireAfterInTimezone } from "./cron";
+import { isWallClockSchedule } from "@shared/automationSchedule";
+import { isValidTimezone } from "@shared/cronSchedule";
 import { postSignedSelfCall } from "./selfCall";
 import { trackBackgroundWork } from "./backgroundWork";
 import { WORKSPACE_DIGEST_CRON } from "./automations";
@@ -61,7 +63,11 @@ export async function drainSchedulerWork(): Promise<void> {
 }
 
 /** The self-invocation target for the scheduler, or null when this process has no public base URL (tests, local dev). */
-function schedulerTarget(): { tickUrl: string; runUrl: string; secret: string } | null {
+function schedulerTarget(): {
+  tickUrl: string;
+  runUrl: string;
+  secret: string;
+} | null {
   const secret = ENV.agentContinueSecret;
   const baseUrl = ENV.publicBaseUrl;
   if (!secret || !baseUrl) return null;
@@ -78,14 +84,42 @@ export function isAutomationDue(
   cron: string,
   lastRunAt: Date | null,
   createdAt: Date,
-  now: Date
+  now: Date,
+  timezone?: string
 ): boolean {
-  const next = nextCronFireAfter(cron, lastRunAt ?? createdAt);
+  const reference = lastRunAt ?? createdAt;
+  const next =
+    timezone && isValidTimezone(timezone)
+      ? nextCronFireAfterInTimezone(cron, reference, timezone)
+      : nextCronFireAfter(cron, reference);
   return next !== null && next.getTime() <= now.getTime();
 }
 
+/**
+ * The next fire of a user automation, honoring its schedule semantics:
+ * rows stamped wall-clock read their cron in `scheduleTimezone` (falling
+ * back to UTC for an unusable zone, so a damaged label can never strand a
+ * live schedule), and legacy rows keep their UTC reading.
+ */
+export function nextUserAutomationFireAfter(
+  row: {
+    scheduleCron: string;
+    scheduleTimezone?: string | null;
+    definition?: unknown;
+  },
+  after: Date
+): Date | null {
+  const timezone = row.scheduleTimezone ?? "UTC";
+  if (isWallClockSchedule(row.definition) && isValidTimezone(timezone)) {
+    return nextCronFireAfterInTimezone(row.scheduleCron, after, timezone);
+  }
+  return nextCronFireAfter(row.scheduleCron, after);
+}
+
 /** Every enabled automation whose next fire is at or before `now`. */
-export async function collectDueAutomations(now = new Date()): Promise<DueAutomation[]> {
+export async function collectDueAutomations(
+  now = new Date()
+): Promise<DueAutomation[]> {
   const db = await requireDb();
   const due: DueAutomation[] = [];
 
@@ -93,13 +127,19 @@ export async function collectDueAutomations(now = new Date()): Promise<DueAutoma
     .select({
       id: userAutomations.id,
       scheduleCron: userAutomations.scheduleCron,
+      scheduleTimezone: userAutomations.scheduleTimezone,
+      definition: userAutomations.definition,
       lastRunAt: userAutomations.lastRunAt,
       createdAt: userAutomations.createdAt,
     })
     .from(userAutomations)
     .where(eq(userAutomations.enabled, true));
   for (const row of userRows) {
-    if (isAutomationDue(row.scheduleCron, row.lastRunAt, row.createdAt, now)) {
+    const next = nextUserAutomationFireAfter(
+      row,
+      row.lastRunAt ?? row.createdAt
+    );
+    if (next !== null && next.getTime() <= now.getTime()) {
       due.push({ kind: "user", id: row.id });
     }
   }
@@ -113,7 +153,9 @@ export async function collectDueAutomations(now = new Date()): Promise<DueAutoma
     .from(automations)
     .where(eq(automations.enabled, true));
   for (const row of workspaceRows) {
-    if (isAutomationDue(WORKSPACE_DIGEST_CRON, row.lastRunAt, row.createdAt, now)) {
+    if (
+      isAutomationDue(WORKSPACE_DIGEST_CRON, row.lastRunAt, row.createdAt, now)
+    ) {
       due.push({ kind: "workspace", id: row.id });
     }
   }
@@ -180,7 +222,11 @@ async function dispatchDue(
 export async function requestSchedulerTick(): Promise<boolean> {
   const target = schedulerTarget();
   if (!target) return false;
-  return postSignedSelfCall({ url: target.tickUrl, secret: target.secret, body: "{}" });
+  return postSignedSelfCall({
+    url: target.tickUrl,
+    secret: target.secret,
+    body: "{}",
+  });
 }
 
 /**

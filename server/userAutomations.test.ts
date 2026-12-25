@@ -18,7 +18,7 @@ vi.mock("./db/core", () => ({ requireDb }));
 vi.mock("./agentRuns", () => ({ executeWebAgentRun }));
 vi.mock("./autonomousMission", () => ({ buildAutonomousMissionPrompt }));
 
-const { runUserAutomationById, updateUserAutomation } = await import("./userAutomations");
+const { runUserAutomationById, updateUserAutomation, withPreservedRuntime } = await import("./userAutomations");
 
 const now = new Date("2026-08-18T09:00:00.000Z");
 const previousRunAt = new Date("2026-08-17T09:00:00.000Z");
@@ -196,5 +196,41 @@ describe("updateUserAutomation re-anchoring", () => {
     const { updates } = fakeDb(baseRow, [{ ...baseRow, enabled: false }]);
     await updateUserAutomation(3, 7, { enabled: false });
     expect(updates[0].set).not.toHaveProperty("lastRunAt");
+  });
+
+  it("re-anchors when only the timezone changes", async () => {
+    // Under wall-clock semantics the same cron text in a new zone is a
+    // different schedule; keeping yesterday's anchor would make it look
+    // overdue and fire at the edit moment.
+    const { updates } = fakeDb(baseRow, [{ ...baseRow, scheduleTimezone: "Asia/Tokyo" }]);
+    await updateUserAutomation(3, 7, { scheduleTimezone: "Asia/Tokyo" });
+    expect(updates[0].set).toHaveProperty("lastRunAt");
+  });
+
+  it("does not re-anchor when the timezone is resent unchanged", async () => {
+    // The editor sends the whole form on every save; an unchanged zone must
+    // not swallow a pending occurrence any more than an unchanged cron does.
+    const { updates } = fakeDb(baseRow, [baseRow]);
+    await updateUserAutomation(3, 7, { scheduleTimezone: "UTC", name: "Renamed" });
+    expect(updates[0].set).not.toHaveProperty("lastRunAt");
+  });
+});
+
+describe("withPreservedRuntime", () => {
+  it("overlays the existing runtime onto a client-sent definition", async () => {
+    const existing = { intent: "report", runtime: { chatId: "c1", lastRunSummary: "s" } };
+    const incoming = { intent: "revised" };
+    expect(withPreservedRuntime(existing, incoming)).toEqual({
+      intent: "revised",
+      runtime: { chatId: "c1", lastRunSummary: "s" },
+    });
+    // The caller's object is not mutated.
+    expect(incoming).toEqual({ intent: "revised" });
+  });
+
+  it("passes the incoming definition through when there is no runtime to keep", () => {
+    expect(withPreservedRuntime({ intent: "x" }, { intent: "y" })).toEqual({ intent: "y" });
+    expect(withPreservedRuntime(undefined, { intent: "y" })).toEqual({ intent: "y" });
+    expect(withPreservedRuntime({ runtime: "nope" }, { intent: "y" })).toEqual({ intent: "y" });
   });
 });

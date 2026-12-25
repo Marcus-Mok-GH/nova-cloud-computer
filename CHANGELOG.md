@@ -1,3 +1,32 @@
+2026-12-25 - feat(automations): edit automations by sentence or by controls
+
+An automation can now be changed two more ways, beside creating it by
+description. "Describe a change" on a row compiles the sentence into a
+revised plan with the same planner (shown the current automation, never its
+runtime bookkeeping) and previews exactly which fields would change; nothing
+is saved until the user applies it, and a plan that needs clarification or
+approval stops at the preview. "Edit" opens a manual editor - name, what
+Nova should do, frequency, local time, weekdays, timezone, enabled - and
+"Create manually" opens the same form for a new automation. Schedules the
+presets cannot represent open in a direct-cron mode so a rename can never
+quietly rewrite them.
+
+Behind both sits timezone-aware scheduling. New and edited schedules are
+stamped wall-clock (`definition.scheduleSemantics`) and the scheduler reads
+their cron in `scheduleTimezone`, so 09:00 in America/New_York stays 09:00
+across daylight-saving changes instead of drifting an hour; a fire inside
+the spring-forward gap is skipped, and an ambiguous fall-back time fires at
+its first occurrence. Rows created before the marker keep their UTC reading
+until edited - the editor converts their current local time and says so -
+and a timezone-only change on such a row re-expresses the same fire instant
+in the new zone. The cron evaluator moved to `shared/cronSchedule.ts` (with
+`server/cron.ts` re-exporting it) so the editor and the scheduler share one
+parser, and `shared/automationSchedule.ts` holds the form model both sides
+build from. Applying an edit re-anchors like a cron change, a client-sent
+definition can no longer wipe the runner's runtime block, an editor opened
+on a stale row gets a 409 instead of overwriting, and both planner routes
+now enforce the approval gate the chat scheduling tool already had.
+
 2026-12-25 - feat(automations): rebuild the page around the automation's lifecycle
 
 The automations destination is now a page with a shape, not one card that

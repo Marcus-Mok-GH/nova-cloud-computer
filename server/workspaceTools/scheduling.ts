@@ -1,5 +1,6 @@
 import { planAutomation } from "../automationPlanner";
 import { isValidCron } from "../cron";
+import { withWallClockSchedule } from "@shared/automationSchedule";
 import { recordScheduleClarification } from "../schedulingClarification";
 import type { ToolCtx } from "./types";
 
@@ -103,13 +104,17 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
   } = await import("../userAutomations");
   const automation = await createUserAutomation(ctx.ownerId, {
     name: plan.name,
-    instructions: planningRequest,
+    instructions: plan.instructions || planningRequest,
     frequency: plan.frequency,
     scheduleCron: plan.scheduleCron,
-    scheduleTimezone: timezone,
+    // The plan's timezone, not the browser's: the cron is wall-clock in the
+    // plan timezone, so storing a different label would move the fire time.
+    // (Sanitized plans already fall back to the browser timezone when the
+    // model names none, so the two agree unless the user named a zone.)
+    scheduleTimezone: plan.scheduleTimezone,
     executionPrompt: plan.executionPrompt,
     args: plan.args,
-    definition: plan.definition,
+    definition: withWallClockSchedule(plan.definition),
   });
 
   try {
@@ -119,7 +124,7 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
     if (!enabled) throw new Error("Nova could not enable the scheduled automation.");
     return {
       ok: true,
-      result: `Created and enabled “${plan.name}” (${plan.scheduleHuman}, ${timezone}). The original request and any clarification answers were saved together.`,
+      result: `Created and enabled “${plan.name}” (${plan.scheduleHuman}, ${plan.scheduleTimezone}). The original request and any clarification answers were saved together.`,
       action: { kind: "tool" as const, name: plan.name, operation: "created" as const },
     };
   } catch (error) {

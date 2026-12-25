@@ -29,6 +29,22 @@ export async function createUserAutomation(ownerId: number, input: { name: strin
   if (!created) throw new Error("Nova could not create the automation."); return safeAutomation(created);
 }
 
+/**
+ * A definition sent by a client (an edit preview apply, a manual save)
+ * must never replace the server's runtime bookkeeping - the mission chat id
+ * and last-run summary live in `definition.runtime` and are written only by
+ * the runner. Overlaying them back keeps a definition-replacing edit from
+ * orphaning the conversation the next run continues in.
+ */
+export function withPreservedRuntime(
+  existing: Record<string, unknown> | null | undefined,
+  incoming: Record<string, unknown>
+): Record<string, unknown> {
+  const runtime = existing?.runtime;
+  if (!runtime || typeof runtime !== "object" || Array.isArray(runtime)) return incoming;
+  return { ...incoming, runtime };
+}
+
 export async function updateUserAutomation(ownerId: number, id: number, input: { name?: string; instructions?: string; frequency?: UserAutomationFrequency; scheduleCron?: string; scheduleTimezone?: string; executionPrompt?: string; args?: Record<string, unknown>; definition?: Record<string, unknown>; enabled?: boolean }) {
   const database = await getDb(); const existing = await getUserAutomation(ownerId, id); if (!existing) return undefined;
   const update: Partial<typeof userAutomations.$inferInsert> = { updatedAt: new Date() };
@@ -43,7 +59,11 @@ export async function updateUserAutomation(ownerId: number, id: number, input: {
   // pending occurrence and push it to tomorrow.
   const effectiveEnabled = input.enabled ?? existing.enabled;
   const cronChanged = input.scheduleCron !== undefined && input.scheduleCron !== existing.scheduleCron;
-  if (effectiveEnabled && (!existing.enabled || cronChanged)) {
+  // The timezone is part of the schedule's meaning under wall-clock
+  // semantics: the same cron text in a new zone fires at a different
+  // instant, so it re-anchors exactly like a cron change.
+  const timezoneChanged = input.scheduleTimezone !== undefined && input.scheduleTimezone !== existing.scheduleTimezone;
+  if (effectiveEnabled && (!existing.enabled || cronChanged || timezoneChanged)) {
     update.lastRunAt = update.updatedAt;
   }
   const [updated] = await database.update(userAutomations).set(update).where(eq(userAutomations.id, existing.id)).returning(); return updated ? safeAutomation(updated) : undefined;

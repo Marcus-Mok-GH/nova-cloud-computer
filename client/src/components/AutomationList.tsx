@@ -3,8 +3,9 @@
  *
  * A row carries everything the user needs at a glance - what it is, when it
  * last ran, whether it failed - and the whole lifecycle in its footer: pause or
- * resume, open the conversation the mission runs in, read the compiled plan,
- * and delete it behind a confirmation.
+ * resume, edit it with ordinary controls or by describing the change, open the
+ * conversation the mission runs in, read the compiled plan, and delete it
+ * behind a confirmation.
  */
 import React, { useState } from "react";
 import { useLocation } from "wouter";
@@ -15,8 +16,10 @@ import {
   Loader2,
   MessageSquareText,
   Pause,
+  Pencil,
   Play,
   RefreshCw,
+  Sparkles,
   Trash2,
   Zap,
 } from "lucide-react";
@@ -38,6 +41,8 @@ import {
   runFreshness,
   type UserAutomation,
 } from "@/lib/userAutomations";
+import { isWallClockSchedule } from "@shared/automationSchedule";
+import AutomationAiEdit from "@/components/AutomationAiEdit";
 
 const cardClass =
   "rounded-2xl border border-border bg-card p-4 dark:border-white/10 dark:bg-card";
@@ -67,17 +72,22 @@ function AutomationCard({
   highlight,
   onToggle,
   onDelete,
+  onEdit,
+  onApplied,
 }: {
   automation: UserAutomation;
   busy: boolean;
   highlight: boolean;
   onToggle: (automation: UserAutomation) => void;
   onDelete: (automation: UserAutomation) => void;
+  onEdit: (automation: UserAutomation) => void;
+  onApplied: (automation: UserAutomation) => void;
 }) {
   const { t } = useTranslation();
   const [, navigate] = useLocation();
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [aiEditOpen, setAiEditOpen] = useState(false);
   const runtime = automationRuntime(automation);
   const lastRun = runFreshness(automation.lastRunAt);
   const frequencyKey = frequencyLabelKey(automation.frequency);
@@ -159,6 +169,29 @@ function AutomationCard({
             : t("automations.action.resume")}
         </Button>
 
+        <Button
+          variant="outline"
+          size="sm"
+          className="gap-1.5"
+          disabled={busy}
+          onClick={() => onEdit(automation)}
+        >
+          <Pencil className="size-3.5" />
+          {t("automations.action.edit")}
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          className="gap-1.5 text-muted-foreground"
+          disabled={busy}
+          aria-expanded={aiEditOpen}
+          onClick={() => setAiEditOpen(value => !value)}
+        >
+          <Sparkles className="size-3.5" />
+          {t("automations.action.aiEdit")}
+        </Button>
+
         {runtime.chatId && (
           <Button
             variant="ghost"
@@ -200,6 +233,14 @@ function AutomationCard({
         </Button>
       </div>
 
+      {aiEditOpen && (
+        <AutomationAiEdit
+          automation={automation}
+          onApplied={onApplied}
+          onClose={() => setAiEditOpen(false)}
+        />
+      )}
+
       {open && (
         <div
           id={detailsId}
@@ -216,7 +257,11 @@ function AutomationCard({
           {automation.scheduleCron && (
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                {t("automations.detail.cron")}
+                {isWallClockSchedule(automation.definition)
+                  ? t("automations.detail.cronWallClock", {
+                      timezone: automation.scheduleTimezone || "UTC",
+                    })
+                  : t("automations.detail.cron")}
               </p>
               <code className="mt-1 inline-block rounded-md bg-background px-2 py-1 font-mono text-xs text-foreground ring-1 ring-border dark:bg-input/30 dark:ring-white/10">
                 {automation.scheduleCron}
@@ -270,8 +315,14 @@ export type AutomationListProps = {
   onRetry: () => void;
   onToggle: (automation: UserAutomation) => void;
   onDelete: (automation: UserAutomation) => void;
+  /** Opens the manual editor for one row. */
+  onEdit: (automation: UserAutomation) => void;
+  /** Writes a row saved by an applied natural-language edit into the cache. */
+  onApplied: (automation: UserAutomation) => void;
   /** Empty state's call to action: focus the composer above. */
   onCompose: () => void;
+  /** Empty state's manual alternative: open the editor to create by hand. */
+  onCreateManual: () => void;
 };
 
 /** The list body: loading skeleton, error, empty state, or the rows themselves. */
@@ -284,7 +335,10 @@ export default function AutomationList({
   onRetry,
   onToggle,
   onDelete,
+  onEdit,
+  onApplied,
   onCompose,
+  onCreateManual,
 }: AutomationListProps) {
   const { t } = useTranslation();
 
@@ -337,9 +391,12 @@ export default function AutomationList({
           <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-muted-foreground">
             {t("automations.empty.body")}
           </p>
-          <Button className="mt-4" onClick={onCompose}>
-            {t("automations.create")}
-          </Button>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Button onClick={onCompose}>{t("automations.create")}</Button>
+            <Button variant="outline" onClick={onCreateManual}>
+              {t("automations.manual.create")}
+            </Button>
+          </div>
         </div>
       </div>
     );
@@ -355,6 +412,8 @@ export default function AutomationList({
           highlight={highlightId === automation.id}
           onToggle={onToggle}
           onDelete={onDelete}
+          onEdit={onEdit}
+          onApplied={onApplied}
         />
       ))}
     </div>

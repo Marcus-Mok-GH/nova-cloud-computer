@@ -59,6 +59,7 @@ const {
   isAutomationDue,
   kickSchedulerTick,
   collectDueAutomations,
+  nextUserAutomationFireAfter,
   SCHEDULER_TICK_THROTTLE_MS,
 } = await import("./scheduler");
 
@@ -114,6 +115,35 @@ describe("isAutomationDue", () => {
     expect(
       isAutomationDue("not a cron", null, new Date("2026-08-01T00:00:00.000Z"), new Date("2026-09-01T00:00:00.000Z"))
     ).toBe(false);
+  });
+});
+
+describe("nextUserAutomationFireAfter", () => {
+  const wallClockRow = {
+    scheduleCron: "0 0 9 * * *",
+    scheduleTimezone: "America/New_York",
+    definition: { scheduleSemantics: "wall-clock" },
+  };
+
+  it("reads a wall-clock row's cron in its timezone, across DST", () => {
+    // 09:00 EST on 2026-03-07 -> next fire is 09:00 EDT on 2026-03-08.
+    expect(
+      nextUserAutomationFireAfter(wallClockRow, new Date("2026-03-07T14:00:00.000Z"))
+    ).toEqual(new Date("2026-03-08T13:00:00.000Z"));
+  });
+
+  it("keeps a legacy row on the UTC reading its cron was stored under", () => {
+    const legacyRow = { ...wallClockRow, definition: {} };
+    expect(
+      nextUserAutomationFireAfter(legacyRow, new Date("2026-03-07T14:00:00.000Z"))
+    ).toEqual(new Date("2026-03-08T09:00:00.000Z"));
+  });
+
+  it("falls back to UTC for a wall-clock row with an unusable timezone label", () => {
+    const damaged = { ...wallClockRow, scheduleTimezone: "Not/A_Zone" };
+    expect(
+      nextUserAutomationFireAfter(damaged, new Date("2026-03-07T14:00:00.000Z"))
+    ).toEqual(new Date("2026-03-08T09:00:00.000Z"));
   });
 });
 

@@ -1,3 +1,87 @@
+2026-12-25 - feat(automations): rebuild the page around the automation's lifecycle
+
+The automations destination is now a page with a shape, not one card that
+happened to hold everything. It keeps the natural-language composer and the
+list of scheduled work, but the two become their own components and the list
+gains the lifecycle actions the API had all along: pause, resume, and delete.
+
+`client/src/lib/userAutomations.ts` is the missing client contract for
+`/api/user-automations`. It wraps the four plain Express routes (list, plan,
+PATCH, DELETE), turning a refusal into an `AutomationRequestError` that carries
+the server's own sentence - so an invalid schedule is reported in the server's
+words, while a dropped connection falls back to a translated line instead of
+"Failed to fetch" - and holds the pure derivations the page renders:
+`automationRuntime` (the `definition.runtime` block, narrowed from free-form
+JSON), `runFreshness` ("3h ago" as a translation key plus its count),
+`orderAutomations` (scheduled rows first, then the most recent activity,
+without mutating the input), `summarizeAutomations` (scheduled / paused /
+failing) and `frequencyLabelKey`.
+
+`AutomationComposer` keeps the planner's clarify-then-create flow and adds the
+things an empty box needs: three ready-made requests that fill the prompt, the
+8,000-character budget, and a "Planning…" state on the submit button. A
+clarification is still a status, not an error. `AutomationList` renders one
+card per automation with the status pill, frequency, timezone and last run,
+the last error verbatim on the row that produced it, and a footer of actions:
+pause/resume, open the mission's conversation (when the runtime recorded its
+`chatId`), show details (instructions, the UTC cron, the last report), and
+delete. Deleting is behind an `AlertDialog` instead of `window.confirm`, and
+only the row being changed shows a spinner.
+
+The page itself owns the TanStack Query entry and the two mutations, writing
+each server response straight into the cache before reconciling, and outlines
+a just-created row for a few seconds. The header carries the counts; the empty
+state points at the composer rather than pretending there is nothing to say.
+
+i18n: thirty new `automations.*` keys (page body, composer states, per-row
+actions, the delete dialog, the three header counts, the row toasts, the
+`neverRun` line and the three examples). The translation service is not
+reachable from this environment, so the sixteen locales were written by hand
+following each file's existing vocabulary ("automatización", "Automatisierung",
+"自動化", …) and the manifest hashes were recomputed with the generator's own
+sha1-of-English scheme, so a later `pnpm i18n:translate` sees them as current.
+Four keys lost their last caller with the old card and are removed from every
+locale and the manifest: `settings.automations.body`, `.enter`, `.eyebrow` and
+`.title`. The rest of the `settings.automations.*` block still backs the
+composer and the rows.
+
+Follow-up from a self-review of the change: the row the planner returns is
+written into the query cache as soon as it arrives, so the list updates with the
+success banner instead of a refetch later; a failed background refetch no longer
+replaces a list that is already on screen (the error card is for a first load
+that has nothing to show), and only an `AutomationRequestError` is repeated
+verbatim - anything else gets the translated line rather than "Failed to
+fetch"; the composer ignores a second submit while the planner is in flight,
+because Ctrl/Cmd+Enter can fire before the pending render disables the button;
+the textarea id the page focuses from its empty state is exported by the
+composer instead of hard-coded in two files; and the Details button only sets
+`aria-controls` while the panel it names exists. The page's `h1` and eyebrow
+reuse `nav.automations` and `nav.automations.desc` on purpose - the same reuse
+of already-translated strings as before - so a third spelling of "Automations"
+never enters the translation files.
+
+Files: client/src/pages/Automations.tsx,
+client/src/pages/Automations.render.test.tsx,
+client/src/components/AutomationComposer.tsx,
+client/src/components/AutomationList.tsx,
+client/src/components/AutomationList.render.test.tsx,
+client/src/components/UserAutomationsCard.tsx (deleted),
+client/src/lib/userAutomations.ts, client/src/lib/userAutomations.test.ts,
+client/src/i18n/*, CHANGELOG.md.
+
+Tests: pnpm check, pnpm build, and pnpm test (2374 passed; the 3 failures in
+server/workspaceAgent.test.ts come from a GitHub token in the sandbox
+environment and pass with it unset). New coverage: the composer renders inside
+the shell with its examples and its loading state, a seeded cache renders the
+rows and the header counts, the list renders statuses,
+last-run wording, per-row errors and the conversation link, offers Resume
+instead of Pause for a paused row, and distinguishes loading from empty; the
+helpers are unit-tested for freshness thresholds, ordering, counts, runtime
+narrowing and unknown frequencies, and the HTTP layer for the URLs and methods
+it uses, an empty list from an unexpected payload, and the two refusal paths. The page was not exercised in a browser -
+this environment has none - so the visual pass is the markup and the existing
+design-system components.
+
 2026-12-25 - feat(nav): Automations is a primary-navigation destination, not a settings tab
 
 Automations moves out of Settings and into the main navigation. A new

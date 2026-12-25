@@ -18,6 +18,7 @@ import SignInRoute from "./pages/SignInRoute";
 import Chats from "./pages/Chats";
 import Agents from "./pages/Agents";
 import Skills from "./pages/Skills";
+import Automations from "./pages/Automations";
 import Deployments from "./pages/Deployments";
 import Terminal from "./pages/Terminal";
 import Files from "./pages/Files";
@@ -70,6 +71,7 @@ function Router() {
       <Route path={"/app/chats"} component={Chats} />
       <Route path={"/app/agents"} component={Agents} />
       <Route path={"/app/skills"} component={Skills} />
+      <Route path={"/app/automations"} component={Automations} />
       <Route path={"/app/deployments"} component={Deployments} />
       <Route path={"/app/terminal"} component={Terminal} />
       <Route path={"/app/profile"} component={Profile} />

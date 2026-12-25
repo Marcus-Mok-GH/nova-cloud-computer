@@ -1,8 +1,7 @@
-/** Nova settings: workspace preferences, Telegram, user-created automations, and account management. */
+/** Nova settings: workspace preferences, Telegram, and account management. */
 import React from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import DashboardLayout from "@/components/DashboardLayout";
-import UserAutomationsCard from "@/components/UserAutomationsCard";
 import ApiKeysCard from "@/components/ApiKeysCard";
 import PersonalisationCard from "@/components/PersonalisationCard";
 import PersonalitiesCard from "@/components/PersonalitiesCard";
@@ -29,7 +28,6 @@ const settingsTabs: ReadonlyArray<{ id: string; labelKey: TranslationKey; icon: 
   { id: "ai", labelKey: "settings.tabs.ai", icon: KeyRound },
   { id: "connections", labelKey: "settings.tabs.connections", icon: Plug },
   { id: "environment", labelKey: "settings.tabs.environment", icon: Variable },
-  { id: "automations", labelKey: "settings.tabs.automations", icon: Sparkles },
   { id: "api", labelKey: "settings.tabs.api", icon: KeySquare },
   { id: "account", labelKey: "settings.tabs.account", icon: UserCircle },
 ];
@@ -112,7 +110,6 @@ export default function WorkspaceSettings() {
     <div role="tabpanel" id="settings-panel-ai" aria-labelledby="settings-tab-ai" className={activeTab === "ai" ? "space-y-7" : "hidden"}><ModelProviderCard /></div>
     <div role="tabpanel" id="settings-panel-connections" aria-labelledby="settings-tab-connections" className={activeTab === "connections" ? "space-y-7" : "hidden"}><OwnMachineCard /><TelegramBotCard /><CodexConnectorCard enabled={activeTab === "connections"} /><ConnectorCard toolkit="github" /><ConnectorCard toolkit="gmail" /><ConnectorCard toolkit="vercel" /></div>
     <div role="tabpanel" id="settings-panel-environment" aria-labelledby="settings-tab-environment" className={activeTab === "environment" ? "space-y-7" : "hidden"}><EnvironmentVarsCard /></div>
-    <div role="tabpanel" id="settings-panel-automations" aria-labelledby="settings-tab-automations" className={activeTab === "automations" ? "space-y-7" : "hidden"}><UserAutomationsCard /></div>
     <div role="tabpanel" id="settings-panel-api" aria-labelledby="settings-tab-api" className={activeTab === "api" ? "space-y-7" : "hidden"}><ApiKeysCard /></div>
     <div role="tabpanel" id="settings-panel-account" aria-labelledby="settings-tab-account" className={activeTab === "account" ? "space-y-7" : "hidden"}><AccountManagementCard /><FactoryResetCard /></div>
   </div></DashboardLayout>;

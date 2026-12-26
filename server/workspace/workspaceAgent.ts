@@ -8,6 +8,7 @@ import {
 } from "@shared/const";
 import { sleep } from "@shared/timing";
 import { languageForCountry } from "@shared/countries";
+import { languages } from "../../client/src/i18n/languages";
 import { isKimiK3Model } from "@shared/models";
 import { isE2BConfigured, type E2BSandboxLike } from "../e2b";
 import {
@@ -721,8 +722,13 @@ ${
     // pinned to that language instead of letting the model drift into some
     // other one mid-conversation.
     const preferredLanguage = await getPreferredLanguageForUser(ownerId);
+    // A saved ID that Nova no longer ships must not block the country fallback:
+    // the prompt formatter would drop it, leaving the reply with no language.
+    const savedLanguage = languages.some(option => option.id === preferredLanguage)
+      ? preferredLanguage
+      : null;
     const accountLanguage =
-      preferredLanguage ??
+      savedLanguage ??
       languageForCountry((await getUserOnboarding(ownerId))?.country);
     const personalisation = await getPersonalisationForUser(ownerId);
     const personality = await resolveActivePersonalityForUser(ownerId);

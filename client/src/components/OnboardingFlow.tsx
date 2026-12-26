@@ -184,9 +184,7 @@ export function OnboardingFlow({
       .join("\n\n");
     let chatId: string | undefined;
     try {
-      const chat = await createChat.mutateAsync({
-        title: (job.trim() || "First job").slice(0, 48),
-      });
+      const chat = await createChat.mutateAsync({});
       chatId = chat.id;
     } catch {
       chatId = undefined;

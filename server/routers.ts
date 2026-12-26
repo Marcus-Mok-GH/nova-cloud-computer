@@ -969,14 +969,15 @@ export const appRouter = router({
   }),
   chats: router({
     create: protectedProcedure.input(z.object({
-      title: z.string().trim().min(1).max(160),
+      /** Omitted = a placeholder title that the server auto-generates after the first reply. */
+      title: z.string().trim().min(1).max(160).optional(),
       /** The model the conversation starts on; omitted = the free model. */
       model: z.string().trim().min(1).max(64).optional(),
       /** The deep-thinking effort the conversation starts on; omitted = auto. */
       effort: z.string().trim().min(1).max(16).optional(),
     })).mutation(async ({ ctx, input }) => {
       const { model, effort } = await resolveChatModelAndEffort(ctx.user.id, input.model, input.effort);
-      const chat = await createChatForUser(ctx.user.id, input.title, model, effort);
+      const chat = await createChatForUser(ctx.user.id, input.title ?? "New conversation", model, effort);
       if (!chat) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Nova could not create that conversation." });
       return chat;
     }),

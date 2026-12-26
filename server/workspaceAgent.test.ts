@@ -718,6 +718,395 @@ describe("Nova tool-calling workspace agent", () => {
     );
   });
 
+  it("still marks a drafted plan ready when an earlier research step failed", async () => {
+    // A planning run routinely consults the web, and one failed search says
+    // nothing about the plan the model went on to draft. The reader was shown
+    // that plan, so the approval controls must still appear - otherwise the
+    // chat is left in plan mode with no way to approve anything.
+    const createdFiles: Array<{
+      id: number;
+      name: string;
+      folderId: null;
+      content: string;
+    }> = [];
+    const defaultComputer = computer.getMockImplementation();
+    const defaultCreateFile = createFile.getMockImplementation();
+    computer.mockImplementation(async () => ({
+      workspace: {
+        id: 41,
+        persistentSandboxId: "sbx-vm",
+        snapshotId: null,
+        fileRevision: 0,
+        snapshotRevision: null,
+      },
+      folders: [],
+      files: [...createdFiles],
+    }));
+    createFile.mockImplementation(async (_owner, input) => {
+      const row = {
+        id: 50,
+        name: input.name,
+        folderId: null,
+        content: input.content ?? "",
+      };
+      createdFiles.push(row);
+      return row;
+    });
+    try {
+      runResearchMock
+        .mockReset()
+        .mockRejectedValue(new Error("researcher unavailable"));
+      chatMessages.mockResolvedValueOnce([]);
+      chatWithAiGateway.mockReset().mockImplementation(endTurnEchoOnNudge);
+      chatWithAiGateway
+        .mockResolvedValueOnce(
+          chatResult({
+            toolCalls: [
+              {
+                id: "call-plan-1",
+                name: "start_planning",
+                arguments: JSON.stringify({ task: "create a landing page" }),
+              },
+            ],
+          })
+        )
+        .mockResolvedValueOnce(
+          chatResult({
+            toolCalls: [
+              {
+                id: "call-plan-2",
+                name: "research_web",
+                arguments: JSON.stringify({ topic: "landing page ideas" }),
+              },
+            ],
+          })
+        )
+        .mockResolvedValueOnce(
+          chatResult({
+            toolCalls: [
+              {
+                id: "call-plan-3",
+                name: "create_plan",
+                arguments: JSON.stringify({ content: "# Plan" }),
+              },
+            ],
+          })
+        )
+        .mockResolvedValueOnce(chatResult({ text: "Here is the plan." }));
+      await runWorkspaceAgent(1, 3, "create a landing page");
+      // The failing research call really happened (and was recorded as failed
+      // in the ledger) - without this, an empty `failedSteps` would let the
+      // ready state through for the wrong reason.
+      expect(runResearchMock).toHaveBeenCalledTimes(1);
+      // emitTool records the "running" row first; the settled row lands last
+      // (the client also renders the latest row per activity id).
+      const settledResearchRow = append.mock.calls
+        .map(call => call[1]?.content)
+        .filter(
+          (content): content is string =>
+            typeof content === "string" &&
+            content.startsWith(TOOL_ACTIVITY_MESSAGE_PREFIX)
+        )
+        .map(
+          content =>
+            JSON.parse(
+              content.slice(TOOL_ACTIVITY_MESSAGE_PREFIX.length)
+            ) as { id?: string; state?: string; detail?: string }
+        )
+        .filter(row => row.id === "call-plan-2")
+        .at(-1);
+      expect(settledResearchRow?.state).toBe("failed");
+      expect(settledResearchRow?.detail).toContain("researcher unavailable");
+      // The plan was drafted and the reply presented it, so the ledger holds a
+      // ready state for the exact revision the web controls approve.
+      const ready = append.mock.calls
+        .map(call => call[1]?.content)
+        .filter(
+          (content): content is string =>
+            typeof content === "string" &&
+            content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX)
+        )
+        .map(content =>
+          JSON.parse(
+            content.slice(PLAN_APPROVAL_STATE_MESSAGE_PREFIX.length)
+          ) as { status: string; revision?: string }
+        )
+        .find(state => state.status === "ready");
+      expect(ready).toBeTruthy();
+      expect(ready?.revision).toBe(
+        createHash("sha256").update("# Plan", "utf8").digest("hex")
+      );
+    } finally {
+      computer.mockImplementation(defaultComputer);
+      createFile.mockImplementation(defaultCreateFile);
+      runResearchMock.mockReset();
+    }
+  });
+
+  it("withholds approval for a plan revision whose save failed and discloses it", async () => {
+    // A ready plan A is on file. The user asks for a revision; the edit
+    // fails, so the file still holds A while the reply describes B. The
+    // approval controls must not bind to A - the turn stays pending and the
+    // reply discloses the failed save. (Approving here would implement the
+    // stored A while the reader was shown B.)
+    const plan = "# Ready plan\n\nShip the thing.";
+    const revision = createHash("sha256").update(plan, "utf8").digest("hex");
+    const defaultComputer = computer.getMockImplementation();
+    computer.mockImplementation(async () => ({
+      workspace: {
+        id: 41,
+        persistentSandboxId: "sbx-vm",
+        snapshotId: null,
+        fileRevision: 0,
+        snapshotRevision: null,
+      },
+      folders: [],
+      files: [{ id: 22, name: "PLAN_3.md", folderId: null, content: plan }],
+    }));
+    const defaultUpdateFile = updateFile.getMockImplementation();
+    try {
+      chatMessages.mockResolvedValueOnce([
+        { id: 1, role: "user", content: "create a landing page" },
+        { id: 2, role: "assistant", content: "Here is the plan." },
+        { id: 3, role: "assistant", content: `${AGENT_MODE_MESSAGE_PREFIX}plan` },
+        {
+          id: 4,
+          role: "assistant",
+          content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+            status: "ready",
+            planId: "plan-test-123",
+            revision,
+          })}`,
+        },
+      ]);
+      updateFile.mockRejectedValueOnce(new Error("disk full"));
+      chatWithAiGateway.mockReset().mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [
+            {
+              id: "call-edit-1",
+              name: "edit_plan",
+              arguments: JSON.stringify({
+                content: "# Ready plan\n\nShip the thing.\n\nLaunch budget: 10k.",
+              }),
+            },
+            {
+              id: "call-end-1",
+              name: "end_turn",
+              arguments: JSON.stringify({
+                reply: "Here is the revised plan with a launch budget section.",
+              }),
+            },
+          ],
+        })
+      );
+      await runWorkspaceAgent(1, 3, "add a launch budget to the plan");
+      const approvalStates = append.mock.calls
+        .map(call => call[1]?.content)
+        .filter(
+          (content): content is string =>
+            typeof content === "string" &&
+            content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX)
+        )
+        .map(
+          content =>
+            JSON.parse(
+              content.slice(PLAN_APPROVAL_STATE_MESSAGE_PREFIX.length)
+            ) as { status: string }
+        );
+      // No ready state is recorded for the unsaved revision (or for the
+      // unchanged old one) - the turn stays pending and the controls stay
+      // hidden.
+      expect(
+        approvalStates.some(state => state.status === "ready")
+      ).toBe(false);
+      expect(
+        approvalStates.some(state => state.status === "pending")
+      ).toBe(true);
+      expect(updateFile).toHaveBeenCalledTimes(1);
+      // The reply discloses the unsaved save, even though the failing edit
+      // and end_turn landed in the same round (so no failure nudge ever
+      // reached the model).
+      expect(append).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          content: expect.stringContaining(
+            "The plan on file does not include that change"
+          ),
+        })
+      );
+    } finally {
+      computer.mockImplementation(defaultComputer);
+      updateFile.mockImplementation(defaultUpdateFile);
+    }
+  });
+
+  it("re-offers approval for the stored plan on a no-change clarification turn after a failed revision", async () => {
+    // The failed-revision turn left the ledger with a pending row (the plan
+    // file was never changed). The user then asks a question about the
+    // stored plan and changes nothing - that turn must settle with the
+    // approval controls back, bound to the stored revision, not stay locked
+    // out forever.
+    const plan = "# Ready plan\n\nShip the thing.";
+    const revision = createHash("sha256").update(plan, "utf8").digest("hex");
+    const defaultComputer = computer.getMockImplementation();
+    computer.mockImplementation(async () => ({
+      workspace: {
+        id: 41,
+        persistentSandboxId: "sbx-vm",
+        snapshotId: null,
+        fileRevision: 0,
+        snapshotRevision: null,
+      },
+      folders: [],
+      files: [{ id: 22, name: "PLAN_3.md", folderId: null, content: plan }],
+    }));
+    try {
+      chatMessages.mockResolvedValueOnce([
+        { id: 1, role: "user", content: "create a landing page" },
+        { id: 2, role: "assistant", content: "Here is the plan." },
+        { id: 3, role: "assistant", content: `${AGENT_MODE_MESSAGE_PREFIX}plan` },
+        {
+          id: 4,
+          role: "assistant",
+          content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+            status: "ready",
+            planId: "plan-test-123",
+            revision,
+          })}`,
+        },
+        {
+          // The aftermath of the failed-save turn: pending as of then, and
+          // the stored file never changed.
+          id: 5,
+          role: "assistant",
+          content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+            status: "pending",
+            planId: "plan-test-123",
+          })}`,
+        },
+        {
+          id: 6,
+          role: "assistant",
+          content: "The plan on file does not include that change.",
+        },
+      ]);
+      chatWithAiGateway.mockReset().mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [
+            {
+              id: "call-end-1",
+              name: "end_turn",
+              arguments: JSON.stringify({
+                reply: "The plan assumes Postgres and eleven sections.",
+              }),
+            },
+          ],
+        })
+      );
+      await runWorkspaceAgent(1, 3, "what does section two say?");
+      const approvalStates = append.mock.calls
+        .map(call => call[1]?.content)
+        .filter(
+          (content): content is string =>
+            typeof content === "string" &&
+            content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX)
+        )
+        .map(
+          content =>
+            JSON.parse(
+              content.slice(PLAN_APPROVAL_STATE_MESSAGE_PREFIX.length)
+            ) as { status: string; planId?: string; revision?: string }
+        );
+      const ready = approvalStates.filter(state => state.status === "ready");
+      expect(ready.length).toBeGreaterThan(0);
+      expect(ready.at(-1)?.revision).toBe(revision);
+      expect(ready.at(-1)?.planId).toBe("plan-test-123");
+    } finally {
+      computer.mockImplementation(defaultComputer);
+    }
+  });
+
+  it("does not resurface the approval controls for a plan that was already approved", async () => {
+    // A ready revision followed by an approval never offers the buttons
+    // again: the plan was approved, the conversation moved on, and landing
+    // on the unchanged file in a later planning turn must not resurrect an
+    // armed build.
+    const plan = "# Ready plan\n\nShip the thing.";
+    const revision = createHash("sha256").update(plan, "utf8").digest("hex");
+    const defaultComputer = computer.getMockImplementation();
+    computer.mockImplementation(async () => ({
+      workspace: {
+        id: 41,
+        persistentSandboxId: "sbx-vm",
+        snapshotId: null,
+        fileRevision: 0,
+        snapshotRevision: null,
+      },
+      folders: [],
+      files: [{ id: 22, name: "PLAN_3.md", folderId: null, content: plan }],
+    }));
+    try {
+      chatMessages.mockResolvedValueOnce([
+        { id: 1, role: "user", content: "create a landing page" },
+        { id: 2, role: "assistant", content: "Here is the plan." },
+        { id: 3, role: "assistant", content: `${AGENT_MODE_MESSAGE_PREFIX}plan` },
+        {
+          id: 4,
+          role: "assistant",
+          content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+            status: "ready",
+            planId: "plan-test-123",
+            revision,
+          })}`,
+        },
+        {
+          id: 5,
+          role: "assistant",
+          content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+            status: "approved",
+            planId: "plan-test-123",
+            revision,
+          })}`,
+        },
+        {
+          id: 6,
+          role: "assistant",
+          content: `${AGENT_MODE_MESSAGE_PREFIX}plan`,
+        },
+      ]);
+      chatWithAiGateway.mockReset().mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [
+            {
+              id: "call-end-1",
+              name: "end_turn",
+              arguments: JSON.stringify({ reply: "Section two is assets." }),
+            },
+          ],
+        })
+      );
+      await runWorkspaceAgent(1, 3, "tell me about section two again");
+      const readyStates = append.mock.calls
+        .map(call => call[1]?.content)
+        .filter(
+          (content): content is string =>
+            typeof content === "string" &&
+            content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX)
+        )
+        .map(
+          content =>
+            JSON.parse(
+              content.slice(PLAN_APPROVAL_STATE_MESSAGE_PREFIX.length)
+            ) as { status: string }
+        )
+        .filter(state => state.status === "ready");
+      expect(readyStates).toHaveLength(0);
+    } finally {
+      computer.mockImplementation(defaultComputer);
+    }
+  });
+
   it("replays reasoning_content on Kimi K3 tool-call messages in the workspace loop", async () => {
     chatMessages.mockResolvedValueOnce([]);
     chatWithAiGateway

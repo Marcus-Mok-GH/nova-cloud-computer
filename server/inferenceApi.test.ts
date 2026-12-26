@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildOpenAiChatCompletion,
   buildOpenAiSseChunk,
+  checkInferenceApiRateLimit,
+  INFERENCE_API_RPM_LIMIT,
   InferenceApiError,
   inferenceApiModels,
   mapGatewayClientError,
@@ -9,6 +11,7 @@ import {
   NOVA_PRO_MODEL_ID,
   parseInferenceApiMessages,
   readApiKeyFromRequest,
+  resetInferenceApiRateLimits,
   resolveInferenceModel,
 } from "./inferenceApi";
 import { AiGatewayClientError } from "./aiGateway";
@@ -212,5 +215,45 @@ describe("OpenAI response shapes", () => {
 
     const without = buildOpenAiSseChunk("chatcmpl-1", "chat-small-latest", { role: "assistant" }, null);
     expect("x-nova-priority" in JSON.parse(without.slice("data: ".length).trim())).toBe(false);
+  });
+});
+
+describe("checkInferenceApiRateLimit", () => {
+  it("allows 15 requests a minute per owner, then refuses", () => {
+    resetInferenceApiRateLimits();
+    expect(INFERENCE_API_RPM_LIMIT).toBe(15);
+    const start = 1_000_000;
+    for (let i = 0; i < 15; i += 1) {
+      expect(checkInferenceApiRateLimit(1, start + i).allowed).toBe(true);
+    }
+    const refused = checkInferenceApiRateLimit(1, start + 15);
+    // The oldest accepted request (at `start`) leaves the window 59.985s later.
+    expect(refused).toEqual({ allowed: false, retryAfterSeconds: 60 });
+  });
+
+  it("frees a slot once the oldest request leaves the minute window", () => {
+    resetInferenceApiRateLimits();
+    const start = 2_000_000;
+    for (let i = 0; i < 15; i += 1) checkInferenceApiRateLimit(7, start);
+    expect(checkInferenceApiRateLimit(7, start + 59_999).allowed).toBe(false);
+    expect(checkInferenceApiRateLimit(7, start + 60_000).allowed).toBe(true);
+  });
+
+  it("does not record refused requests", () => {
+    resetInferenceApiRateLimits();
+    const start = 3_000_000;
+    for (let i = 0; i < 15; i += 1) checkInferenceApiRateLimit(9, start);
+    // Refused at +30s: if these were recorded they would still hold slots at +60s.
+    for (let i = 0; i < 50; i += 1) expect(checkInferenceApiRateLimit(9, start + 30_000).allowed).toBe(false);
+    for (let i = 0; i < 15; i += 1) expect(checkInferenceApiRateLimit(9, start + 60_000).allowed).toBe(true);
+    expect(checkInferenceApiRateLimit(9, start + 60_000).allowed).toBe(false);
+  });
+
+  it("keeps each owner's window separate", () => {
+    resetInferenceApiRateLimits();
+    const start = 4_000_000;
+    for (let i = 0; i < 15; i += 1) checkInferenceApiRateLimit(11, start);
+    expect(checkInferenceApiRateLimit(11, start).allowed).toBe(false);
+    expect(checkInferenceApiRateLimit(12, start).allowed).toBe(true);
   });
 });

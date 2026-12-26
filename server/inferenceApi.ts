@@ -209,6 +209,39 @@ export function mapGatewayClientError(error: AiGatewayClientError): { status: nu
   }
 }
 
+/**
+ * Requests a single API owner may make to the model endpoint per minute. The
+ * window is a sliding log of accepted requests kept in process memory, so
+ * the limit applies per server instance (the same model as the support bot's
+ * limiter). Rejected requests are not recorded, so a caller who backs off
+ * recovers as soon as the oldest accepted request leaves the window.
+ */
+export const INFERENCE_API_RPM_LIMIT = 15;
+const INFERENCE_API_RATE_WINDOW_MS = 60_000;
+const inferenceApiRequestLog = new Map<number, number[]>();
+
+export function checkInferenceApiRateLimit(
+  ownerId: number,
+  now = Date.now()
+): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
+  const recent = (inferenceApiRequestLog.get(ownerId) ?? []).filter(
+    at => now - at < INFERENCE_API_RATE_WINDOW_MS
+  );
+  if (recent.length >= INFERENCE_API_RPM_LIMIT) {
+    inferenceApiRequestLog.set(ownerId, recent);
+    const retryAfterMs = recent[0] + INFERENCE_API_RATE_WINDOW_MS - now;
+    return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000)) };
+  }
+  recent.push(now);
+  inferenceApiRequestLog.set(ownerId, recent);
+  return { allowed: true };
+}
+
+/** Test hook: forgets every owner's request history. */
+export function resetInferenceApiRateLimits() {
+  inferenceApiRequestLog.clear();
+}
+
 function sendError(res: Response, status: number, message: string, type: string, code: string) {
   return res.status(status).json(openAiErrorPayload(status, message, type, code));
 }
@@ -317,6 +350,17 @@ inferenceApiRouter.post("/chat/completions", async (req: Request, res: Response)
   try {
     const ownerId = await requireApiOwner(req, res);
     if (ownerId === null) return;
+    const rate = checkInferenceApiRateLimit(ownerId);
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+      return sendError(
+        res,
+        429,
+        `Rate limit exceeded: ${INFERENCE_API_RPM_LIMIT} requests per minute. Retry in ${rate.retryAfterSeconds} seconds.`,
+        "rate_limit_error",
+        "rate_limit_exceeded"
+      );
+    }
     failedOwnerId = ownerId;
     const { messages, model, stream } = parseInferenceApiMessages(req.body ?? {});
     // The API is BYOK-aware: an active workspace custom model is a callable

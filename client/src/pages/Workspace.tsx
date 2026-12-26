@@ -700,24 +700,28 @@ export default function Workspace() {
                         return row.live ? (
                           <div
                             key={row.key}
-                            className="chat-in flex w-full shrink-0 flex-col"
+                            className="chat-in flex w-full shrink-0 flex-col items-end"
                           >
-                            {novaLeadsRow(index) && (
-                              <p className="mb-1 ms-1 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                                Nova
-                              </p>
-                            )}
-                            <LiveActivityCard
-                              activities={row.activities}
-                              working={agentIsWorking}
-                            />
+                            <div className="w-full min-w-0 max-w-[68ch]">
+                              {novaLeadsRow(index) && (
+                                <p className="mb-1 ms-1 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                                  Nova
+                                </p>
+                              )}
+                              <LiveActivityCard
+                                activities={row.activities}
+                                working={agentIsWorking}
+                              />
+                            </div>
                           </div>
                         ) : (
                           <div
                             key={row.key}
-                            className="chat-in flex w-full shrink-0"
+                            className="chat-in flex w-full shrink-0 justify-end"
                           >
-                            <ToolRunGroup activities={row.activities} />
+                            <div className="w-full min-w-0 max-w-[68ch]">
+                              <ToolRunGroup activities={row.activities} />
+                            </div>
                           </div>
                         );
                       if (row.kind === "user") {
@@ -745,7 +749,7 @@ export default function Workspace() {
                         return (
                           <div
                             key={row.key}
-                            className="chat-in flex w-full shrink-0"
+                            className="chat-in flex w-full shrink-0 justify-start"
                           >
                             <div className="flex min-w-0 max-w-[68ch] flex-col gap-1">
                               <div className="min-w-0 break-words text-[15px] leading-6 text-foreground">
@@ -770,8 +774,8 @@ export default function Workspace() {
                           key={row.key}
                           className="chat-in flex w-full shrink-0 flex-col"
                         >
-                          <div className="min-w-0 max-w-[68ch]">
-                            <div className="mb-2 flex items-center gap-2">
+                          <div className="min-w-0 max-w-[68ch] self-end">
+                            <div className="mb-2 flex items-center justify-end gap-2">
                               {novaLeadsRow(index) && (
                                 <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                                   Nova
@@ -811,7 +815,7 @@ export default function Workspace() {
                             {/* The sanitized error block never offers a copy:
                                 its raw detail stays out of the DOM. */}
                             {!unavailable && (
-                              <div className="mt-1.5 flex justify-start gap-1.5">
+                              <div className="mt-1.5 flex justify-end gap-1.5">
                                 <SpeakMessageButton
                                   text={row.content}
                                   disabled={streaming}
@@ -902,7 +906,7 @@ export default function Workspace() {
                     })
                   )}
                   {showTyping && (
-                    <div className="chat-in flex w-full shrink-0">
+                    <div className="chat-in flex w-full shrink-0 justify-end">
                       <div className="flex min-w-0 max-w-[68ch] items-center gap-2.5 px-1">
                         <WorkingAnimation size={24} />
                         {typingLabel && (
@@ -919,8 +923,8 @@ export default function Workspace() {
                       role="alert"
                       className="chat-in flex w-full shrink-0 flex-col"
                     >
-                      <div className="min-w-0 max-w-[68ch]">
-                        <div className="mb-2 flex items-center gap-2">
+                      <div className="min-w-0 max-w-[68ch] self-end">
+                        <div className="mb-2 flex items-center justify-end gap-2">
                           <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                             Nova
                           </p>

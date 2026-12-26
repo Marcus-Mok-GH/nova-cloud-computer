@@ -178,7 +178,7 @@ export function AdminUserContent({ userId }: { userId: number }) {
                         return (
                           <div
                             key={message.id}
-                            className="flex items-center gap-2"
+                            className="flex items-center justify-end gap-2"
                           >
                             <div
                               className={toolChipContainerClass(tool, "line")}
@@ -195,13 +195,13 @@ export function AdminUserContent({ userId }: { userId: number }) {
                       return (
                         <div key={message.id} className="flex flex-col">
                           <p
-                            className={`mb-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground ${isUser ? "text-end" : ""}`}
+                            className={`mb-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground ${isUser ? "text-start" : "text-end"}`}
                           >
                             {isUser ? "User" : "Nova"} ·{" "}
                             {formatStamp(message.createdAt)}
                           </p>
                           <div
-                            className={`flex w-full ${isUser ? "justify-end" : "justify-start"}`}
+                            className={`flex w-full ${isUser ? "justify-start" : "justify-end"}`}
                           >
                             {isUser ? (
                               <div className="max-h-64 max-w-[92%] overflow-y-auto whitespace-pre-wrap break-words border border-primary/20 bg-primary px-3.5 py-2.5 text-sm leading-6 text-primary-foreground shadow-sm sm:max-w-[75%]">

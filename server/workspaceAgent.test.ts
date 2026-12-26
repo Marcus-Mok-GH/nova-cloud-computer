@@ -718,6 +718,108 @@ describe("Nova tool-calling workspace agent", () => {
     );
   });
 
+  it("still marks a drafted plan ready when an earlier research step failed", async () => {
+    // A planning run routinely consults the web, and one failed search says
+    // nothing about the plan the model went on to draft. The reader was shown
+    // that plan, so the approval controls must still appear - otherwise the
+    // chat is left in plan mode with no way to approve anything.
+    const createdFiles: Array<{
+      id: number;
+      name: string;
+      folderId: null;
+      content: string;
+    }> = [];
+    const defaultComputer = computer.getMockImplementation();
+    const defaultCreateFile = createFile.getMockImplementation();
+    computer.mockImplementation(async () => ({
+      workspace: {
+        id: 41,
+        persistentSandboxId: "sbx-vm",
+        snapshotId: null,
+        fileRevision: 0,
+        snapshotRevision: null,
+      },
+      folders: [],
+      files: [...createdFiles],
+    }));
+    createFile.mockImplementation(async (_owner, input) => {
+      const row = {
+        id: 50,
+        name: input.name,
+        folderId: null,
+        content: input.content ?? "",
+      };
+      createdFiles.push(row);
+      return row;
+    });
+    try {
+      runResearchMock
+        .mockReset()
+        .mockRejectedValue(new Error("researcher unavailable"));
+      chatMessages.mockResolvedValueOnce([]);
+      chatWithAiGateway.mockReset().mockImplementation(endTurnEchoOnNudge);
+      chatWithAiGateway
+        .mockResolvedValueOnce(
+          chatResult({
+            toolCalls: [
+              {
+                id: "call-plan-1",
+                name: "start_planning",
+                arguments: JSON.stringify({ task: "create a landing page" }),
+              },
+            ],
+          })
+        )
+        .mockResolvedValueOnce(
+          chatResult({
+            toolCalls: [
+              {
+                id: "call-plan-2",
+                name: "research_web",
+                arguments: JSON.stringify({ topic: "landing page ideas" }),
+              },
+            ],
+          })
+        )
+        .mockResolvedValueOnce(
+          chatResult({
+            toolCalls: [
+              {
+                id: "call-plan-3",
+                name: "create_plan",
+                arguments: JSON.stringify({ content: "# Plan" }),
+              },
+            ],
+          })
+        )
+        .mockResolvedValueOnce(chatResult({ text: "Here is the plan." }));
+      await runWorkspaceAgent(1, 3, "create a landing page");
+      // The plan was drafted and the reply presented it, so the ledger holds a
+      // ready state for the exact revision the web controls approve.
+      const ready = append.mock.calls
+        .map(call => call[1]?.content)
+        .filter(
+          (content): content is string =>
+            typeof content === "string" &&
+            content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX)
+        )
+        .map(content =>
+          JSON.parse(
+            content.slice(PLAN_APPROVAL_STATE_MESSAGE_PREFIX.length)
+          ) as { status: string; revision?: string }
+        )
+        .find(state => state.status === "ready");
+      expect(ready).toBeTruthy();
+      expect(ready?.revision).toBe(
+        createHash("sha256").update("# Plan", "utf8").digest("hex")
+      );
+    } finally {
+      computer.mockImplementation(defaultComputer);
+      createFile.mockImplementation(defaultCreateFile);
+      runResearchMock.mockReset();
+    }
+  });
+
   it("replays reasoning_content on Kimi K3 tool-call messages in the workspace loop", async () => {
     chatMessages.mockResolvedValueOnce([]);
     chatWithAiGateway

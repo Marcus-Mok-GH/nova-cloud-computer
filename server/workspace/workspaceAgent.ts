@@ -2117,6 +2117,14 @@ ${
     else if (hasReply && citationBlock && streamedReplyChars > 0)
       await options.onChunk?.(citationBlock);
     const message = hasReply ? await persistAssistant(reply) : undefined;
+    // A settled planning turn offers its plan for approval whenever the plan
+    // document is there to approve - written this run, or already sitting at
+    // the revision an earlier turn marked ready. A step that failed along the
+    // way (a web search that rate-limited, a thinker call that timed out) says
+    // nothing about the plan itself, so it must not withhold the controls: the
+    // reader was shown a complete plan and was left with no way to approve it.
+    // The plan-write tools are already covered by `planWrittenThisRun`, and an
+    // unchanged plan by `unchangedReadyPlan`.
     if (
       !options.emailReply &&
       !options.agentChat &&
@@ -2125,8 +2133,7 @@ ${
       activePlanId &&
       endTurnCalled &&
       hasReply &&
-      !closedByDeadline &&
-      failedSteps.length === 0
+      !closedByDeadline
     ) {
       const settledComputer = await getWorkspaceComputer(ownerId);
       const planFile = settledComputer.files.find(

@@ -1,3 +1,14 @@
+2026-12-25 - fix(chat): show the plan approval controls even when a research step failed
+
+A planning turn only marked its plan ready for approval when every tool call in
+the run succeeded, so one failed step - a web search that rate-limited, a
+thinker call that timed out - left the reader with a complete plan and no way
+to approve it. The plan document is the thing being approved, and it is
+already guaranteed to be present and current by the plan-written-this-run and
+unchanged-ready-revision checks, so the failed-step condition came out. A
+settled plan-mode turn now records the ready state (and the web controls
+appear) whenever the plan it presented is there to approve.
+
 2026-12-25 - feat(automations): edit automations by sentence or by controls
 
 An automation can now be changed two more ways, beside creating it by

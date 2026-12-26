@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
     role: "user" | "assistant";
     content: string;
   }>,
+  chatMessagesIsLoading: false,
   agentRunStatus: { active: false as boolean },
   subscription: {
     data: {
@@ -177,7 +178,15 @@ vi.mock("@/lib/trpc", () => ({
     chats: {
       create: { useMutation: () => mutation },
       messages: {
-        useQuery: () => ({ data: state.chatMessages, isLoading: false }),
+        // A genuinely pending query has no data yet; an empty array is a
+        // settled payload. Model that here so isLoading stays realistic.
+        useQuery: () => ({
+          data:
+            state.chatMessagesIsLoading && state.chatMessages.length === 0
+              ? undefined
+              : state.chatMessages,
+          isLoading: state.chatMessagesIsLoading,
+        }),
       },
       runStatus: {
         useQuery: () => ({
@@ -289,6 +298,7 @@ describe("Workspace rendered browser states", () => {
       isLoading: false,
     };
     state.chatMessages = [];
+    state.chatMessagesIsLoading = false;
     state.agentRunStatus = { active: false };
     state.envVarRequests = [];
     state.composioStatus = {
@@ -547,6 +557,26 @@ describe("Workspace rendered browser states", () => {
     expect(markup).not.toContain("Ask internal service");
     expect(markup).not.toContain("Run in agent VM");
     expect(markup).not.toContain("provider-specific controls");
+  });
+
+  it("keeps the transcript on screen while an incremental poll is in flight", () => {
+    // Mid-run, the cursor-advancing messages query can momentarily report
+    // loading again. The rows already on screen must win over the loader.
+    state.chatMessages = [
+      { id: 1, role: "user", content: "still here please" },
+      { id: 2, role: "assistant", content: "flicker-free transcript" },
+    ];
+    state.chatMessagesIsLoading = true;
+    state.agentRunStatus = { active: true };
+    const markup = renderChat();
+    expect(markup).toContain("flicker-free transcript");
+    expect(markup).not.toContain("Opening the thread");
+  });
+
+  it("shows the opening state only before the thread has any rows", () => {
+    state.chatMessages = [];
+    state.chatMessagesIsLoading = true;
+    expect(renderChat()).toContain("Opening the thread");
   });
 
   it("renders an unavailable-AI persisted message as an explicit error without exposing backend internals", () => {

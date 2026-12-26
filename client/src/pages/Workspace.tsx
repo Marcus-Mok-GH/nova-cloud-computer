@@ -636,8 +636,12 @@ export default function Workspace() {
             >
               <div className="min-w-0">
                 <div className="flex min-w-0 flex-col gap-6">
-                  {savedMessages.isLoading ? (
-                    <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
+                  {savedMessages.isLoading && rows.length === 0 ? (
+                    <div
+                      role="status"
+                      className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"
+                    >
+                      <Loader2 className="size-4 animate-spin" aria-hidden />
                       <span>Opening the thread…</span>
                     </div>
                   ) : rows.length === 0 && !agentIsWorking ? (

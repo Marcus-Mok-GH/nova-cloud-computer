@@ -32,6 +32,8 @@ import { consumeChatAway, markChatAway } from "@/lib/awayChats";
 import { canStopChatWork, messagesIntervalMs, runStatusIntervalMs } from "@/lib/chatPolling";
 import {
   EMPTY_CHAT_LEDGER,
+  isInitialChatLoading,
+  keepChatLedgerSlice,
   mergeChatLedger,
   type ChatLedgerState,
 } from "@/lib/chatLedger";
@@ -325,6 +327,14 @@ export function useWorkspaceChat({
     {
       enabled: Boolean(chatId),
       retry: false,
+      // The cursor is part of the query key, so every batch of new rows
+      // (frequent while an agent run is writing) swaps in a fresh query
+      // with no cache of its own. Keeping the previous slice as placeholder
+      // data stops that swap from reading as a brand-new load and blanking
+      // the transcript; the guard inside keepChatLedgerSlice makes sure a
+      // different chat never inherits this chat's rows.
+      placeholderData: previousData =>
+        keepChatLedgerSlice(previousData, ledger, chatId),
       refetchOnWindowFocus: true,
       refetchInterval: Boolean(chatId)
         ? messagesIntervalMs({
@@ -341,19 +351,31 @@ export function useWorkspaceChat({
   );
   useEffect(() => {
     const rows = ledgerQuery.data;
-    if (!chatId || !rows || appliedLedgerPayloadRef.current === rows) return;
+    // Placeholder data is the previous query's slice shown while the next
+    // one loads — never new information, so never merge it. (The identity
+    // check below usually dedupes it, but a revert resets that guard.)
+    if (!chatId || !rows || ledgerQuery.isPlaceholderData) return;
+    if (appliedLedgerPayloadRef.current === rows) return;
     appliedLedgerPayloadRef.current = rows;
     setLedger(current => mergeChatLedger(current, rows, chatId));
   }, [chatId, ledgerQuery.data]);
+  const hasChatLedgerRows =
+    ledger.chatId === chatId && ledger.rows.length > 0;
   const savedMessages = {
     ...ledgerQuery,
+    // `isLoading` is only the initial load. The raw query flag flips back
+    // on whenever the cursor-advancing key changes mid-run; with rows
+    // already held (or any payload returned) that is a background refresh
+    // and the transcript must stay put instead of swapping to a loader.
+    isLoading: isInitialChatLoading({
+      isLoading: ledgerQuery.isLoading,
+      hasLedgerRows: hasChatLedgerRows,
+      hasQueryData: ledgerQuery.data !== undefined,
+    }),
     // Before the first payload has been merged (a loading chat, or a render
     // that cannot run effects) fall back to whatever the query returned, so
     // consumers keep seeing the same shape they always did.
-    data:
-      ledger.chatId === chatId && ledger.rows.length > 0
-        ? ledger.rows
-        : ledgerQuery.data,
+    data: hasChatLedgerRows ? ledger.rows : ledgerQuery.data,
   };
   const agentIsWorking = isStreaming || Boolean(runStatus.data?.active);
   const canStopRun =
@@ -818,7 +840,16 @@ export function useWorkspaceChat({
       appliedLedgerPayloadRef.current = null;
       setLedger({ chatId, rows: [], cursor: undefined });
       await new Promise(resolve => setTimeout(resolve, 0));
-      await savedMessages.refetch();
+      const refreshed = await savedMessages.refetch();
+      // A cached pre-revert payload can land in the emptied ledger while
+      // this refetch is in flight, and a same-chat merge only appends — so
+      // replace wholesale with the fresh history instead of merging into
+      // whatever stale rows arrived first. Without this the deleted tail
+      // survives in the ledger until the next reload.
+      if (refreshed.data && viewedChatIdRef.current === chatId) {
+        appliedLedgerPayloadRef.current = refreshed.data;
+        setLedger(mergeChatLedger(EMPTY_CHAT_LEDGER, refreshed.data, chatId));
+      }
       await sendMessage(chatId, resendContent);
     } catch (error) {
       // The revert already happened: put the prompt back in the composer so

@@ -5,12 +5,18 @@ import {
   BadgeCheck,
   Bell,
   Bot,
+  Check,
+  ChevronDown,
+  Copy,
   Database,
+  Download,
   Eye,
   FileText,
+  Folder,
   Loader2,
   MessageSquareText,
   RotateCcw,
+  Search,
   ShieldCheck,
   Terminal,
   Trash2,
@@ -94,222 +100,504 @@ function filterAccounts<
   });
 }
 
+/** Copy text to the clipboard; used by the admin inspector's copy buttons. */
+function copyAdminText(text: string, label: string) {
+  const done = () =>
+    toast.success(`${label} copied to clipboard.`);
+  if (navigator.clipboard?.writeText) {
+    void navigator.clipboard.writeText(text).then(done, () => done());
+    return;
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  try {
+    document.execCommand("copy");
+  } catch {
+    // Clipboard unavailable in this context; the content stays visible on screen.
+  }
+  document.body.removeChild(area);
+  done();
+}
+
+/** Download text content as a file (admin inspection of workspace files). */
+function downloadAdminText(filename: string, content: string, mimeType: string) {
+  const url = URL.createObjectURL(
+    new Blob([content], { type: mimeType || "text/plain" })
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+type AdminInspectTab = "chats" | "files";
+type AdminFileSort = "updated" | "name" | "size";
+
+function isInternalChatMessage(content: string) {
+  return (
+    content.startsWith(SPECIALIST_ACCEPTANCE_MESSAGE_PREFIX) ||
+    content.startsWith(AGENT_MODE_MESSAGE_PREFIX) ||
+    content.startsWith(FOLLOW_UP_MESSAGE_PREFIX)
+  );
+}
+
+/** One message bubble in the admin chat log, with expand + copy. */
+function AdminMessageBubble({
+  role,
+  content,
+  createdAt,
+}: {
+  role: "user" | "assistant";
+  content: string;
+  createdAt: Date | string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const isUser = role === "user";
+  const long = content.length > 1200 || content.split("\n").length > 14;
+  return (
+    <div className="flex flex-col">
+      <div
+        className={`mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-wide text-muted-foreground ${isUser ? "text-left" : "flex-row-reverse text-right"}`}
+      >
+        <span>
+          {isUser ? "User" : "Nova"} · {formatStamp(createdAt)}
+        </span>
+        <button
+          type="button"
+          aria-label="Copy message"
+          title="Copy message"
+          className="pill-btn inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] normal-case"
+          onClick={() => {
+            copyAdminText(content, "Message");
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          }}
+        >
+          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+        {long && (
+          <button
+            type="button"
+            className="pill-btn px-1.5 py-0.5 text-[10px] normal-case"
+            onClick={() => setExpanded(value => !value)}
+          >
+            {expanded ? "Show less" : "Show all"}
+          </button>
+        )}
+      </div>
+      <div className="flex w-full">
+        {isUser ? (
+          <div
+            data-message-role="user"
+            className={`mr-auto max-w-[92%] whitespace-pre-wrap break-words border border-primary/20 bg-primary px-3.5 py-2.5 text-sm leading-6 text-primary-foreground shadow-sm sm:max-w-[75%] ${expanded || !long ? "" : "max-h-64 overflow-y-auto"}`}
+          >
+            {content}
+          </div>
+        ) : (
+          <div
+            data-message-role="assistant"
+            className={`ml-auto max-w-[92%] border border-border border-s-2 border-s-primary/40 bg-card/65 px-3.5 py-2.5 text-sm leading-6 shadow-sm dark:border-white/10 dark:bg-white/[0.045] sm:max-w-[75%] ${expanded || !long ? "" : "max-h-80 overflow-y-auto"}`}
+          >
+            <div className="break-words text-foreground">
+              <MarkdownText text={content} />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Full content of one workspace file: line numbers, copy, download. */
+function AdminFileViewer({
+  userId,
+  file,
+}: {
+  userId: number;
+  file: {
+    id: number;
+    name: string;
+    folderName: string | null;
+    mimeType: string;
+    preview: string;
+  };
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const query = trpc.admin.userFileContent.useQuery(
+    { userId, fileId: file.id },
+    { retry: false }
+  );
+  const content = query.data?.content ?? "";
+  const shown = query.data ? content : file.preview;
+  const lines = shown.split("\n");
+  const truncated = lines.length > 120;
+  const visibleLines = expanded || !truncated ? lines : lines.slice(0, 120);
+  return (
+    <div className="mt-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          className="pill-btn inline-flex items-center gap-1 px-2 py-1 text-[11px]"
+          onClick={() => {
+            copyAdminText(shown, "File content");
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          }}
+        >
+          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+        <button
+          type="button"
+          className="pill-btn inline-flex items-center gap-1 px-2 py-1 text-[11px]"
+          disabled={!query.data}
+          onClick={() =>
+            downloadAdminText(file.name, content, file.mimeType)
+          }
+        >
+          <Download className="size-3" /> Download
+        </button>
+        {truncated && (
+          <button
+            type="button"
+            className="pill-btn px-2 py-1 text-[11px]"
+            onClick={() => setExpanded(value => !value)}
+          >
+            {expanded
+              ? "Show less"
+              : `Show all ${lines.length.toLocaleString()} lines`}
+          </button>
+        )}
+        <span className="text-[11px] text-muted-foreground">
+          {query.isLoading
+            ? "Loading full content…"
+            : query.data
+              ? `${lines.length.toLocaleString()} lines · ${shown.length.toLocaleString()} chars`
+              : "Showing preview — open to load full content"}
+        </span>
+      </div>
+      {query.isError ? (
+        <div className="mt-2 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+          Couldn't load file content.
+          <button
+            onClick={() => query.refetch()}
+            className="pill-btn px-2.5 py-1 text-[11px]"
+          >
+            Retry
+          </button>
+        </div>
+      ) : shown ? (
+        <div className="mt-2 max-h-[32rem] overflow-auto rounded-lg bg-muted/60 font-mono text-xs leading-5 text-foreground/90">
+          <table className="w-full border-collapse">
+            <tbody>
+              {visibleLines.map((line, index) => (
+                <tr key={index} className="align-top hover:bg-muted/80">
+                  <td className="w-10 select-none px-2 py-0 text-right text-muted-foreground/70">
+                    {index + 1}
+                  </td>
+                  <td className="whitespace-pre-wrap break-words px-2 py-0">
+                    {line || " "}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="mt-2 text-xs text-muted-foreground">(empty file)</p>
+      )}
+    </div>
+  );
+}
+
 /** Read-only inspection of one account's chats and workspace files. */
 export function AdminUserContent({ userId }: { userId: number }) {
+  const [tab, setTab] = useState<AdminInspectTab>("chats");
+  const [chatSearch, setChatSearch] = useState("");
+  const [fileSearch, setFileSearch] = useState("");
+  const [fileSort, setFileSort] = useState<AdminFileSort>("updated");
+  const [folderFilter, setFolderFilter] = useState<string>("all");
   const [openFileId, setOpenFileId] = useState<number | null>(null);
+  const [openChatId, setOpenChatId] = useState<string | null>(null);
 
-  const chatsQuery = trpc.admin.userChats.useQuery(
-    { userId },
-    { retry: false }
-  );
-  const filesQuery = trpc.admin.userFiles.useQuery(
-    { userId },
-    { retry: false }
-  );
-  const fileContentQuery = trpc.admin.userFileContent.useQuery(
-    { userId, fileId: openFileId ?? 0 },
-    { enabled: openFileId !== null, retry: false }
-  );
+  const chatsQuery = trpc.admin.userChats.useQuery({ userId }, { retry: false });
+  const filesQuery = trpc.admin.userFiles.useQuery({ userId }, { retry: false });
 
   const chats = chatsQuery.data ?? [];
   const files = filesQuery.data ?? [];
 
+  const chatTerm = chatSearch.trim().toLowerCase();
+  const visibleChats = chats
+    .map(chat => {
+      const messages = chat.messages.filter(
+        message => !isInternalChatMessage(message.content)
+      );
+      const matches =
+        !chatTerm ||
+        chat.title.toLowerCase().includes(chatTerm) ||
+        messages.some(message => message.content.toLowerCase().includes(chatTerm));
+      return { chat, messages, matches };
+    })
+    .filter(entry => entry.matches);
+
+  const folders = Array.from(
+    new Set(files.map(file => file.folderName ?? "(root)"))
+  ).sort();
+  const fileTerm = fileSearch.trim().toLowerCase();
+  const visibleFiles = files
+    .filter(file => {
+      if (folderFilter !== "all" && (file.folderName ?? "(root)") !== folderFilter)
+        return false;
+      if (!fileTerm) return true;
+      return (
+        file.name.toLowerCase().includes(fileTerm) ||
+        (file.folderName ?? "").toLowerCase().includes(fileTerm) ||
+        file.preview.toLowerCase().includes(fileTerm)
+      );
+    })
+    .sort((a, b) => {
+      if (fileSort === "name") return a.name.localeCompare(b.name);
+      if (fileSort === "size") return b.sizeBytes - a.sizeBytes;
+      return (
+        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+      );
+    });
+
+  const tabButtonClass = (active: boolean) =>
+    `inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+      active
+        ? "bg-primary text-primary-foreground"
+        : "bg-muted/70 text-muted-foreground hover:text-foreground"
+    }`;
+
   return (
-    <div className="w-full space-y-5 rounded-2xl bg-muted/40 p-4">
-      <div>
-        <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+    <div className="w-full space-y-4 rounded-2xl bg-muted/40 p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className={tabButtonClass(tab === "chats")}
+          onClick={() => setTab("chats")}
+        >
           <MessageSquareText className="size-3.5" /> Chats{" "}
           {chatsQuery.isLoading ? "…" : `(${chats.length})`}
-        </p>
-        {chatsQuery.isError ? (
-          <div className="mt-2 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
-            Couldn't load chats.
-            <button
-              onClick={() => chatsQuery.refetch()}
-              className="pill-btn px-2.5 py-1 text-[11px]"
-            >
-              Retry
-            </button>
-          </div>
-        ) : chatsQuery.isLoading ? (
-          <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="size-3.5 animate-spin" /> Loading chats…
-          </div>
-        ) : chats.length === 0 ? (
-          <p className="mt-2 text-xs text-muted-foreground">
-            No chats in this workspace.
-          </p>
-        ) : (
-          <div className="mt-2 space-y-2">
-            {chats.map(chat => {
-              // Internal bookkeeping rows (specialist acceptance state) are never rendered;
-              // tool activity rows are kept and shown as compact chips below.
-              const messages = chat.messages.filter(
-                message =>
-                  !message.content.startsWith(
-                    SPECIALIST_ACCEPTANCE_MESSAGE_PREFIX
-                  ) &&
-                  !message.content.startsWith(AGENT_MODE_MESSAGE_PREFIX) &&
-                  !message.content.startsWith(FOLLOW_UP_MESSAGE_PREFIX)
-              );
-              return (
-                <details
-                  key={chat.id}
-                  className="rounded-xl border border-border bg-card px-3 py-2 dark:border-white/10 dark:bg-card"
-                >
-                  <summary className="cursor-pointer text-sm font-semibold">
-                    {chat.title}
-                    <span className="ms-2 text-xs font-normal text-muted-foreground">
-                      {messages.length} messages · {formatStamp(chat.updatedAt)}
-                    </span>
-                  </summary>
-                  <div className="mt-2.5 space-y-2.5">
-                    {messages.length === 0 && (
-                      <p className="text-xs text-muted-foreground">
-                        No messages.
-                      </p>
-                    )}
-                    {messages.map(message => {
-                      const tool =
-                        message.role === "assistant"
-                          ? parsePersistedToolActivity(message.content)
-                          : null;
-                      if (tool) {
-                        return (
-                          <div
-                            key={message.id}
-                            className="ml-auto flex w-fit items-center gap-2"
-                          >
-                            <div
-                              className={toolChipContainerClass(tool, "line")}
-                            >
-                              <ToolActivityLine activity={tool} />
-                            </div>
-                            <span className="shrink-0 text-[10px] text-muted-foreground">
-                              {formatStamp(message.createdAt)}
-                            </span>
-                          </div>
-                        );
-                      }
-                      const isUser = message.role === "user";
-                      return (
-                        <div key={message.id} className="flex flex-col">
-                          <p
-                            className={`mb-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground ${isUser ? "text-left" : "text-right"}`}
-                          >
-                            {isUser ? "User" : "Nova"} ·{" "}
-                            {formatStamp(message.createdAt)}
-                          </p>
-                          <div className="flex w-full">
-                            {isUser ? (
-                              <div
-                                data-message-role="user"
-                                className="mr-auto max-h-64 max-w-[92%] overflow-y-auto whitespace-pre-wrap break-words border border-primary/20 bg-primary px-3.5 py-2.5 text-sm leading-6 text-primary-foreground shadow-sm sm:max-w-[75%]"
-                              >
-                                {message.content}
-                              </div>
-                            ) : (
-                              <div
-                                data-message-role="assistant"
-                                className="ml-auto max-h-80 max-w-[92%] overflow-y-auto border border-border border-s-2 border-s-primary/40 bg-card/65 px-3.5 py-2.5 text-sm leading-6 shadow-sm dark:border-white/10 dark:bg-white/[0.045] sm:max-w-[75%]"
-                              >
-                                <div className="break-words text-foreground">
-                                  <MarkdownText text={message.content} />
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </details>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      <div>
-        <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+        </button>
+        <button
+          type="button"
+          className={tabButtonClass(tab === "files")}
+          onClick={() => setTab("files")}
+        >
           <FileText className="size-3.5" /> Files{" "}
           {filesQuery.isLoading ? "…" : `(${files.length})`}
-        </p>
-        {filesQuery.isError ? (
-          <div className="mt-2 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
-            Couldn't load files.
-            <button
-              onClick={() => filesQuery.refetch()}
-              className="pill-btn px-2.5 py-1 text-[11px]"
-            >
-              Retry
-            </button>
-          </div>
-        ) : filesQuery.isLoading ? (
-          <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="size-3.5 animate-spin" /> Loading files…
-          </div>
-        ) : files.length === 0 ? (
-          <p className="mt-2 text-xs text-muted-foreground">
-            No files in this workspace.
-          </p>
-        ) : (
-          <ul className="mt-2 space-y-2">
-            {files.map(file => {
-              const isOpen = openFileId === file.id;
-              return (
-                <li
-                  key={file.id}
-                  className="rounded-xl border border-border bg-card px-3 py-2 dark:border-white/10 dark:bg-card"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="min-w-0 truncate text-sm font-semibold">
-                      {file.folderName ? (
-                        <span className="text-muted-foreground">
-                          {file.folderName}/
-                        </span>
-                      ) : (
-                        ""
-                      )}
-                      {file.name}
-                      <span className="ms-2 text-xs font-normal text-muted-foreground">
-                        {formatFileSize(file.sizeBytes, "decimal")} · {file.mimeType} ·{" "}
-                        {formatStamp(file.updatedAt)}
-                      </span>
-                    </p>
-                    <button
-                      onClick={() => setOpenFileId(isOpen ? null : file.id)}
-                      className="pill-btn shrink-0 px-2.5 py-1 text-[11px]"
-                    >
-                      {isOpen ? "Hide" : "View"}
-                    </button>
-                  </div>
-                  {isOpen &&
-                    (fileContentQuery.isError ? (
-                      <div className="mt-2 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
-                        Couldn't load file content.
-                        <button
-                          onClick={() => fileContentQuery.refetch()}
-                          className="pill-btn px-2.5 py-1 text-[11px]"
-                        >
-                          Retry
-                        </button>
-                      </div>
-                    ) : (
-                      <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 p-3 text-xs text-foreground/90">
-                        {fileContentQuery.isLoading
-                          ? "Loading…"
-                          : fileContentQuery.data?.content ||
-                            file.preview ||
-                            "(empty file)"}
-                      </pre>
-                    ))}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        </button>
+        <span className="ms-auto hidden text-[11px] text-muted-foreground sm:block">
+          Read-only inspection — admins cannot edit this content.
+        </span>
       </div>
+
+      {tab === "chats" ? (
+        <div>
+          <label className="relative block">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="search"
+              value={chatSearch}
+              onChange={event => setChatSearch(event.target.value)}
+              placeholder="Search chats by title or message text…"
+              className="w-full rounded-full border border-border bg-card py-1.5 pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-primary/50 dark:border-white/10"
+            />
+          </label>
+          {chatsQuery.isError ? (
+            <div className="mt-2 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+              Couldn't load chats.
+              <button onClick={() => chatsQuery.refetch()} className="pill-btn px-2.5 py-1 text-[11px]">
+                Retry
+              </button>
+            </div>
+          ) : chatsQuery.isLoading ? (
+            <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin" /> Loading chats…
+            </div>
+          ) : chats.length === 0 ? (
+            <p className="mt-2 text-xs text-muted-foreground">No chats in this workspace.</p>
+          ) : visibleChats.length === 0 ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              No chats match “{chatSearch.trim()}”.
+            </p>
+          ) : (
+            <div className="mt-2 space-y-2">
+              {visibleChats.map(({ chat, messages }) => {
+                const isOpen = openChatId === chat.id;
+                const lastUser = [...messages].reverse().find(m => m.role === "user");
+                return (
+                  <div
+                    key={chat.id}
+                    className="rounded-xl border border-border bg-card px-3 py-2 dark:border-white/10 dark:bg-card"
+                  >
+                    <button
+                      type="button"
+                      className="flex w-full items-start justify-between gap-2 text-left"
+                      onClick={() => setOpenChatId(isOpen ? null : chat.id)}
+                      aria-expanded={isOpen}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-semibold">{chat.title}</span>
+                        <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">
+                          {messages.length} messages · {formatStamp(chat.updatedAt)}
+                          {lastUser ? ` · Last: “${lastUser.content.replace(/\s+/g, " ").trim().slice(0, 80)}”` : ""}
+                        </span>
+                      </span>
+                      <ChevronDown
+                        className={`mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <div className="mt-2.5 space-y-2.5 border-t border-border/70 pt-2.5 dark:border-white/10">
+                        {messages.length === 0 && (
+                          <p className="text-xs text-muted-foreground">No messages.</p>
+                        )}
+                        {messages.map(message => {
+                          const tool =
+                            message.role === "assistant"
+                              ? parsePersistedToolActivity(message.content)
+                              : null;
+                          if (tool) {
+                            return (
+                              <div key={message.id} className="ml-auto flex w-fit items-center gap-2">
+                                <div className={toolChipContainerClass(tool, "line")}>
+                                  <ToolActivityLine activity={tool} />
+                                </div>
+                                <span className="shrink-0 text-[10px] text-muted-foreground">
+                                  {formatStamp(message.createdAt)}
+                                </span>
+                              </div>
+                            );
+                          }
+                          return (
+                            <AdminMessageBubble
+                              key={message.id}
+                              role={message.role}
+                              content={message.content}
+                              createdAt={message.createdAt}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative min-w-52 flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                value={fileSearch}
+                onChange={event => setFileSearch(event.target.value)}
+                placeholder="Search files by name or preview text…"
+                className="w-full rounded-full border border-border bg-card py-1.5 pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-primary/50 dark:border-white/10"
+              />
+            </label>
+            <select
+              value={folderFilter}
+              onChange={event => setFolderFilter(event.target.value)}
+              aria-label="Filter by folder"
+              className="rounded-full border border-border bg-card px-2.5 py-1.5 text-xs outline-none dark:border-white/10"
+            >
+              <option value="all">All folders</option>
+              {folders.map(folder => (
+                <option key={folder} value={folder}>
+                  {folder}
+                </option>
+              ))}
+            </select>
+            <select
+              value={fileSort}
+              onChange={event => setFileSort(event.target.value as AdminFileSort)}
+              aria-label="Sort files"
+              className="rounded-full border border-border bg-card px-2.5 py-1.5 text-xs outline-none dark:border-white/10"
+            >
+              <option value="updated">Recently updated</option>
+              <option value="name">Name A–Z</option>
+              <option value="size">Largest first</option>
+            </select>
+          </div>
+          {filesQuery.isError ? (
+            <div className="mt-2 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+              Couldn't load files.
+              <button onClick={() => filesQuery.refetch()} className="pill-btn px-2.5 py-1 text-[11px]">
+                Retry
+              </button>
+            </div>
+          ) : filesQuery.isLoading ? (
+            <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin" /> Loading files…
+            </div>
+          ) : files.length === 0 ? (
+            <p className="mt-2 text-xs text-muted-foreground">No files in this workspace.</p>
+          ) : visibleFiles.length === 0 ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              No files match the current search/filter.
+            </p>
+          ) : (
+            <ul className="mt-2 space-y-2">
+              {visibleFiles.map(file => {
+                const isOpen = openFileId === file.id;
+                return (
+                  <li
+                    key={file.id}
+                    className="rounded-xl border border-border bg-card px-3 py-2 dark:border-white/10 dark:bg-card"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="min-w-0 truncate text-sm font-semibold">
+                        <Folder className="me-1 inline size-3.5 text-muted-foreground" />
+                        {file.folderName ? (
+                          <span className="text-muted-foreground">{file.folderName}/</span>
+                        ) : (
+                          ""
+                        )}
+                        {file.name}
+                        <span className="ms-2 text-xs font-normal text-muted-foreground">
+                          {formatFileSize(file.sizeBytes, "decimal")} · {file.mimeType} ·{" "}
+                          {formatStamp(file.updatedAt)}
+                        </span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setOpenFileId(isOpen ? null : file.id)}
+                        className="pill-btn shrink-0 px-2.5 py-1 text-[11px]"
+                        aria-expanded={isOpen}
+                      >
+                        {isOpen ? "Hide" : "View"}
+                      </button>
+                    </div>
+                    {file.preview && !isOpen && (
+                      <p className="mt-1 truncate text-xs text-muted-foreground">
+                        {file.preview.replace(/\s+/g, " ").trim()}
+                      </p>
+                    )}
+                    {isOpen && <AdminFileViewer userId={userId} file={file} />}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   );
 }

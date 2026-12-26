@@ -140,8 +140,14 @@ describe("Admin chat log readability smoke", () => {
     authState = { loading: false, user: { id: 1, role: "admin" } };
     const markup = renderToStaticMarkup(<AdminUserContent userId={2} />);
     expect(markup).toContain("3 messages"); // specialist row excluded from the count
-    expect(markup).toContain("flex w-full justify-start"); // user bubble aligned left
-    expect(markup).toContain("flex w-full justify-end"); // assistant bubble aligned right
+    const messageTag = (role: "user" | "assistant") =>
+      markup.match(
+        new RegExp(`<div[^>]*data-message-role="${role}"[^>]*>`)
+      )?.[0] ?? "";
+    expect(messageTag("user")).toContain("mr-auto"); // user bubble aligned left
+    expect(messageTag("user")).not.toContain("ml-auto");
+    expect(messageTag("assistant")).toContain("ml-auto"); // assistant bubble aligned right
+    expect(messageTag("assistant")).not.toContain("mr-auto");
     expect(markup).toContain("Deploy Website"); // human tool label, not the raw identifier
     expect(markup).not.toContain("deploy_website");
     expect(markup).not.toContain("__nova_specialist_acceptance__"); // internal row hidden

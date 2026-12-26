@@ -178,7 +178,7 @@ export function AdminUserContent({ userId }: { userId: number }) {
                         return (
                           <div
                             key={message.id}
-                            className="flex items-center justify-end gap-2"
+                            className="ml-auto flex w-fit items-center gap-2"
                           >
                             <div
                               className={toolChipContainerClass(tool, "line")}
@@ -195,20 +195,24 @@ export function AdminUserContent({ userId }: { userId: number }) {
                       return (
                         <div key={message.id} className="flex flex-col">
                           <p
-                            className={`mb-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground ${isUser ? "text-start" : "text-end"}`}
+                            className={`mb-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground ${isUser ? "text-left" : "text-right"}`}
                           >
                             {isUser ? "User" : "Nova"} ·{" "}
                             {formatStamp(message.createdAt)}
                           </p>
-                          <div
-                            className={`flex w-full ${isUser ? "justify-start" : "justify-end"}`}
-                          >
+                          <div className="flex w-full">
                             {isUser ? (
-                              <div className="max-h-64 max-w-[92%] overflow-y-auto whitespace-pre-wrap break-words border border-primary/20 bg-primary px-3.5 py-2.5 text-sm leading-6 text-primary-foreground shadow-sm sm:max-w-[75%]">
+                              <div
+                                data-message-role="user"
+                                className="mr-auto max-h-64 max-w-[92%] overflow-y-auto whitespace-pre-wrap break-words border border-primary/20 bg-primary px-3.5 py-2.5 text-sm leading-6 text-primary-foreground shadow-sm sm:max-w-[75%]"
+                              >
                                 {message.content}
                               </div>
                             ) : (
-                              <div className="max-h-80 max-w-[92%] overflow-y-auto border border-border border-s-2 border-s-primary/40 bg-card/65 px-3.5 py-2.5 text-sm leading-6 shadow-sm dark:border-white/10 dark:bg-white/[0.045] sm:max-w-[75%]">
+                              <div
+                                data-message-role="assistant"
+                                className="ml-auto max-h-80 max-w-[92%] overflow-y-auto border border-border border-s-2 border-s-primary/40 bg-card/65 px-3.5 py-2.5 text-sm leading-6 shadow-sm dark:border-white/10 dark:bg-white/[0.045] sm:max-w-[75%]"
+                              >
                                 <div className="break-words text-foreground">
                                   <MarkdownText text={message.content} />
                                 </div>

@@ -7,7 +7,12 @@ import {
 } from "./e2b";
 
 const VERIFY_URL = "https://auth.openai.com/codex/device";
-const DEVICE_CODE_PATTERN = /\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/;
+// OpenAI's device codes are shaped XXXX-XXXXX (e.g. ABCD-EFGHI) — not 4-4.
+// Don't hard-code exact group lengths: a `{4}` after the dash truncates the
+// code (the 5th character was dropped, so the code shown never worked), and
+// a fixed length would break again if the server ever changes it. Require at
+// least 4 chars per group and capture however many Codex actually printed.
+const DEVICE_CODE_PATTERN = /\b([A-Z0-9]{4,}-[A-Z0-9]{4,})\b/;
 
 export type OpenAICodexConnectionStatus = {
   configured: boolean;
@@ -130,7 +135,7 @@ code = None
 if pid:
     try:
         log = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", log_path.read_text(errors="replace"))
-        prompt = re.search(r"Enter this one-time code[^\n]*\n\s*([A-Z0-9]{4}-[A-Z0-9]{4})", log, re.IGNORECASE)
+        prompt = re.search(r"Enter this one-time code[^\n]*\n\s*([A-Z0-9]{4,}-[A-Z0-9]{4,})", log, re.IGNORECASE)
         if prompt:
             code = prompt.group(1).upper()
     except OSError:

@@ -56,7 +56,42 @@ describe("OpenAI Codex E2B connector", () => {
     );
   });
 
-  it("reads the device code from the requesting user's private VM", async () => {
+  it("reads the 4-5 device code from the requesting user's private VM", async () => {
+    // Real Codex codes are XXXX-XXXXX: five characters after the dash.
+    // A 4-4 pattern truncated the last character and showed a dead code.
+    mocks.commandRun.mockResolvedValue(
+      commandResult(
+        JSON.stringify({
+          connected: false,
+          pending: true,
+          state: "pending",
+          userCode: "ABCD-EFGHI",
+        })
+      )
+    );
+
+    await expect(getOpenAICodexConnectionStatus(17)).resolves.toEqual({
+      configured: true,
+      connected: false,
+      pending: true,
+      state: "pending",
+      verificationUrl: "https://auth.openai.com/codex/device",
+      userCode: "ABCD-EFGHI",
+    });
+    // The in-VM scraper must capture the full code, not stop after 4 chars.
+    const statusScript = String(mocks.commandRun.mock.calls[0]?.[0]);
+    expect(statusScript).toContain("([A-Z0-9]{4,}-[A-Z0-9]{4,})");
+    expect(statusScript).not.toContain("[A-Z0-9]{4}-[A-Z0-9]{4})");
+    expect(mocks.getWorkspaceComputer).toHaveBeenCalledWith(17);
+    expect(mocks.ensurePersistentSandbox).toHaveBeenCalledWith(
+      client,
+      170,
+      17,
+      "sandbox-17"
+    );
+  });
+
+  it("still accepts a 4-4 device code", async () => {
     mocks.commandRun.mockResolvedValue(
       commandResult(
         JSON.stringify({
@@ -68,21 +103,11 @@ describe("OpenAI Codex E2B connector", () => {
       )
     );
 
-    await expect(getOpenAICodexConnectionStatus(17)).resolves.toEqual({
-      configured: true,
-      connected: false,
+    await expect(getOpenAICodexConnectionStatus(17)).resolves.toMatchObject({
       pending: true,
-      state: "pending",
-      verificationUrl: "https://auth.openai.com/codex/device",
       userCode: "ABCD-EFGH",
+      verificationUrl: "https://auth.openai.com/codex/device",
     });
-    expect(mocks.getWorkspaceComputer).toHaveBeenCalledWith(17);
-    expect(mocks.ensurePersistentSandbox).toHaveBeenCalledWith(
-      client,
-      170,
-      17,
-      "sandbox-17"
-    );
   });
 
   it("starts the official device login inside the user's VM", async () => {
@@ -103,7 +128,7 @@ describe("OpenAI Codex E2B connector", () => {
                 connected: false,
                 pending: true,
                 state: "pending",
-                userCode: "ABCD-EFGH",
+                userCode: "ABCD-EFGHI",
               }
         )
       );
@@ -111,7 +136,7 @@ describe("OpenAI Codex E2B connector", () => {
 
     await expect(startOpenAICodexDeviceLogin(9)).resolves.toMatchObject({
       pending: true,
-      userCode: "ABCD-EFGH",
+      userCode: "ABCD-EFGHI",
     });
     const scripts = mocks.commandRun.mock.calls.map(([command]) =>
       String(command)

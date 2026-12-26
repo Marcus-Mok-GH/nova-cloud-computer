@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { languages } from "../client/src/i18n/languages";
 import { COOKIE_NAME, NOVA_PUBLIC_APP_URL } from "@shared/const";
 import { COUNTRY_CODES } from "@shared/countries";
 import { SKILL_BODY_MAX_LENGTH, SKILL_DESCRIPTION_MAX_LENGTH, SKILL_DESCRIPTION_MESSAGE, SKILL_NAME_MAX_LENGTH, SKILL_NAME_MESSAGE, SKILL_NAME_PATTERN } from "@shared/skills";
@@ -17,6 +18,7 @@ import {
   getUserOnboarding,
   saveUserOnboarding,
   saveUserCountryPrompt,
+  setPreferredLanguageForUser,
   deleteCustomModelForUser,
   deleteProjectForUser,
   deleteTaskForUser,
@@ -334,6 +336,17 @@ export const appRouter = router({
       }))
       .mutation(async ({ ctx, input }) => {
         await saveUserCountryPrompt(ctx.user.id, input.country ? input.country.toUpperCase() : null);
+        return { success: true } as const;
+      }),
+    /** Records the interface language the user picked in Settings, so the
+     * agent replies in it on every channel (web, Telegram, automations). */
+    setPreferredLanguage: protectedProcedure
+      .input(z.object({ language: z.string().trim().min(2).max(20) }))
+      .mutation(async ({ ctx, input }) => {
+        if (!languages.some(option => option.id === input.language)) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "That language is not supported." });
+        }
+        await setPreferredLanguageForUser(ctx.user.id, input.language);
         return { success: true } as const;
       }),
     logout: publicProcedure.mutation(({ ctx }) => { ctx.res.clearCookie(COOKIE_NAME, getSessionCookieOptions(ctx.req)); return { success: true }; }),

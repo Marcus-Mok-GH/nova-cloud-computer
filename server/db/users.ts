@@ -225,6 +225,26 @@ export async function saveUserOnboarding(
     .where(eq(users.id, userId));
 }
 
+/** The interface language the user last picked in Settings (a Nova language
+ * id), or null when they never picked one. */
+export async function getPreferredLanguageForUser(userId: number): Promise<string | null> {
+  const db = await requireDb();
+  const [row] = await db
+    .select({ preferredLanguage: users.preferredLanguage })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row?.preferredLanguage ?? null;
+}
+
+export async function setPreferredLanguageForUser(userId: number, languageId: string): Promise<void> {
+  const db = await requireDb();
+  await db
+    .update(users)
+    .set({ preferredLanguage: languageId, updatedAt: new Date() })
+    .where(eq(users.id, userId));
+}
+
 /** One-shot country prompt for accounts that finished onboarding before the
  * country question existed. Records the prompt as answered when a country is
  * given, or merely as seen when it is null (a dismissal) - so the account is

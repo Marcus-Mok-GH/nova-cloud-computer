@@ -34,6 +34,7 @@ import {
   resolveActivePersonalityForUser,
   getUserIdentityForUser,
   getUserOnboarding,
+  getPreferredLanguageForUser,
   getWorkspaceComputer,
   listChatMessagesForUser,
   renameChatIfDefaultForUser,
@@ -714,11 +715,15 @@ ${
     const connectedConnectors = await getConnectedConnectorToolkits(ownerId);
     const identity = await getUserIdentityForUser(ownerId);
     const communicationStyle = await getCommunicationStyleForUser(ownerId);
-    // The country the user signed up with (onboarding's country question)
-    // picks the reply language: when it maps to one Nova ships, every reply
-    // is pinned to that language instead of letting the model drift into
-    // some other one mid-conversation.
-    const accountLanguage = languageForCountry((await getUserOnboarding(ownerId))?.country);
+    // The language the user picked in Settings wins. Without one, the country
+    // they signed up from (onboarding's country question) picks the reply
+    // language when it maps to one Nova ships. Either way every reply is
+    // pinned to that language instead of letting the model drift into some
+    // other one mid-conversation.
+    const preferredLanguage = await getPreferredLanguageForUser(ownerId);
+    const accountLanguage =
+      preferredLanguage ??
+      languageForCountry((await getUserOnboarding(ownerId))?.country);
     const personalisation = await getPersonalisationForUser(ownerId);
     const personality = await resolveActivePersonalityForUser(ownerId);
     // The deployment registry - every site's ID, URL and description - rides

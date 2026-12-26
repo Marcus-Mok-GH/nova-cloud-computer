@@ -23,11 +23,13 @@ const getUserOnboarding = vi.fn(
 );
 const saveUserOnboarding = vi.fn(async () => undefined);
 const saveUserCountryPrompt = vi.fn(async () => undefined);
+const setPreferredLanguageForUser = vi.fn(async () => undefined);
 
 vi.mock("./db", () => ({
   getUserOnboarding,
   saveUserOnboarding,
   saveUserCountryPrompt,
+  setPreferredLanguageForUser,
 }));
 
 const { appRouter } = await import("./routers");
@@ -59,6 +61,7 @@ function userRow(id: number): User {
     onboardingCompletedAt: null,
     onboardingCountry: null,
     onboardingCountryPromptedAt: null,
+    preferredLanguage: null,
   };
 }
 
@@ -215,5 +218,25 @@ describe("auth.saveCountryPrompt", () => {
       caller.auth.saveCountryPrompt({ country: "XX" })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(saveUserCountryPrompt).not.toHaveBeenCalled();
+  });
+});
+
+describe("auth.setPreferredLanguage", () => {
+  beforeEach(() => {
+    setPreferredLanguageForUser.mockClear();
+  });
+
+  it("saves a supported interface language for the signed-in user", async () => {
+    const caller = appRouter.createCaller(contextFor(userRow(4)));
+    await expect(caller.auth.setPreferredLanguage({ language: "fr" })).resolves.toEqual({ success: true });
+    expect(setPreferredLanguageForUser).toHaveBeenCalledWith(4, "fr");
+  });
+
+  it("rejects a language Nova does not ship", async () => {
+    const caller = appRouter.createCaller(contextFor(userRow(4)));
+    await expect(
+      caller.auth.setPreferredLanguage({ language: "xx" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(setPreferredLanguageForUser).not.toHaveBeenCalled();
   });
 });

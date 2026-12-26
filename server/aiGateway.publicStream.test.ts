@@ -80,7 +80,7 @@ describe("streamPublicAiGateway", () => {
     const bodies = fetchMock.mock.calls
       .filter(call => String(call[0]).endsWith("/chat/completions"))
       .map(call => JSON.parse(String(call[1].body)).model);
-    expect(bodies).toEqual(["openai/gpt-6-luna", "z-ai/glm-5.3-flash"]);
+    expect(bodies).toEqual(["openai/gpt-6-luna", "gpt-oss-20b"]);
   });
 
   it("does not fall back after the first delta has reached the client", async () => {

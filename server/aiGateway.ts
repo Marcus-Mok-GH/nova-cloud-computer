@@ -129,23 +129,27 @@ const COARENA_MODELS = new Set(["gpt-6-1-terra", "gpt-6-2-sol", "gpt-6-luna"]);
 /** APInex's OpenAI-compatible endpoint for models that explicitly use it. */
 const APINEX_API_BASE_URL = "https://api.apinex.bond/v1";
 const APINEX_MODELS = new Set(["free/gemini-4-hydrogen"]);
+/**
+ * Pollinations' keyless anonymous text lane (the legacy text.pollinations.ai
+ * host). It takes no API key and publishes no usage allowance, and the only
+ * model it serves is gpt-oss-20b. Requests for the models named here go to
+ * this host without the Pollinations credential.
+ */
+const ANONYMOUS_POLLINATIONS_API_BASE_URL = "https://text.pollinations.ai/openai";
+const ANONYMOUS_POLLINATIONS_MODELS = new Set(["gpt-oss-20b"]);
 
 /** The primary model Nova's built-in gateway serves. */
 export const POLLINATIONS_CHAT_MODEL = "openai/gpt-6-luna";
 
 /**
- * Fallback model when the primary fails transiently. Pollinations serves
- * this as `z-ai/glm-5.3-flash`: the cheaper of the catalogues' flash-tier
- * candidates (0.5 vs 0.6 pollen per million completion tokens against
- * DeepSeek V4.1 Flash, at the same prompt rate), with the same 1M-token
- * context, image input, and tool calling, so a congested or drained primary
- * pool degrades to a working model instead of erroring. It is the hop the
- * agent loop lands on when the primary is down. As a GLM-5.x model it takes
- * the deep-thinking fields from reasoningParamsForModel. Override with
+ * Fallback model when the primary fails transiently. It is the last hop of
+ * the built-in chain, served by Pollinations' keyless anonymous text lane
+ * (see ANONYMOUS_POLLINATIONS_MODELS), so a drained or congested primary pool
+ * still degrades to a working model without a Pollen balance. Override with
  * POLLINATIONS_FALLBACK_MODEL; set it to "none"/"disabled" to turn the
  * fallback off.
  */
-export const POLLINATIONS_FALLBACK_MODEL = "z-ai/glm-5.3-flash";
+export const POLLINATIONS_FALLBACK_MODEL = "gpt-oss-20b";
 
 /**
  * The special shared-catalogue upstream id resolved by the Pollinations
@@ -292,7 +296,10 @@ function requestBodyModel(init: RequestInit): string | undefined {
 /** Base URL + bearer credential for the provider the request's model routes
  * to: Coarena for its two catalogue models, Pollinations for everything
  * else. Throws a configuration error when the needed credential is absent. */
-function providerEndpointFor(model: string | undefined) {
+function providerEndpointFor(model: string | undefined): {
+  baseUrl: string;
+  token: string | undefined;
+} {
   if (model && COARENA_MODELS.has(model)) {
     const token = coarenaToken();
     if (!token)
@@ -301,6 +308,10 @@ function providerEndpointFor(model: string | undefined) {
         "configuration"
       );
     return { baseUrl: COARENA_API_BASE_URL, token };
+  }
+  if (model && ANONYMOUS_POLLINATIONS_MODELS.has(model)) {
+    // Keyless: the Pollinations credential never leaves for this host.
+    return { baseUrl: ANONYMOUS_POLLINATIONS_API_BASE_URL, token: undefined };
   }
   if (model && APINEX_MODELS.has(model)) {
     const token = apinexToken();
@@ -434,15 +445,21 @@ async function gatewayFetch(
   if (externalSignal?.aborted) controller.abort();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    // Keyless endpoints (the anonymous lane) get no credential headers.
+    const authHeaders: Record<string, string> = token
+      ? {
+          Authorization: `Bearer ${token}`,
+          // The Pollinations gateway validates keys via `x-api-key` (or a
+          // `key` query param) and 401s a bare `Authorization: Bearer` header,
+          // so the token rides both schemes: Bearer stays for the routes that
+          // read it, x-api-key for the ones that don't.
+          "x-api-key": token,
+        }
+      : {};
     return await fetch(`${baseUrl}${path}`, {
       ...init,
       headers: {
-        Authorization: `Bearer ${token}`,
-        // The Pollinations gateway validates keys via `x-api-key` (or a
-        // `key` query param) and 401s a bare `Authorization: Bearer` header,
-        // so the token rides both schemes: Bearer stays for the routes that
-        // read it, x-api-key for the ones that don't.
-        "x-api-key": token,
+        ...authHeaders,
         "Content-Type": "application/json",
         ...init.headers,
       },

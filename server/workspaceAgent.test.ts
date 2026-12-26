@@ -941,6 +941,172 @@ describe("Nova tool-calling workspace agent", () => {
     }
   });
 
+  it("re-offers approval for the stored plan on a no-change clarification turn after a failed revision", async () => {
+    // The failed-revision turn left the ledger with a pending row (the plan
+    // file was never changed). The user then asks a question about the
+    // stored plan and changes nothing - that turn must settle with the
+    // approval controls back, bound to the stored revision, not stay locked
+    // out forever.
+    const plan = "# Ready plan\n\nShip the thing.";
+    const revision = createHash("sha256").update(plan, "utf8").digest("hex");
+    const defaultComputer = computer.getMockImplementation();
+    computer.mockImplementation(async () => ({
+      workspace: {
+        id: 41,
+        persistentSandboxId: "sbx-vm",
+        snapshotId: null,
+        fileRevision: 0,
+        snapshotRevision: null,
+      },
+      folders: [],
+      files: [{ id: 22, name: "PLAN_3.md", folderId: null, content: plan }],
+    }));
+    try {
+      chatMessages.mockResolvedValueOnce([
+        { id: 1, role: "user", content: "create a landing page" },
+        { id: 2, role: "assistant", content: "Here is the plan." },
+        { id: 3, role: "assistant", content: `${AGENT_MODE_MESSAGE_PREFIX}plan` },
+        {
+          id: 4,
+          role: "assistant",
+          content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+            status: "ready",
+            planId: "plan-test-123",
+            revision,
+          })}`,
+        },
+        {
+          // The aftermath of the failed-save turn: pending as of then, and
+          // the stored file never changed.
+          id: 5,
+          role: "assistant",
+          content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+            status: "pending",
+            planId: "plan-test-123",
+          })}`,
+        },
+        {
+          id: 6,
+          role: "assistant",
+          content: "The plan on file does not include that change.",
+        },
+      ]);
+      chatWithAiGateway.mockReset().mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [
+            {
+              id: "call-end-1",
+              name: "end_turn",
+              arguments: JSON.stringify({
+                reply: "The plan assumes Postgres and eleven sections.",
+              }),
+            },
+          ],
+        })
+      );
+      await runWorkspaceAgent(1, 3, "what does section two say?");
+      const approvalStates = append.mock.calls
+        .map(call => call[1]?.content)
+        .filter(
+          (content): content is string =>
+            typeof content === "string" &&
+            content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX)
+        )
+        .map(
+          content =>
+            JSON.parse(
+              content.slice(PLAN_APPROVAL_STATE_MESSAGE_PREFIX.length)
+            ) as { status: string; planId?: string; revision?: string }
+        );
+      const ready = approvalStates.filter(state => state.status === "ready");
+      expect(ready.length).toBeGreaterThan(0);
+      expect(ready.at(-1)?.revision).toBe(revision);
+      expect(ready.at(-1)?.planId).toBe("plan-test-123");
+    } finally {
+      computer.mockImplementation(defaultComputer);
+    }
+  });
+
+  it("does not resurface the approval controls for a plan that was already approved", async () => {
+    // A ready revision followed by an approval never offers the buttons
+    // again: the plan was approved, the conversation moved on, and landing
+    // on the unchanged file in a later planning turn must not resurrect an
+    // armed build.
+    const plan = "# Ready plan\n\nShip the thing.";
+    const revision = createHash("sha256").update(plan, "utf8").digest("hex");
+    const defaultComputer = computer.getMockImplementation();
+    computer.mockImplementation(async () => ({
+      workspace: {
+        id: 41,
+        persistentSandboxId: "sbx-vm",
+        snapshotId: null,
+        fileRevision: 0,
+        snapshotRevision: null,
+      },
+      folders: [],
+      files: [{ id: 22, name: "PLAN_3.md", folderId: null, content: plan }],
+    }));
+    try {
+      chatMessages.mockResolvedValueOnce([
+        { id: 1, role: "user", content: "create a landing page" },
+        { id: 2, role: "assistant", content: "Here is the plan." },
+        { id: 3, role: "assistant", content: `${AGENT_MODE_MESSAGE_PREFIX}plan` },
+        {
+          id: 4,
+          role: "assistant",
+          content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+            status: "ready",
+            planId: "plan-test-123",
+            revision,
+          })}`,
+        },
+        {
+          id: 5,
+          role: "assistant",
+          content: `${PLAN_APPROVAL_STATE_MESSAGE_PREFIX}${JSON.stringify({
+            status: "approved",
+            planId: "plan-test-123",
+            revision,
+          })}`,
+        },
+        {
+          id: 6,
+          role: "assistant",
+          content: `${AGENT_MODE_MESSAGE_PREFIX}plan`,
+        },
+      ]);
+      chatWithAiGateway.mockReset().mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [
+            {
+              id: "call-end-1",
+              name: "end_turn",
+              arguments: JSON.stringify({ reply: "Section two is assets." }),
+            },
+          ],
+        })
+      );
+      await runWorkspaceAgent(1, 3, "tell me about section two again");
+      const readyStates = append.mock.calls
+        .map(call => call[1]?.content)
+        .filter(
+          (content): content is string =>
+            typeof content === "string" &&
+            content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX)
+        )
+        .map(
+          content =>
+            JSON.parse(
+              content.slice(PLAN_APPROVAL_STATE_MESSAGE_PREFIX.length)
+            ) as { status: string }
+        )
+        .filter(state => state.status === "ready");
+      expect(readyStates).toHaveLength(0);
+    } finally {
+      computer.mockImplementation(defaultComputer);
+    }
+  });
+
   it("replays reasoning_content on Kimi K3 tool-call messages in the workspace loop", async () => {
     chatMessages.mockResolvedValueOnce([]);
     chatWithAiGateway

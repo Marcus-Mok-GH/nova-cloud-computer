@@ -44,6 +44,39 @@ export function latestPlanApprovalState(
   return null;
 }
 
+/**
+ * The ready approval that is still in effect, if any: the latest ready row
+ * that no later approval supersedes. A pending row never cancels it - a
+ * pending row is only ever written when a turn starts or a plan write
+ * fails, and reading it as "the plan is not approvable anymore" would lock
+ * the approval controls out for good. A ready row does stop being usable
+ * once an approval has been recorded on top of it, so an already-approved
+ * plan never resurfaces its controls on a later turn that happens to find
+ * its file unchanged.
+ */
+export function latestEffectiveReadyPlanApprovalState(
+  messages: Array<{ role: string; content: string }>
+): Extract<PlanApprovalState, { status: "ready" }> | null {
+  let ready: Extract<PlanApprovalState, { status: "ready" }> | null = null;
+  let readyIndex = -1;
+  let approvedIndex = -1;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const state = parsePlanApprovalState(messages[index].content);
+    if (!state) continue;
+    if (state.status === "approved") {
+      if (approvedIndex === -1) approvedIndex = index;
+      continue;
+    }
+    if (state.status === "ready" && readyIndex === -1) {
+      ready = state;
+      readyIndex = index;
+    }
+  }
+  if (!ready) return null;
+  if (approvedIndex !== -1 && approvedIndex > readyIndex) return null;
+  return ready;
+}
+
 export function isPlanAwaitingApproval(
   state: PlanApprovalState | null
 ): boolean {

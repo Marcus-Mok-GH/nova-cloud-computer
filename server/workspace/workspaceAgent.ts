@@ -88,6 +88,7 @@ import {
 } from "../ultraplan";
 import {
   latestPlanApprovalState,
+  latestEffectiveReadyPlanApprovalState,
 } from "@shared/planApproval";
 import {
   newPlanId,
@@ -755,6 +756,14 @@ ${
       : { mode: "build" as const, isNewChat: false, fromPlan: false };
     let agentMode: AgentMode = ultraplan ? "plan" : resolvedMode.mode;
     const previousPlanState = latestPlanApprovalState(priorMessages);
+    // The latest *ready* row that no approval supersedes. A pending row is
+    // only ever the latest when a turn wrote nothing new (a question about
+    // the stored plan) or a plan write failed, so comparing the file against
+    // it would strand the stored plan's approval controls forever; comparing
+    // against the last ready revision re-offers approval for the stored plan
+    // as soon as a turn settles without touching it.
+    const previousReadyState =
+      latestEffectiveReadyPlanApprovalState(priorMessages);
     // A plan marker is not approval. Keep every ordinary reply and automatic
     // continuation in the read-only planning toolset until the web client sends
     // a structured approval for the exact ready revision.
@@ -2111,7 +2120,7 @@ ${
     // plan-write calls count: an unrelated failed step (a rate-limited
     // search, a timed-out thinker) discloses nothing about the plan.
     const failedPlanSave = planWriteFailure
-      ? `\n\nNote: ${planWriteFailure}. The plan on file does not include that change - ask me to save it again, and the approval controls will appear once the plan saves.`
+      ? `\n\nNote: ${planWriteFailure}. The plan on file does not include that change - ask me to save it again and the revised plan will be ready to approve.`
       : "";
     if (failedPlanSave) reply += failedPlanSave;
     // Citations sit at the bottom of the message the reader gets: every web
@@ -2152,9 +2161,13 @@ ${
     // The exception is an unsaved plan revision: the stored file is then an
     // earlier revision than the one the reply describes, so the ready state is
     // withheld (the turn stays pending, and the reply above discloses the
-    // failed save) until a revision is actually written. `planWriteFailure`
-    // is cleared by any later plan write that landed, and unrelated tool
-    // failures never set it.
+    // failed save) until a revision is actually written. A failed save does
+    // not lock the stored plan out for good - a later turn that simply
+    // discusses it (no plan write attempted, the file still matching the last
+    // ready revision, and no approval recorded after it) re-offers it for
+    // approval, with the approval bound to the stored hash.
+    // `planWriteFailure` is cleared by any later plan write that landed, and
+    // unrelated tool failures never set it.
     if (
       !options.emailReply &&
       !options.agentChat &&
@@ -2175,8 +2188,7 @@ ${
         const planContent = String(planFile.content ?? "");
         const revision = planRevisionHash(planContent);
         const unchangedReadyPlan =
-          previousPlanState?.status === "ready" &&
-          previousPlanState.revision === revision;
+          previousReadyState?.revision === revision;
         if (
           planContent.trim() &&
           planWriteFailure === undefined &&
@@ -2184,7 +2196,13 @@ ${
         ) {
           await recordPlanApprovalState(ownerId, chatId, {
             status: "ready",
-            planId: activePlanId,
+            // Restoring from the ledger (a no-change turn after a failed
+            // save) keeps the stored plan's id; a write this run keeps the
+            // active one.
+            planId:
+              !planWrittenThisRun && unchangedReadyPlan && previousReadyState
+                ? previousReadyState.planId
+                : activePlanId,
             revision,
           });
         }

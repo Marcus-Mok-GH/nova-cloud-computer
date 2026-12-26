@@ -16,7 +16,11 @@ withheld - the turn stays pending - and the reply discloses the failed save
 under it, even when the failure and end_turn land in the same round (where no
 failure nudge reaches the model). This keeps the approval controls from
 binding to the stored plan while the reader was shown an unsaved proposal;
-an unrelated tool failure never triggers it.
+an unrelated tool failure never triggers it. A failed save does not lock the
+stored plan out for good: a later turn that simply discusses it (no plan write
+attempted, the file still matching the last ready revision) re-offers it for
+approval, bound to the stored revision, while an approved plan's controls
+never resurface on their own.
 
 2026-12-25 - feat(automations): edit automations by sentence or by controls
 

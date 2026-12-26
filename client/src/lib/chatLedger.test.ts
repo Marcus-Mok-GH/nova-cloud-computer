@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { PersistedChatMessage } from "./chatMessages";
 import {
   EMPTY_CHAT_LEDGER,
+  isInitialChatLoading,
+  keepChatLedgerSlice,
   mergeChatLedger,
   type ChatLedgerState,
 } from "./chatLedger";
@@ -65,6 +67,42 @@ describe("mergeChatLedger", () => {
     expect(next.chatId).toBe("c2");
     expect(next.rows.map(row => row.id)).toEqual([1]);
     expect(next.cursor).toBe(1);
+  });
+
+  it("keeps the previous slice only for the chat the ledger belongs to", () => {
+    const ledger = mergeChatLedger(EMPTY_CHAT_LEDGER, [message(1)], "c1");
+    const slice = [message(2)];
+    // Same chat (a cursor advance mid-run): keep showing the previous
+    // slice instead of flipping the query back to a pending/loading state.
+    expect(keepChatLedgerSlice(slice, ledger, "c1")).toBe(slice);
+    // A different chat (or no chat): never carry rows across conversations.
+    expect(keepChatLedgerSlice(slice, ledger, "c2")).toBeUndefined();
+    expect(keepChatLedgerSlice(slice, ledger, undefined)).toBeUndefined();
+    expect(keepChatLedgerSlice(slice, EMPTY_CHAT_LEDGER, "c1")).toBeUndefined();
+    // An intentionally emptied ledger (revert refetching full history):
+    // the deleted slice must not be kept alive as placeholder data.
+    const emptied: ChatLedgerState = {
+      chatId: "c1",
+      rows: [],
+      cursor: undefined,
+    };
+    expect(keepChatLedgerSlice(slice, emptied, "c1")).toBeUndefined();
+  });
+
+  it("only reports loading when there is nothing to show yet", () => {
+    expect(
+      isInitialChatLoading({ isLoading: true, hasLedgerRows: false, hasQueryData: false })
+    ).toBe(true);
+    // Cursor advanced after rows landed: a background refresh, not a load.
+    expect(
+      isInitialChatLoading({ isLoading: true, hasLedgerRows: true, hasQueryData: false })
+    ).toBe(false);
+    expect(
+      isInitialChatLoading({ isLoading: true, hasLedgerRows: false, hasQueryData: true })
+    ).toBe(false);
+    expect(
+      isInitialChatLoading({ isLoading: false, hasLedgerRows: false, hasQueryData: false })
+    ).toBe(false);
   });
 
   it("re-seeds from an emptied ledger after a revert", () => {

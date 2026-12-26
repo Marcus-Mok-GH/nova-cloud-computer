@@ -7,7 +7,17 @@ import {
 } from "./e2b";
 
 const VERIFY_URL = "https://auth.openai.com/codex/device";
-const DEVICE_CODE_PATTERN = /\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/;
+// OpenAI's device codes are shaped XXXX-XXXXX (e.g. ABCD-EFGHI) — not 4-4.
+// Don't hard-code exact group lengths: a `{4}` after the dash truncates the
+// code (the 5th character was dropped, so the code shown never worked), and
+// a fixed length would break again if the server ever changes it. Require at
+// least 4 chars per group and capture however many Codex actually printed.
+// This single source feeds both the server-side validation below and the
+// Python scraper that runs in the VM, so the two can't drift apart again.
+// The validator is anchored: the whole userCode must be the code, not merely
+// contain a code-shaped substring.
+const DEVICE_CODE_PATTERN_SOURCE = "[A-Z0-9]{4,}-[A-Z0-9]{4,}";
+const DEVICE_CODE_PATTERN = new RegExp(`^(${DEVICE_CODE_PATTERN_SOURCE})$`);
 
 export type OpenAICodexConnectionStatus = {
   configured: boolean;
@@ -130,7 +140,7 @@ code = None
 if pid:
     try:
         log = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", log_path.read_text(errors="replace"))
-        prompt = re.search(r"Enter this one-time code[^\n]*\n\s*([A-Z0-9]{4}-[A-Z0-9]{4})", log, re.IGNORECASE)
+        prompt = re.search(r"Enter this one-time code[^\n]*\n\s*(${DEVICE_CODE_PATTERN_SOURCE})(?![A-Z0-9-])", log, re.IGNORECASE)
         if prompt:
             code = prompt.group(1).upper()
     except OSError:
@@ -162,22 +172,24 @@ async function readStatus(
 
   const connected = result.connected === true;
   const pending = !connected && result.pending === true;
+  // Validate before deriving state, so an invalid code surfaces as
+  // "starting" (still waiting for a usable code) rather than "pending"
+  // with a null userCode.
+  const userCode =
+    pending &&
+    typeof result.userCode === "string" &&
+    DEVICE_CODE_PATTERN.test(result.userCode)
+      ? result.userCode
+      : null;
   const state = connected
     ? "connected"
     : pending
-      ? result.userCode
+      ? userCode
         ? "pending"
         : "starting"
       : result.state === "error"
         ? "error"
         : "disconnected";
-  const userCode =
-    pending &&
-    state === "pending" &&
-    typeof result.userCode === "string" &&
-    DEVICE_CODE_PATTERN.test(result.userCode)
-      ? result.userCode
-      : null;
 
   return {
     configured: true,

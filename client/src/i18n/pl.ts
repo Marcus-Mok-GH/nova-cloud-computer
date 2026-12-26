@@ -770,7 +770,7 @@ export const pl: Translations = {
   "landing.faq.a7": "Nova była tymczasowo niedostępna podczas aktualizacji pamięci. Wykorzystanie nigdy nie jest przyznawane w formie kredytu, kumulowane ani zwracane - każdego dnia limit po prostu zaczyna się od nowa.",
   "landing.faq.q8": "Czy API ma limit żądań?",
   "landing.faq.a8":
-    "Tak. API pozwala na 15 żądań na minutę na konto. Aby poprosić o wyższy limit lub w innej sprawie, napisz na {{email}}.",
+    "Tak. API pozwala na 15 żądań na minutę na konto. Aby poprosić o wyższy limit lub w innej sprawie, napisz na adres {{email}}.",
   "landing.dev.eyebrow": "Dla deweloperów",
   "landing.dev.title": "Wprowadź Nova do własnych narzędzi.",
   "landing.dev.body": "Utwórz klucz obszaru roboczego i korzystaj z Nova przez API zgodne z OpenAI do generowania odpowiedzi czatu, przesyłania strumieniowego i pobierania listy modeli. Żądania korzystają z tego samego dziennego limitu co obszar roboczy.",

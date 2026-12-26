@@ -65,6 +65,8 @@ export const ko: Translations = {
   "layout.plan.current": "현재",
   "layout.plan.locked": "잠김",
   "layout.plan.manage": "계획 관리",
+  "layout.language.menuLabel": "언어",
+  "layout.language.current": "{{language}}",
   "layout.dev.aria": "개발자 상태 메뉴",
   "layout.dev.menuLabel": "개발",
   "layout.dev.serving": "서비스 중",

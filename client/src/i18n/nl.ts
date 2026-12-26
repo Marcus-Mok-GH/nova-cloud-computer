@@ -65,6 +65,8 @@ export const nl: Translations = {
   "layout.plan.current": "Huidig",
   "layout.plan.locked": "Vergrendeld",
   "layout.plan.manage": "Beheer uw abonnement",
+  "layout.language.menuLabel": "Taal",
+  "layout.language.current": "{{language}}",
   "layout.dev.aria": "Ontwikkelaarsstatusmenu",
   "layout.dev.menuLabel": "Ontwikkelaar",
   "layout.dev.serving": "Serveren",

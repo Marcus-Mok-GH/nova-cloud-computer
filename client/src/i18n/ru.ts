@@ -65,6 +65,8 @@ export const ru: Translations = {
   "layout.plan.current": "Текущий",
   "layout.plan.locked": "Заблокировано",
   "layout.plan.manage": "Управляйте своим планом",
+  "layout.language.menuLabel": "Язык",
+  "layout.language.current": "{{language}}",
   "layout.dev.aria": "Меню статуса разработчика",
   "layout.dev.menuLabel": "Разработка",
   "layout.dev.serving": "Обслуживание",

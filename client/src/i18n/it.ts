@@ -65,6 +65,8 @@ export const it: Translations = {
   "layout.plan.current": "Attuale",
   "layout.plan.locked": "Bloccato",
   "layout.plan.manage": "Gestisci il tuo piano",
+  "layout.language.menuLabel": "Lingua",
+  "layout.language.current": "{{language}}",
   "layout.dev.aria": "Menu stato sviluppatore",
   "layout.dev.menuLabel": "Sviluppo",
   "layout.dev.serving": "In servizio",

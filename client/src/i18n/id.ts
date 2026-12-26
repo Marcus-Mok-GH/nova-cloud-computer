@@ -65,6 +65,8 @@ export const id: Translations = {
   "layout.plan.current": "Saat ini",
   "layout.plan.locked": "Terkunci",
   "layout.plan.manage": "Kelola rencana Anda",
+  "layout.language.menuLabel": "Bahasa",
+  "layout.language.current": "{{language}}",
   "layout.dev.aria": "Menu status pengembang",
   "layout.dev.menuLabel": "Dev",
   "layout.dev.serving": "Melayani",

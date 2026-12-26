@@ -65,6 +65,8 @@ export const ar: Translations = {
   "layout.plan.current": "الحالي",
   "layout.plan.locked": "مقفل",
   "layout.plan.manage": "إدارة خطتك",
+  "layout.language.menuLabel": "اللغة",
+  "layout.language.current": "{{language}}",
   "layout.dev.aria": "قائمة حالة المطوّر",
   "layout.dev.menuLabel": "المطوّر",
   "layout.dev.serving": "الخدمة",

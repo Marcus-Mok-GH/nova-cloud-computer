@@ -65,6 +65,8 @@ export const zh: Translations = {
   "layout.plan.current": "当前",
   "layout.plan.locked": "已锁定",
   "layout.plan.manage": "管理您的套餐",
+  "layout.language.menuLabel": "语言",
+  "layout.language.current": "{{language}}",
   "layout.dev.aria": "开发者状态菜单",
   "layout.dev.menuLabel": "开发",
   "layout.dev.serving": "服务中",

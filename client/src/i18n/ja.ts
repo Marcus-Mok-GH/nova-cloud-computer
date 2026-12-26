@@ -65,6 +65,8 @@ export const ja: Translations = {
   "layout.plan.current": "現在",
   "layout.plan.locked": "ロック済み",
   "layout.plan.manage": "プランを管理する",
+  "layout.language.menuLabel": "言語",
+  "layout.language.current": "{{language}}",
   "layout.dev.aria": "開発者ステータスメニュー",
   "layout.dev.menuLabel": "開発",
   "layout.dev.serving": "配信中",

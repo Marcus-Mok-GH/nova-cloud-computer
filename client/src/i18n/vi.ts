@@ -65,6 +65,8 @@ export const vi: Translations = {
   "layout.plan.current": "Hiện tại",
   "layout.plan.locked": "Khóa",
   "layout.plan.manage": "Quản lý gói của bạn",
+  "layout.language.menuLabel": "Ngôn ngữ",
+  "layout.language.current": "{{language}}",
   "layout.dev.aria": "Menu trạng thái nhà phát triển",
   "layout.dev.menuLabel": "Nhà phát triển",
   "layout.dev.serving": "Đang phục vụ",

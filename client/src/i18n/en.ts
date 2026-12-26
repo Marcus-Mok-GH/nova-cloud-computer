@@ -69,6 +69,8 @@ export const en = {
   "layout.plan.current": "Current",
   "layout.plan.locked": "Locked",
   "layout.plan.manage": "Manage your plan",
+  "layout.language.menuLabel": "Language",
+  "layout.language.current": "{{language}}",
 
   // Developer status menu (plan-menu Dev row + admin database card)
   "layout.dev.aria": "Developer status menu",

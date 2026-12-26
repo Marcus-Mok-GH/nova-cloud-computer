@@ -33,6 +33,7 @@ vi.mock("@/lib/trpc", () => ({
   trpc: {
     auth: {
       setUsername: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
+      setPreferredLanguage: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
       onboarding: { useQuery: () => ({ data: mockOnboarding }) },
     },
     workspace: {
@@ -64,7 +65,7 @@ vi.mock("wouter", () => ({ useLocation: () => [mockPath, vi.fn()], useSearch: ()
 
 vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem: () => {} }, innerWidth: 1200, addEventListener: () => {} });
 
-import DashboardLayout, { planMenuDevRow, planRows } from "./DashboardLayout";
+import DashboardLayout, { languageMenuRows, planMenuDevRow, planRows } from "./DashboardLayout";
 
 describe("planMenuDevRow", () => {
   it("offers the Dev shortcut to the developer rank only", () => {
@@ -132,6 +133,30 @@ describe("planRows", () => {
       { id: "pro", labelKey: "layout.plan.pro", current: false, locked: true },
       { id: "admin", labelKey: "layout.plan.admin", current: true, locked: false },
     ]);
+  });
+});
+
+describe("languageMenuRows", () => {
+  const options = [
+    { id: "en", label: "English", locale: "en" },
+    { id: "de", label: "Deutsch", locale: "de" },
+    { id: "ar", label: "\u0627\u0644\u0639\u0631\u0628\u064a\u0629", locale: "ar" },
+  ];
+
+  it("lists every language in registry order, marking the active one current", () => {
+    expect(languageMenuRows(options, "de")).toEqual([
+      { id: "en", label: "English", locale: "en", current: false },
+      { id: "de", label: "Deutsch", locale: "de", current: true },
+      { id: "ar", label: "\u0627\u0644\u0639\u0631\u0628\u064a\u0629", locale: "ar", current: false },
+    ]);
+  });
+
+  it("marks nothing current for an unknown language id", () => {
+    expect(languageMenuRows(options, "xx").every(row => !row.current)).toBe(true);
+  });
+
+  it("returns no rows for an empty registry", () => {
+    expect(languageMenuRows([], "en")).toEqual([]);
   });
 });
 

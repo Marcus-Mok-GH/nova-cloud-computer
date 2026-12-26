@@ -65,6 +65,8 @@ export const hi: Translations = {
   "layout.plan.current": "वर्तमान",
   "layout.plan.locked": "लॉक्ड",
   "layout.plan.manage": "अपना प्लान प्रबंधित करें",
+  "layout.language.menuLabel": "भाषा",
+  "layout.language.current": "{{language}}",
   "layout.dev.aria": "डेवलपर स्थिति मेनू",
   "layout.dev.menuLabel": "डेव",
   "layout.dev.serving": "सेवा जारी",

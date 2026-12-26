@@ -885,6 +885,9 @@ export const en = {
   "landing.faq.q7": "Was Nova down?",
   "landing.faq.a7":
     "Nova was temporarily unavailable while we upgraded its storage. Usage is never credited, banked, or refunded - each day simply starts with a fresh limit.",
+  "landing.faq.q8": "Is there a rate limit on the API?",
+  "landing.faq.a8":
+    "Yes. The API allows 15 requests per minute per account. To ask for a higher limit, or with any other question, email {{email}}.",
 
   // Landing: developer callout
   "landing.dev.eyebrow": "For developers",

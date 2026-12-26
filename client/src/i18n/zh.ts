@@ -768,6 +768,9 @@ export const zh: Translations = {
   "landing.faq.a6": "Nova 提供 14 天免费试用，享受 1 倍用量，无需提供银行卡。Plus 为每月 $7.49，享受 1.5 倍用量；Pro 为每月 $9.98，享受 2 倍用量和高级模型。Priority 为一次性收费 $4.99。",
   "landing.faq.q7": "Nova 是不是宕机了？",
   "landing.faq.a7": "我们升级存储期间，Nova 暂时无法使用。使用额度不会累计、结转或退款 - 每天都会从全新额度开始。",
+  "landing.faq.q8": "API 有速率限制吗？",
+  "landing.faq.a8":
+    "有。每个账户每分钟最多 15 次请求。如需提高限额或有其他问题，请发邮件至 {{email}}。",
   "landing.dev.eyebrow": "开发者",
   "landing.dev.title": "将 Nova 集成到您自己的工具中。",
   "landing.dev.body": "创建工作区密钥，通过兼容 OpenAI 的 API 使用 Nova，支持聊天补全、流式传输和模型列表。请求共用工作区的每日用量限额。",

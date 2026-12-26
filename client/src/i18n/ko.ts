@@ -768,6 +768,9 @@ export const ko: Translations = {
   "landing.faq.a6": "Nova는 카드 없이 1x 사용량의 14일 무료 체험으로 시작합니다. Plus는 월 $7.49에 1.5x 사용량, Pro는 월 $9.98에 2x 사용량과 프리미엄 모델을 제공합니다. Priority는 일회성 $4.99입니다.",
   "landing.faq.q7": "Nova가 중단되었나요?",
   "landing.faq.a7": "저장소 업그레이드 중 Nova를 일시적으로 사용할 수 없었습니다. 사용량은 적립되거나 이월 또는 환불되지 않습니다 - 매일 새 한도가 시작됩니다.",
+  "landing.faq.q8": "API에 속도 제한이 있나요?",
+  "landing.faq.a8":
+    "네. API는 계정당 분당 15개의 요청을 허용합니다. 한도 상향을 요청하거나 다른 문의가 있으면 {{email}}로 이메일을 보내 주세요.",
   "landing.dev.eyebrow": "개발자를 위한",
   "landing.dev.title": "Nova를 자체 도구에 통합하세요.",
   "landing.dev.body": "워크스페이스 키를 만들고 OpenAI 호환 API를 통해 채팅 완성, 스트리밍 및 모델 목록에 Nova를 사용하세요. 요청은 워크스페이스의 일일 사용량 한도에서 차감됩니다.",

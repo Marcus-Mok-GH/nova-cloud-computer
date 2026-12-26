@@ -768,6 +768,9 @@ export const nl: Translations = {
   "landing.faq.a6": "Nova begint met een gratis proefperiode van 14 dagen met 1x gebruik, zonder betaalkaart. Plus kost $7.49 per maand voor 1,5x gebruik en Pro kost $9.98 per maand voor 2x gebruik plus premiummodellen. Priority kost eenmalig $4.99.",
   "landing.faq.q7": "Was Nova offline?",
   "landing.faq.a7": "Nova was tijdelijk niet beschikbaar terwijl we de opslag ervan hebben geüpgraded. Gebruik wordt nooit bijgeschreven, opgespaard of terugbetaald - elke dag begint gewoon met een nieuwe limiet.",
+  "landing.faq.q8": "Heeft de API een limiet op verzoeken?",
+  "landing.faq.a8":
+    "Ja. De API staat 15 verzoeken per minuut per account toe. Om een hogere limiet aan te vragen, of met andere vragen, mail naar {{email}}.",
   "landing.dev.eyebrow": "Voor ontwikkelaars",
   "landing.dev.title": "Breng Nova in uw eigen tools.",
   "landing.dev.body": "Maak een werkruimtesleutel aan en gebruik Nova via een OpenAI-compatibele API voor chatvoltooiingen, streaming en de modellijst. Verzoeken gebruiken dezelfde dagelijkse gebruikslimiet als de werkruimte.",

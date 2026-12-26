@@ -768,6 +768,9 @@ export const tr: Translations = {
   "landing.faq.a6": "Nova, kart gerektirmeyen 1x kullanımlı ücretsiz 14 günlük deneme sürümüyle başlar. Plus, 1,5x kullanım için ayda 7,49 $; Pro ise 2x kullanım ve premium modeller için ayda 9,98 $'dır. Priority tek seferlik 4,99 $'dır.",
   "landing.faq.q7": "Nova çöktü mü?",
   "landing.faq.a7": "Depolama alanını yükseltirken Nova geçici olarak kullanılamadı. Kullanım hakkı hiçbir zaman hesaba eklenmez, devredilmez veya iade edilmez - her gün yeni bir limit başlar.",
+  "landing.faq.q8": "API'nin bir istek sınırı var mı?",
+  "landing.faq.a8":
+    "Evet. API, hesap başına dakikada 15 isteğe izin verir. Daha yüksek bir sınır talep etmek ya da başka bir soru için {{email}} adresine e-posta gönderin.",
   "landing.dev.eyebrow": "Geliştiriciler için",
   "landing.dev.title": "Nova'yı kendi araçlarınıza entegre edin.",
   "landing.dev.body": "Bir çalışma alanı anahtarı oluşturun ve sohbet tamamlamaları, akış ve model listesi için OpenAI uyumlu bir API üzerinden Nova'yı kullanın. İstekler, çalışma alanınızla aynı günlük kullanım limitinden yararlanır.",

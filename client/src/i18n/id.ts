@@ -768,6 +768,9 @@ export const id: Translations = {
   "landing.faq.a6": "Nova memulai dengan uji coba gratis 14 hari dengan penggunaan 1x, tanpa perlu kartu. Plus seharga $7.49 per bulan untuk penggunaan 1,5x dan Pro seharga $9.98 per bulan untuk penggunaan 2x plus model premium. Priority adalah pembayaran sekali sebesar $4.99.",
   "landing.faq.q7": "Apakah Nova sempat tidak bisa diakses?",
   "landing.faq.a7": "Nova tidak tersedia sementara saat kami meningkatkan penyimpanannya. Penggunaan tidak pernah dikreditkan, diakumulasikan, atau dikembalikan - setiap hari dimulai dengan batas baru.",
+  "landing.faq.q8": "Apakah API ada batas permintaan?",
+  "landing.faq.a8":
+    "Ada. API mengizinkan 15 permintaan per menit per akun. Untuk meminta batas yang lebih tinggi, atau untuk pertanyaan lain, kirim email ke {{email}}.",
   "landing.dev.eyebrow": "Untuk pengembang",
   "landing.dev.title": "Bawa Nova ke dalam alat Anda sendiri.",
   "landing.dev.body": "Buat kunci ruang kerja dan gunakan Nova melalui API yang kompatibel dengan OpenAI untuk chat completions, streaming, dan daftar model. Permintaan menggunakan batas penggunaan harian yang sama dengan ruang kerja.",

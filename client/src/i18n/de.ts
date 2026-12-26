@@ -768,6 +768,9 @@ export const de: Translations = {
   "landing.faq.a6": "Nova bietet einen kostenlosen 14-tägigen Testzeitraum mit 1x Nutzung, ohne erforderliche Karte. Plus kostet 7,49 $ pro Monat für 1,5x Nutzung und Pro 9,98 $ pro Monat für 2x Nutzung sowie Premium-Modelle. Priority kostet einmalig 4,99 $.",
   "landing.faq.q7": "War Nova nicht verfügbar?",
   "landing.faq.a7": "Nova war während eines Speicher-Upgrades vorübergehend nicht verfügbar. Nutzung wird niemals gutgeschrieben, angespart oder erstattet - jeden Tag gilt einfach ein neues Limit.",
+  "landing.faq.q8": "Gibt es ein Ratenlimit für die API?",
+  "landing.faq.a8":
+    "Ja. Die API erlaubt 15 Anfragen pro Minute und Konto. Für ein höheres Limit oder bei anderen Fragen schreib an {{email}}.",
   "landing.dev.eyebrow": "Für Entwickler",
   "landing.dev.title": "Bringen Sie Nova in Ihre eigenen Tools",
   "landing.dev.body": "Erstellen Sie einen Workspace-Schlüssel und nutzen Sie Nova über eine OpenAI-kompatible API für Chat-Vervollständigungen, Streaming und die Modellliste. Anfragen werden vom selben täglichen Nutzungslimit des Workspace abgezogen.",

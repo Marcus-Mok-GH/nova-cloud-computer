@@ -768,6 +768,9 @@ export const pt: Translations = {
   "landing.faq.a6": "A Nova oferece um período de teste grátis de 14 dias com uso de 1x, sem necessidade de cartão. O Plus custa US$ 7,49 por mês e oferece uso de 1,5x. O Pro custa US$ 9,98 por mês e oferece uso de 2x, além de modelos premium. O Priority custa US$ 4,99 em um único pagamento.",
   "landing.faq.q7": "A Nova ficou fora do ar?",
   "landing.faq.a7": "Nova ficou temporariamente indisponível enquanto atualizávamos o armazenamento. O uso nunca é creditado, acumulado ou reembolsado - cada dia simplesmente começa com um novo limite.",
+  "landing.faq.q8": "A API tem limite de requisições?",
+  "landing.faq.a8":
+    "Sim. A API permite 15 requisições por minuto por conta. Para pedir um limite maior ou tirar qualquer outra dúvida, envie um e-mail para {{email}}.",
   "landing.dev.eyebrow": "Para desenvolvedores",
   "landing.dev.title": "Traga o Nova para suas próprias ferramentas",
   "landing.dev.body": "Crie uma chave de espaço de trabalho e use a Nova por meio de uma API compatível com OpenAI para gerar conclusões de chat, transmitir respostas e consultar a lista de modelos. As solicitações consomem o mesmo limite diário de uso do espaço de trabalho.",

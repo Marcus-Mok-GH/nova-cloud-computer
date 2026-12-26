@@ -768,6 +768,9 @@ export const vi: Translations = {
   "landing.faq.a6": "Nova bắt đầu với bản dùng thử miễn phí 14 ngày ở mức sử dụng 1x, không cần thẻ. Plus có giá $7.49 mỗi tháng cho mức sử dụng 1,5x và Pro có giá $9.98 mỗi tháng cho mức sử dụng 2x cùng các model cao cấp. Priority có phí một lần là $4.99.",
   "landing.faq.q7": "Nova đã ngừng hoạt động phải không?",
   "landing.faq.a7": "Nova tạm thời không khả dụng trong khi chúng tôi nâng cấp bộ nhớ. Mức sử dụng không bao giờ được cộng thêm, tích lũy hoặc hoàn lại - mỗi ngày đơn giản là bắt đầu với một giới hạn mới.",
+  "landing.faq.q8": "API có giới hạn yêu cầu không?",
+  "landing.faq.a8":
+    "Có. API cho phép 15 yêu cầu mỗi phút cho mỗi tài khoản. Để yêu cầu giới hạn cao hơn hoặc hỏi bất kỳ điều gì khác, hãy gửi email đến {{email}}.",
   "landing.dev.eyebrow": "Cho nhà phát triển",
   "landing.dev.title": "Mang Nova vào công cụ của riêng bạn.",
   "landing.dev.body": "Tạo khóa workspace và sử dụng Nova qua API tương thích với OpenAI cho các yêu cầu chat completion, truyền dữ liệu liên tục và danh sách model. Các yêu cầu sử dụng cùng hạn mức hằng ngày của workspace.",

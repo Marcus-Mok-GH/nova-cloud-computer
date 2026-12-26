@@ -768,6 +768,9 @@ export const pl: Translations = {
   "landing.faq.a6": "Nova oferuje bezpłatny 14-dniowy okres próbny z limitem 1x, bez konieczności podawania karty. Plus kosztuje 7,49 $ miesięcznie i zapewnia limit 1,5x, a Pro kosztuje 9,98 $ miesięcznie i zapewnia limit 2x oraz dostęp do modeli premium. Priorytet to jednorazowa opłata w wysokości 4,99 $.",
   "landing.faq.q7": "Czy Nova nie działała?",
   "landing.faq.a7": "Nova była tymczasowo niedostępna podczas aktualizacji pamięci. Wykorzystanie nigdy nie jest przyznawane w formie kredytu, kumulowane ani zwracane - każdego dnia limit po prostu zaczyna się od nowa.",
+  "landing.faq.q8": "Czy API ma limit żądań?",
+  "landing.faq.a8":
+    "Tak. API pozwala na 15 żądań na minutę na konto. Aby poprosić o wyższy limit lub w innej sprawie, napisz na {{email}}.",
   "landing.dev.eyebrow": "Dla deweloperów",
   "landing.dev.title": "Wprowadź Nova do własnych narzędzi.",
   "landing.dev.body": "Utwórz klucz obszaru roboczego i korzystaj z Nova przez API zgodne z OpenAI do generowania odpowiedzi czatu, przesyłania strumieniowego i pobierania listy modeli. Żądania korzystają z tego samego dziennego limitu co obszar roboczy.",

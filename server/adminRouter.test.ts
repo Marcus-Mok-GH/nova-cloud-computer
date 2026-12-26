@@ -23,12 +23,19 @@ const setUserBannedSpy = vi.fn(async (userId: number, banned: boolean) => {
   return user;
 });
 const deleteUserSpy = vi.fn(async (userId: number) => users.delete(userId));
-const userChatsSpy = vi.fn(async (userId: number) => [
-  { id: 10 + userId, title: "Chat of user " + userId, createdAt: new Date(), updatedAt: new Date(), messages: [{ id: 1, role: "user" as const, content: "hello", createdAt: new Date() }] },
-]);
-const userFilesSpy = vi.fn(async (userId: number) => [
-  { id: 20 + userId, name: `notes-${userId}.txt`, folderName: null, mimeType: "text/plain", sizeBytes: 11, updatedAt: new Date(), preview: "hello world" },
-]);
+const userChatsSpy = vi.fn(async (userId: number, input?: { search?: string; limit?: number; offset?: number }) => ({
+  total: 1,
+  chats: [{ id: String(10 + userId), title: "Chat of user " + userId, createdAt: new Date(), updatedAt: new Date(), messageCount: 1, lastMessagePreview: "hello", lastMessageAt: new Date() }],
+}));
+const userChatMessagesSpy = vi.fn(async (userId: number, input: { chatId: string; limit?: number; offset?: number }) =>
+  input.chatId === String(10 + userId)
+    ? { total: 1, messages: [{ id: 1, role: "user" as const, content: "hello", createdAt: new Date() }] }
+    : undefined);
+const userFilesSpy = vi.fn(async (userId: number, input?: { search?: string; folder?: string; sort?: string; limit?: number; offset?: number }) => ({
+  total: 1,
+  folders: ["(root)"],
+  files: [{ id: 20 + userId, name: `notes-${userId}.txt`, folderName: null, mimeType: "text/plain", sizeBytes: 11, updatedAt: new Date(), preview: "hello world" }],
+}));
 const userFileContentSpy = vi.fn(async (userId: number, fileId: number) =>
   fileId === 20 + userId ? { id: fileId, name: `notes-${userId}.txt`, mimeType: "text/plain", content: "hello world" } : undefined);
 const countOtherActiveAdminsSpy = vi.fn(async (userId: number) =>
@@ -67,6 +74,7 @@ vi.mock("./admin", () => ({
   countOtherActiveAdmins: countOtherActiveAdminsSpy,
   getUserRoleForAdmin: getUserRoleForAdminSpy,
   getUserChatsForAdmin: userChatsSpy,
+  getUserChatMessagesForAdmin: userChatMessagesSpy,
   getUserFilesForAdmin: userFilesSpy,
   getUserFileContentForAdmin: userFileContentSpy,
 }));
@@ -101,6 +109,7 @@ describe("Nova admin console API", () => {
     await expect(member.admin.setUserBanned({ userId: 1, banned: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(member.admin.deleteUser({ userId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(member.admin.userChats({ userId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(member.admin.userChatMessages({ userId: 1, chatId: "12" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(member.admin.userFiles({ userId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(member.admin.userFileContent({ userId: 1, fileId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
     const anonymous = appRouter.createCaller(contextFor(null));
@@ -212,11 +221,17 @@ describe("Nova admin console API", () => {
     users.set(2, { id: 2, name: "Helper", email: "helper@example.com", role: "user", bannedAt: null, createdAt: new Date(), lastSignedIn: new Date() });
     const caller = appRouter.createCaller(contextFor(userRow(1, "admin")));
     const chats = await caller.admin.userChats({ userId: 2 });
-    expect(chats).toHaveLength(1);
-    expect(chats[0].title).toContain("user 2");
-    expect(chats[0].messages[0]).toMatchObject({ role: "user", content: "hello" });
+    expect(chats.total).toBe(1);
+    expect(chats.chats).toHaveLength(1);
+    expect(chats.chats[0]).toMatchObject({ title: "Chat of user 2", messageCount: 1, lastMessagePreview: "hello" });
+    const messages = await caller.admin.userChatMessages({ userId: 2, chatId: "12" });
+    expect(messages.total).toBe(1);
+    expect(messages.messages[0]).toMatchObject({ role: "user", content: "hello" });
+    await expect(caller.admin.userChatMessages({ userId: 2, chatId: "999" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     const files = await caller.admin.userFiles({ userId: 2 });
-    expect(files[0]).toMatchObject({ name: "notes-2.txt", sizeBytes: 11, preview: "hello world" });
+    expect(files.total).toBe(1);
+    expect(files.folders).toEqual(["(root)"]);
+    expect(files.files[0]).toMatchObject({ name: "notes-2.txt", sizeBytes: 11, preview: "hello world" });
     const content = await caller.admin.userFileContent({ userId: 2, fileId: 22 });
     expect(content).toMatchObject({ content: "hello world" });
   });

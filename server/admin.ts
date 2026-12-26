@@ -4,6 +4,7 @@
  */
 import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "./db";
+import { INTERNAL_MESSAGE_PREFIXES } from "@shared/const";
 import {
   agentVmRuns,
   automations,
@@ -239,6 +240,17 @@ function clampOffset(offset: number | undefined) {
   return Math.floor(offset);
 }
 
+/** SQL predicate for rows an admin should actually see: internal marker
+ * rows (tool activity renders as a chip, the rest are bookkeeping) are
+ * excluded so counts match the bubbles shown and previews never leak a raw
+ * `__nova_…__:` payload into the collapsed chat list. */
+const visibleMessageWhere = sql.join(
+  INTERNAL_MESSAGE_PREFIXES.map(
+    prefix => sql`${chatMessages.content} not like ${`${prefix}%`}`,
+  ),
+  sql` and `,
+);
+
 /** Paginated, searchable chat list for one account: counts + previews only,
  * never message bodies, so opening the inspector stays fast at any scale. */
 export async function getUserChatsForAdmin(
@@ -274,9 +286,9 @@ export async function getUserChatsForAdmin(
         title: chats.title,
         createdAt: chats.createdAt,
         updatedAt: chats.updatedAt,
-        messageCount: sql<number>`(select count(*)::int from ${chatMessages} where ${chatMessages.chatId} = ${chats.id})`,
-        lastMessagePreview: sql<string | null>`(select left(${chatMessages.content}, ${ADMIN_INSPECT_LAST_MESSAGE_CHARS}) from ${chatMessages} where ${chatMessages.chatId} = ${chats.id} order by ${chatMessages.createdAt} desc, ${chatMessages.id} desc limit 1)`,
-        lastMessageAt: sql<Date | string | null>`(select ${chatMessages.createdAt} from ${chatMessages} where ${chatMessages.chatId} = ${chats.id} order by ${chatMessages.createdAt} desc, ${chatMessages.id} desc limit 1)`,
+        messageCount: sql<number>`(select count(*)::int from ${chatMessages} where ${chatMessages.chatId} = ${chats.id} and ${visibleMessageWhere})`,
+        lastMessagePreview: sql<string | null>`(select left(${chatMessages.content}, ${ADMIN_INSPECT_LAST_MESSAGE_CHARS}) from ${chatMessages} where ${chatMessages.chatId} = ${chats.id} and ${visibleMessageWhere} order by ${chatMessages.createdAt} desc, ${chatMessages.id} desc limit 1)`,
+        lastMessageAt: sql<Date | string | null>`(select ${chatMessages.createdAt} from ${chatMessages} where ${chatMessages.chatId} = ${chats.id} and ${visibleMessageWhere} order by ${chatMessages.createdAt} desc, ${chatMessages.id} desc limit 1)`,
       })
       .from(chats)
       .innerJoin(workspaces, eq(chats.workspaceId, workspaces.id))
@@ -409,8 +421,8 @@ export async function getUserFilesForAdmin(
         name: workspaceFiles.name,
         folderName: workspaceFolders.name,
         mimeType: workspaceFiles.mimeType,
-        sizeBytes: sql<number>`length(${workspaceFiles.content})`,
-        preview: sql<string>`left(${workspaceFiles.content}, ${ADMIN_INSPECT_PREVIEW_CHARS})`,
+        sizeBytes: sql<number>`coalesce(length(${workspaceFiles.content}), 0)`,
+        preview: sql<string>`coalesce(left(${workspaceFiles.content}, ${ADMIN_INSPECT_PREVIEW_CHARS}), '')`,
         updatedAt: workspaceFiles.updatedAt,
       })
       .from(workspaceFiles)

@@ -32,12 +32,7 @@ import { DevStatusPanel } from "@/components/DevStatusPanel";
 import { MarkdownText } from "@/lib/markdown";
 import { formatFileSize } from "@/lib/formatFileSize";
 import { pluralize } from "@shared/text";
-import {
-  AGENT_MODE_MESSAGE_PREFIX,
-  FOLLOW_UP_MESSAGE_PREFIX,
-  SPECIALIST_ACCEPTANCE_MESSAGE_PREFIX,
-  parsePersistedToolActivity,
-} from "@/lib/chatMessages";
+import { isInternalChatMessage, parsePersistedToolActivity } from "@/lib/chatMessages";
 import {
   ToolActivityLine,
   toolChipContainerClass,
@@ -100,27 +95,57 @@ function filterAccounts<
   });
 }
 
-/** Copy text to the clipboard; used by the admin inspector's copy buttons. */
-function copyAdminText(text: string, label: string) {
-  const done = () =>
-    toast.success(`${label} copied to clipboard.`);
+/** Copy text to the clipboard; used by the admin inspector's copy buttons.
+ * Reports failure honestly instead of claiming success: callers also flip
+ * their button to a “Copied” state, so a false success would mislead twice. */
+function copyAdminText(text: string, label: string): boolean {
+  const fallbackCopy = () => {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    document.body.removeChild(area);
+    return copied;
+  };
   if (navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(text).then(done, () => done());
-    return;
+    void navigator.clipboard
+      .writeText(text)
+      .then(
+        () => toast.success(`${label} copied to clipboard.`),
+        () => {
+          if (fallbackCopy()) toast.success(`${label} copied to clipboard.`);
+          else toast.error(`Couldn't copy the ${label.toLowerCase()} — select it manually.`);
+        },
+      )
+      .catch(() => undefined);
+    return true; // outcome is reported async via toast
   }
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.select();
-  try {
-    document.execCommand("copy");
-  } catch {
-    // Clipboard unavailable in this context; the content stays visible on screen.
-  }
-  document.body.removeChild(area);
-  done();
+  const copied = fallbackCopy();
+  if (copied) toast.success(`${label} copied to clipboard.`);
+  else toast.error(`Couldn't copy the ${label.toLowerCase()} — select it manually.`);
+  return copied;
+}
+
+/** “Copied” confirmation state that clears its timer on unmount/re-click,
+ * so a stale timeout can never set state on an unmounted bubble. */
+function useCopiedFlag() {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+  const flash = () => {
+    setCopied(true);
+    window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setCopied(false), 1500);
+  };
+  return { copied, flash };
 }
 
 /** Download text content as a file (admin inspection of workspace files). */
@@ -165,14 +190,6 @@ type AdminMessageRow = {
   content: string;
   createdAt: Date | string;
 };
-
-function isInternalChatMessage(content: string) {
-  return (
-    content.startsWith(SPECIALIST_ACCEPTANCE_MESSAGE_PREFIX) ||
-    content.startsWith(AGENT_MODE_MESSAGE_PREFIX) ||
-    content.startsWith(FOLLOW_UP_MESSAGE_PREFIX)
-  );
-}
 
 /** Debounce a search box so the server is queried once typing settles. */
 function useDebouncedValue(value: string, delayMs = 300) {
@@ -232,7 +249,7 @@ function AdminMessageBubble({
   createdAt: Date | string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { copied, flash: flashCopied } = useCopiedFlag();
   const isUser = role === "user";
   const long = content.length > 1200 || content.split("\n").length > 14;
   return (
@@ -249,9 +266,7 @@ function AdminMessageBubble({
           title="Copy message"
           className="pill-btn inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] normal-case"
           onClick={() => {
-            copyAdminText(content, "Message");
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
+            if (copyAdminText(content, "Message")) flashCopied();
           }}
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
@@ -305,7 +320,7 @@ function AdminFileViewer({
   };
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { copied, flash: flashCopied } = useCopiedFlag();
   const query = trpc.admin.userFileContent.useQuery(
     { userId, fileId: file.id },
     { retry: false }
@@ -322,9 +337,7 @@ function AdminFileViewer({
           type="button"
           className="pill-btn inline-flex items-center gap-1 px-2 py-1 text-[11px]"
           onClick={() => {
-            copyAdminText(shown, "File content");
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
+            if (copyAdminText(shown, "File content")) flashCopied();
           }}
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}

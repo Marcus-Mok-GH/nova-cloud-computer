@@ -8,8 +8,11 @@ import {
   getChatModelById,
   getChatModels,
   modelIsUnlocked,
+  toPublicChatModel,
+  toPublicChatModels,
   FREE_CHAT_MODEL_ID,
 } from "./models";
+import { PUBLIC_CHAT_MODELS } from "./publicModels";
 
 describe("shared model catalogue - effort options", () => {
   it("gives the built-in Nova models the full depth range", () => {
@@ -20,6 +23,42 @@ describe("shared model catalogue - effort options", () => {
     expect(pro.efforts).toEqual(CHAT_EFFORT_OPTIONS);
   });
 
+  it("never exposes gateway upstream ids in the public catalogue shape", () => {
+    // The client must not learn which upstream model sits behind a Nova
+    // entry (Nova Plus included): the public projection drops the routing
+    // id while keeping the already-capped effort list.
+    const plus = getChatModelById("nova-plus")!;
+    const publicPlus = toPublicChatModel(plus);
+    expect(publicPlus).not.toHaveProperty("upstreamModel");
+    expect(publicPlus.efforts).toEqual(["auto", "low", "high", "max"]);
+    expect(publicPlus.label).toBe("Nova Plus");
+    for (const model of toPublicChatModels(getChatModels())) {
+      expect(model).not.toHaveProperty("upstreamModel");
+      expect(model.id).toBeTruthy();
+      expect(model.label).toBeTruthy();
+    }
+    // Public copy must not name the upstream behind Nova Plus either.
+    expect(plus.description).not.toMatch(/moonshot|kimi/i);
+  });
+
+  it("keeps the client-safe public catalogue in sync with the internal defaults", () => {
+    // publicModels.ts is what ships to the browser; models.ts is what the
+    // server routes on. Same ids, labels, tiers and capped efforts — the
+    // public copy simply carries no routing ids.
+    const internal = getChatModels();
+    expect(PUBLIC_CHAT_MODELS.map(model => model.id)).toEqual(
+      internal.map(model => model.id)
+    );
+    for (const pub of PUBLIC_CHAT_MODELS) {
+      const raw = internal.find(model => model.id === pub.id)!;
+      expect(pub.label).toBe(raw.label);
+      expect(pub.tier).toBe(raw.tier);
+      expect(pub.description).toBe(raw.description);
+      expect(pub.efforts).toEqual(raw.efforts);
+      expect(pub).not.toHaveProperty("upstreamModel");
+    }
+  });
+
   it("maps Nova Pro (the renamed Nova Ultra) to the Pollinations decision router", () => {
     const pro = getChatModelById("nova-ultra")!;
     expect(pro.label).toBe("Nova Pro");
@@ -27,7 +66,7 @@ describe("shared model catalogue - effort options", () => {
     expect(pro.upstreamModel).toBe("pollinations/decision-router");
   });
 
-  it("adds Nova Plus as a Plus-tier model powered by Kimi K3.1 Pro", () => {
+  it("adds Nova Plus as a Plus-tier model on its internal upstream route", () => {
     const model = getChatModelById("nova-plus")!;
     expect(model.label).toBe("Nova Plus");
     expect(model.tier).toBe("plus");

@@ -218,6 +218,25 @@ describe("chats model + effort router", () => {
     expect(result.current).toBe("nova-ultra");
   });
 
+  it("never exposes gateway upstream ids in chats.models (Nova Plus included)", async () => {
+    getChatForUser.mockResolvedValueOnce({
+      id: "c1",
+      model: "nova-plus",
+      effort: null,
+    });
+    getModelAccessForUser.mockResolvedValueOnce("plus");
+    const caller = appRouter.createCaller(contextFor(userRow(11)));
+    const result = await caller.chats.models({ chatId: "c1" });
+    for (const model of result.models) {
+      expect(model).not.toHaveProperty("upstreamModel");
+    }
+    const plus = result.models.find(model => model.id === "nova-plus")!;
+    expect(plus).toBeDefined();
+    expect(plus.efforts).toEqual(["auto", "low", "high", "max"]);
+    expect(plus.description).not.toMatch(/moonshot|kimi/i);
+    expect(JSON.stringify(result.models)).not.toMatch(/kimi-k3|moonshotai/i);
+  });
+
   it("reports the effective plan in chats.models: an operator reads paid", async () => {
     getChatForUser.mockResolvedValueOnce({
       id: "c1",

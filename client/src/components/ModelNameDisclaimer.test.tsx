@@ -1,8 +1,8 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { ChatModel } from "@shared/models";
-import { NOVA_MODEL_NAME_DISCLAIMER } from "@shared/models";
+import type { PublicChatModel } from "@shared/publicModels";
+import { NOVA_MODEL_NAME_DISCLAIMER } from "@shared/publicModels";
 import { ModelNameDisclaimer } from "./ModelNameDisclaimer";
 import { ModelSelector } from "./ModelSelector";
 import { PromptModelControls } from "./PromptModelControls";
@@ -60,7 +60,7 @@ const state = vi.hoisted(() => ({
       tier: "plus",
       efforts: ["auto", "low", "medium", "high", "max"],
     },
-  ] satisfies ChatModel[],
+  ] satisfies PublicChatModel[],
 }));
 
 vi.mock("@/lib/trpc", () => ({

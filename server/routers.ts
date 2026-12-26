@@ -75,7 +75,7 @@ import {
   getReferralSummaryForUser } from "./db";
 import { getActiveBoostMultiplierForUser, getActiveBoostExpiryForUser } from "./db/usageBoosts";
 import { PROCESS_STALE_AFTER_MS } from "./runningProcesses";
-import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";import { CHAT_EFFORT_OPTIONS, EffortId, FREE_CHAT_MODEL_ID, getChatModelById, getChatModels, effortOptionsForModelId, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
+import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";import { CHAT_EFFORT_OPTIONS, EffortId, FREE_CHAT_MODEL_ID, getChatModelById, getChatModels, effortOptionsForModelId, modelIsUnlocked, modelUpgradeMessage, toPublicChatModels } from "@shared/models";
 import {
   PAID_PLAN_CURRENCY,
   PAID_PLAN_PRICE_CENTS,
@@ -1011,7 +1011,9 @@ export const appRouter = router({
       // unlocks only the Plus models.
       const modelAccess = await getModelAccessForUser(ctx.user.id);
       return {
-        models: getChatModels(),
+        // Public projection only: gateway upstream ids (e.g. the model
+        // behind Nova Plus) are server-internal and never leave the server.
+        models: toPublicChatModels(getChatModels()),
         current: getChatModelById(chat.model)?.id ?? FREE_CHAT_MODEL_ID,
         effort: chat.effort ?? "auto",
         plan: modelAccess === "pro" ? ("paid" as const) : modelAccess,

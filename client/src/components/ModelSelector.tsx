@@ -18,13 +18,13 @@ import {
 import { trpc } from "@/lib/trpc";
 import {
   modelIsUnlocked,
-  type ChatModel,
+  type PublicChatModel,
   type ModelAccessTier,
-} from "@shared/models";
+} from "@shared/publicModels";
 import { ModelNameDisclaimer } from "@/components/ModelNameDisclaimer";
 import { groupModelsByTier } from "@/components/modelMenuGroups";
 
-function modelLabel(models: ChatModel[], id: string | undefined) {
+function modelLabel(models: PublicChatModel[], id: string | undefined) {
   return models.find(model => model.id === id)?.label ?? "Nova Lite";
 }
 
@@ -50,7 +50,7 @@ export function ModelSelector({ chatId }: { chatId: string }) {
         : "free";
   const busy = setModel.isPending;
 
-  const choose = (model: ChatModel) => {
+  const choose = (model: PublicChatModel) => {
     if (!modelIsUnlocked(model.tier, access)) return;
     if (model.id === current) return;
     setModel.mutate({ chatId, model: model.id });

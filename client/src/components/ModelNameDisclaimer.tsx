@@ -1,5 +1,5 @@
 import React from "react";
-import { NOVA_MODEL_NAME_DISCLAIMER } from "@shared/models";
+import { NOVA_MODEL_NAME_DISCLAIMER } from "@shared/publicModels";
 
 /**
  * Carries the Nova naming note under a model picker's catalogue. Both pickers

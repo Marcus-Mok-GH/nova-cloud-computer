@@ -18,13 +18,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  type ChatModel,
+  type PublicChatModel,
   type EffortId,
   effortOptionsForModel,
   FREE_CHAT_MODEL_ID,
   modelIsUnlocked,
   type ModelAccessTier,
-} from "@shared/models";
+} from "@shared/publicModels";
 import { ModelNameDisclaimer } from "@/components/ModelNameDisclaimer";
 import { groupModelsByTier } from "@/components/modelMenuGroups";
 
@@ -41,7 +41,7 @@ const TRIGGER_CLASS =
   "inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-foreground transition hover:bg-foreground/[0.06] disabled:cursor-not-allowed disabled:opacity-60";
 
 type PromptModelControlsProps = {
-  models: ChatModel[];
+  models: PublicChatModel[];
   /** The caller's plan; undefined while the subscription query is loading. */
   plan?: "free" | "plus" | "paid";
   selectedModelId: string;

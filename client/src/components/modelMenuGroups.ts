@@ -1,4 +1,4 @@
-import type { ChatModel, ChatModelTier } from "@shared/models";
+import type { PublicChatModel, ChatModelTier } from "@shared/publicModels";
 
 const MODEL_TIER_SECTIONS: { tier: ChatModelTier; label: string }[] = [
   { tier: "free", label: "Free models" },
@@ -6,7 +6,7 @@ const MODEL_TIER_SECTIONS: { tier: ChatModelTier; label: string }[] = [
   { tier: "pro", label: "Pro models" },
 ];
 
-export function groupModelsByTier(models: ChatModel[]) {
+export function groupModelsByTier(models: PublicChatModel[]) {
   return MODEL_TIER_SECTIONS.map(section => ({
     ...section,
     models: models.filter(model => model.tier === section.tier),

@@ -1,13 +1,13 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { ChatModel } from "@shared/models";
+import type { PublicChatModel } from "@shared/publicModels";
 import { PromptModelControls } from "./PromptModelControls";
 
 const models = [
   { id: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash 1017", tier: "pro" },
   { id: "nova-lite", label: "Nova Lite", tier: "free" },
-] as unknown as ChatModel[];
+] as unknown as PublicChatModel[];
 
 function renderControls() {
   return renderToStaticMarkup(
@@ -34,7 +34,7 @@ describe("PromptModelControls", () => {
               tier: "plus",
               efforts: ["auto", "low", "medium", "high", "max"],
             },
-          ] as unknown as ChatModel[]
+          ] as unknown as PublicChatModel[]
         }
         plan="plus"
         selectedModelId="grok-4.7"
@@ -48,13 +48,14 @@ describe("PromptModelControls", () => {
   });
 
   it("adapts the effort menu to Nova Plus, whose Kimi route has no medium level", () => {
+    // Public shape only: no upstream id crosses to the client; the efforts
+    // list arrives already capped (no medium on Nova Plus's route).
     const novaPlus = {
       id: "nova-plus",
       label: "Nova Plus",
       tier: "plus",
-      upstreamModel: "moonshotai/kimi-k3.1-pro",
       efforts: ["auto", "low", "high", "max"],
-    } as unknown as ChatModel;
+    } as unknown as PublicChatModel;
     // A stale medium selection (picked while another model was chosen)
     // displays as the effective level for this model: auto.
     const stale = renderToStaticMarkup(
@@ -92,10 +93,9 @@ describe("PromptModelControls", () => {
             id: "apinex-model",
             label: "APInex Model",
             tier: "pro",
-            upstreamModel: "free/gemini-4-hydrogen",
-            efforts: ["auto", "low", "medium", "high", "max"],
+            efforts: ["auto"],
           },
-        ] as unknown as ChatModel[]}
+        ] as unknown as PublicChatModel[]}
         plan="paid"
         selectedModelId="apinex-model"
         selectedEffortId="high"
@@ -103,8 +103,8 @@ describe("PromptModelControls", () => {
         onEffortChange={() => {}}
       />
     );
-    // The upstream cap reduces the offered levels to auto alone, whatever
-    // the entry declares, and the stale high displays as auto.
+    // The server caps the public efforts to auto alone for this route,
+    // and the stale high displays as auto.
     expect(html).toContain('aria-label="Effort fixed"');
     expect(html).toContain(">Auto<");
     expect(html).not.toContain(">High<");

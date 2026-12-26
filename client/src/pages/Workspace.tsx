@@ -6,11 +6,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { trpc } from "@/lib/trpc";
 import { useThreadScroll } from "@/hooks/useThreadScroll";
 import {
-  effortOptionsForModelId,
+  effortOptionsForModel,
   FREE_CHAT_MODEL_ID,
-  getChatModels,
+  PUBLIC_CHAT_MODELS,
   type EffortId,
-} from "@shared/models";
+} from "@shared/publicModels";
 import { MarkdownText } from "@/lib/markdown";
 import { LiveActivityCard, ToolRunGroup } from "@/lib/toolActivityLine";
 import { WorkingAnimation } from "@/components/WorkingAnimation";
@@ -1207,13 +1207,14 @@ export default function Workspace() {
   // `startingSession` are declared at the top of the component (before the
   // early returns) so the hook count stays stable across the overview -> chat
   // navigation; only the derived values live here.
-  const chatModels = getChatModels();
+  // Client-safe catalogue only: gateway upstream ids never ship in the bundle.
+  const chatModels = PUBLIC_CHAT_MODELS;
   const handlePromptModelChange = (modelId: string) => {
     setSelectedModelId(modelId);
     // Re-clamp against the catalogue in use, so a level the newly selected
-    // model does not offer upstream (e.g. medium on Kimi K3.1 Pro) falls
+    // model does not offer (e.g. medium on Nova Plus) falls
     // back to auto instead of travelling into the new chat.
-    const offered = effortOptionsForModelId(modelId, chatModels);
+    const offered = effortOptionsForModel(chatModels.find(model => model.id === modelId));
     setSelectedEffortId(previous => (offered.includes(previous) ? previous : "auto"));
   };
   const taskText = draft.trim();

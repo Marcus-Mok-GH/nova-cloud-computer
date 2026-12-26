@@ -4,40 +4,39 @@
  * use; every other entry is a premium model that requires an active paid
  * subscription (see server/db/credits.ts).
  *
- * `upstreamModel` is the model id requested from the AI gateway. When it is
- * undefined the gateway's own primary → fallback chain runs. Premium ids
+ * `upstreamModel` is the model id requested from the AI gateway. It is
+ * server-internal routing detail: it must never reach the client (see
+ * `PublicChatModel` below), and public copy must not name the upstream
+ * behind a Nova-branded entry. When it is undefined the gateway's own
+ * primary → fallback chain runs. Premium ids
  * default to the latest models below and can
  * be replaced wholesale with the NOVA_CHAT_MODELS_JSON env var (same shape as
  * `DEFAULT_CHAT_MODELS`), so a deployment can match its gateway's catalogue
  * without a code change.
  */
-export type ChatModelTier = "free" | "plus" | "pro";
-
-/**
- * The plan level an account holds, as far as model access goes. `plus` and
- * `paid` both unlock Plus models; only `pro` (a paid plan or a
- * console-operator role) unlocks Pro ones.
- */
-export type ModelAccessTier = "free" | "plus" | "pro";
-
-/**
- * The deep-thinking effort levels a model can expose. `auto` is always
- * present: it resolves from the request text at send time. Reasoning-capable
- * upstream routes honour `reasoning_effort`, so a picked level is sent rather
- * than stripped. A route that documents no reasoning field offers `auto` only,
- * so the picker never promises a depth that is stripped before the request
- * leaves Nova.
- */
-export type EffortId = "auto" | "low" | "medium" | "high" | "max";
-
-/** Every effort level the gateway understands, deepest last. */
-export const CHAT_EFFORT_OPTIONS: EffortId[] = [
-  "auto",
-  "low",
-  "medium",
-  "high",
-  "max",
-];
+// Public types and constants live in `publicModels.ts` — the client-safe
+// module — so the browser bundle never pulls in this file's internal
+// routing ids. Re-exported here so server callers keep one import site.
+import {
+  CHAT_EFFORT_OPTIONS,
+  FREE_CHAT_MODEL_ID,
+  NOVA_MODEL_NAME_DISCLAIMER,
+  modelIsUnlocked,
+  modelUpgradeMessage,
+  type ChatModelTier,
+  type EffortId,
+  type ModelAccessTier,
+} from "./publicModels";
+export {
+  CHAT_EFFORT_OPTIONS,
+  FREE_CHAT_MODEL_ID,
+  NOVA_MODEL_NAME_DISCLAIMER,
+  modelIsUnlocked,
+  modelUpgradeMessage,
+  type ChatModelTier,
+  type EffortId,
+  type ModelAccessTier,
+};
 
 export type ChatModel = {
   /** Public id the client sends and the chat row stores. */
@@ -60,20 +59,35 @@ export type ChatModel = {
   efforts: EffortId[];
 };
 
-export const FREE_CHAT_MODEL_ID = "nova-pro";
+/**
+ * The catalogue shape safe to send to (or bundle for) the client: the same
+ * public fields minus `upstreamModel`. The gateway routing id behind a
+ * Nova-branded model (Nova Plus included) is internal detail — exposing it
+ * in a network response or the JS bundle would hand every user the upstream
+ * name for free. `efforts` here is already capped to what the model's route
+ * accepts (see `withEfforts`), so the client never needs the upstream id to
+ * adapt its effort selector.
+ */
+import type { PublicChatModel } from "./publicModels";
+export type { PublicChatModel };
+
+/** Drops the internal gateway routing id from one catalogue entry. */
+export function toPublicChatModel(model: ChatModel): PublicChatModel {
+  const { upstreamModel: _internalRoutingId, ...publicModel } = model;
+  return publicModel;
+}
+
+/** Drops internal gateway routing ids from a whole catalogue. */
+export function toPublicChatModels(models: ChatModel[]): PublicChatModel[] {
+  return models.map(toPublicChatModel);
+}
+
 
 /** Public IDs retired from the catalogue but retained for persisted chats. */
 const LEGACY_CHAT_MODEL_ALIASES: Readonly<Record<string, string>> = {
   "gemini-4-hydrogen": "grok-4.7",
   "gemini-3-8-flash": "gpt-6-2-sol",
 };
-
-/**
- * Shown under every model picker. Nova Lite / Nova Plus / Nova Pro are this
- * product's own labels - they are unrelated to Amazon's Nova foundation models.
- */
-export const NOVA_MODEL_NAME_DISCLAIMER =
-  "Nova Lite, Nova Plus, and Nova Pro are Nova Cloud Computer model names; they have no association with Amazon's Nova foundation models.";
 
 /** The full depth range a reasoning-capable route exposes. */
 const NOVA_EFFORTS: EffortId[] = ["auto", "low", "medium", "high", "max"];
@@ -155,7 +169,7 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     id: "nova-plus",
     label: "Nova Plus",
     description:
-      "Nova's Plus model, powered by Moonshot's Kimi K3.1 Pro - deep reasoning and coding.",
+      "Nova's Plus model - deep reasoning and coding for demanding work.",
     tier: "plus",
     // Kimi K3.1 Pro through Pollinations (the gateway's default provider),
     // under the moonshotai org slug the NIM path already uses for Kimi K3.
@@ -372,9 +386,16 @@ export function getChatModelById(modelId: string | null | undefined, models: Cha
  * object that never passed through `getChatModels()` (a hand-built
  * catalogue entry, a server response) still adapts to its route.
  */
-export function effortOptionsForModel(model: ChatModel | undefined): EffortId[] {
+export function effortOptionsForModel(
+  model: ChatModel | PublicChatModel | undefined,
+): EffortId[] {
   const offered: EffortId[] = model?.efforts?.length ? model.efforts : ["auto"];
-  const allowed = effortLevelsForUpstreamModel(model?.upstreamModel);
+  // Internal entries still carry their upstream id and re-cap against it. A
+  // public entry has none: its `efforts` were already capped when the
+  // catalogue was normalised (`withEfforts`), so they are used as offered.
+  const upstream = (model as ChatModel | undefined)?.upstreamModel;
+  if (!upstream) return offered.includes("auto") ? [...offered] : ["auto", ...offered];
+  const allowed = effortLevelsForUpstreamModel(upstream);
   const capped = offered.filter(level => allowed.includes(level));
   return capped.includes("auto") ? capped : ["auto", ...capped];
 }
@@ -392,20 +413,3 @@ export function getDefaultChatModel(models: ChatModel[] = getChatModels()) {
   return models.find(model => model.id === FREE_CHAT_MODEL_ID) ?? models[0];
 }
 
-/**
- * Whether an account at `access` may use a model of this tier. Free models
- * are open to everyone, Plus models need an active Plus or paid plan, and
- * Pro models need Pro access (a paid plan or a console-operator role).
- */
-export function modelIsUnlocked(tier: ChatModelTier, access: ModelAccessTier): boolean {
-  if (tier === "free") return true;
-  if (tier === "plus") return access === "plus" || access === "pro";
-  return access === "pro";
-}
-
-/** The upgrade a locked model asks for, named for the plan that unlocks it. */
-export function modelUpgradeMessage(tier: ChatModelTier): string {
-  return tier === "plus"
-    ? "Upgrade to Nova Plus or Pro to use this model."
-    : "Upgrade to Nova Pro to use this model.";
-}

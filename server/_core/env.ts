@@ -139,7 +139,7 @@ function hostnameForApiUrl(apiUrl: string) {
 
 /**
  * The thinker sub-agent's transport. It runs on Coarena's OpenAI-compatible
- * API with GPT-6.2 Sol by default. THINKER_API_URL /
+ * API with GPT-6.1 Terra by default. THINKER_API_URL /
  * THINKER_API_KEY / THINKER_MODEL point it at any other
  * OpenAI-compatible endpoint, key or model id. Automatic credentials are
  * selected only for exact supported hostnames: Coarena uses COARENA_API_KEY
@@ -165,8 +165,8 @@ export function resolveThinkerConfig() {
     thinkerApiKey:
       explicitKey ||
       (hostname === COARENA_HOSTNAME ? coarenaKey : hostname === POLLINATIONS_HOSTNAME ? (process.env.POLLINATIONS_API_KEY ?? "").trim() : ""),
-    /** The thinker's model id; defaults to Coarena's GPT-6.2 Sol. */
-    thinkerModel: explicitModel || (legacyPollinationsKeyOnly ? "community/morriszdweck/glm-5.3-flash-free" : "gpt-6-2-sol"),
+    /** The thinker's model id; defaults to Coarena's GPT-6.1 Terra. */
+    thinkerModel: explicitModel || (legacyPollinationsKeyOnly ? "community/morriszdweck/glm-5.3-flash-free" : "gpt-6-1-terra"),
   };
 }
 /** The hosted NVIDIA NIM coder endpoint whose served models the default below tracks. */
@@ -278,7 +278,7 @@ export const ENV = {
   /**
    * The editor sub-agent's (the coder's) endpoint, model id and credential -
    * see resolveCoderConfig. It defaults to Pollinations' unified API serving
-   * z-ai/glm-5.3-flash; the thinker below runs on Coarena's GPT-6.2 Sol,
+   * openai/gpt-6-luna; the thinker below runs on Coarena's GPT-6.1 Terra,
    * so each specialist reads its own transport.
    */
   ...resolveCoderConfig(),

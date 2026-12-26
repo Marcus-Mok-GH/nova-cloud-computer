@@ -29,6 +29,7 @@ vi.mock("@/lib/trpc", () => ({
   trpc: {
     auth: {
       setUsername: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
+      setPreferredLanguage: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
       onboarding: { useQuery: () => ({ data: mockOnboarding }) },
     },
     workspace: {

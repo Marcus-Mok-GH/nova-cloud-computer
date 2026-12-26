@@ -1,10 +1,21 @@
-/** Language selector: pick the interface language; persisted on this device by LanguageContext. */
+/** Language selector: pick the interface language. It is kept on this device
+ * by LanguageContext and saved to the account, so the agent replies in it. */
 import React from "react";
 import { Check, Languages } from "lucide-react";
 import { useTranslation } from "@/contexts/LanguageContext";
+import { trpc } from "@/lib/trpc";
+import { toast } from "sonner";
 
 export default function LanguageCard() {
   const { language, languages, setLanguage, t } = useTranslation();
+  // Signed-out visitors have no account to save to; the choice still applies
+  // on this device. A signed-in save failure is surfaced instead: the device
+  // language has already switched, so staying silent would leave the account
+  // (and therefore the agent's replies) on the previous language.
+  const savePreferredLanguage = trpc.auth.setPreferredLanguage.useMutation({
+    scope: { id: "preferred-language" },
+    onError: () => toast.error(t("settings.language.saveError")),
+  });
   return (
     <section className="rise-in rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-7">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
@@ -22,7 +33,10 @@ export default function LanguageCard() {
             <button
               key={option.id}
               type="button"
-              onClick={() => setLanguage(option.id)}
+              onClick={() => {
+                setLanguage(option.id);
+                savePreferredLanguage.mutate({ language: option.id });
+              }}
               aria-pressed={active}
               lang={option.locale}
               className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-start outline-none transition focus-visible:ring-2 focus-visible:ring-ring/60 ${active ? "border-primary ring-1 ring-primary/40" : "border-border hover:border-primary/40 hover:bg-accent/40"}`}

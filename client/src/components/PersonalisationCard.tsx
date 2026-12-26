@@ -97,9 +97,7 @@ export default function PersonalisationCard() {
         personalisationProactiveness: proactiveness || null,
         personalisationExpertise: expertise || null,
       });
-      const chat = await createChat.mutateAsync({
-        title: t("settings.personalisation.setupChatTitle"),
-      });
+      const chat = await createChat.mutateAsync({});
       window.location.assign(`/app?chatId=${chat.id}&personalise=1`);
     } catch (error) {
       toast.error(

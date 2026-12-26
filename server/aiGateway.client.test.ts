@@ -680,7 +680,7 @@ describe("AI gateway client", () => {
   it("exposes the primary model and the fallback", async () => {
     await expect(listGatewayModels(true)).resolves.toEqual([
       { id: POLLINATIONS_CHAT_MODEL, kind: "vision" },
-      { id: POLLINATIONS_FALLBACK_MODEL, kind: "vision" },
+      { id: POLLINATIONS_FALLBACK_MODEL, kind: "text" },
     ]);
   });
 });

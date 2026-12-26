@@ -1255,7 +1255,6 @@ export default function Workspace() {
     setStartingSession(true);
     try {
       const chat = await createChat.mutateAsync({
-        title: content.slice(0, 48),
         model: selectedModelId,
         effort: selectedEffortId,
       });

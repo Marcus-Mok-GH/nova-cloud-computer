@@ -161,7 +161,7 @@ export async function runUserAutomationById(id: number, now = new Date(), option
   const runtime = definition.runtime && typeof definition.runtime === "object" ? definition.runtime as AutomationRuntime : {};
   let chatId = runtime.chatId;
   if (!chatId || typeof chatId !== "string" || !(await getChatForUser(automation.ownerId, chatId))) {
-    const chat = await createChatForUser(automation.ownerId, "Autonomous mission: " + automation.name);
+    const chat = await createChatForUser(automation.ownerId, ("Automation: " + automation.name).slice(0, 160));
     if (!chat) throw new Error("Nova could not create the automation mission conversation.");
     chatId = chat.id;
   }

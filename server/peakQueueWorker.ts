@@ -18,7 +18,7 @@ import {
   getCustomModelForUser,
 } from "./db";
 import { executeTelegramAgentRun, executeWebAgentRun } from "./agentRuns";
-import { MAX_RUN_BUDGET_MS } from "./workspace/workspaceAgent";
+import { autoTitleChatForUser, MAX_RUN_BUDGET_MS } from "./workspace/workspaceAgent";
 import { recordNovaApiError } from "./novaApiErrors";
 import type { InferenceQueueItem, InferenceQueuePayload } from "../drizzle/schema";
 import { kickPeakQueue } from "./peakQueueScheduler";
@@ -185,6 +185,9 @@ async function dispatchWebItem(item: InferenceQueueItem, payload: InferenceQueue
       requestStartedAtMs: Date.now(),
       stopRequestedAfter: item.createdAt,
     });
+    // The reply is persisted now, so this is the first point where the title
+    // pass can see a finished exchange. Admission runs it too early to help.
+    await autoTitleChatForUser(item.ownerId, item.chatId);
     await completeInferenceQueueItem(item.id);
   } catch (error) {
     await failInferenceQueueItem(item.id, describeQueueError(error));

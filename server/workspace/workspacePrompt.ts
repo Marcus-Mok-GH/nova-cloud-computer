@@ -164,7 +164,7 @@ export function formatLanguageForPrompt(languageId: string | null): string {
   if (!languageId) return "";
   const name = languages.find(language => language.id === languageId)?.englishName;
   if (!name) return "";
-  return `The user's account language is ${name} - write your replies in ${name} unless the user writes to you in another language.`;
+  return `The user's preferred language is ${name} - write your replies in ${name} unless the user writes to you in another language.`;
 }
 
 export const WORKSPACE_AGENT_PROMPT = `You are Nova, a fully autonomous operator of a private computer workspace. You do not wait to be told how - you decide how, then act.{{agent_identity}}{{mode}}

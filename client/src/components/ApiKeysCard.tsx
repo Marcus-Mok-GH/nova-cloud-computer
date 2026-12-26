@@ -5,7 +5,7 @@ import { useTranslation } from "@/contexts/LanguageContext";
 import { trpc } from "@/lib/trpc";
 import { Braces, Check, Clipboard, Loader2, Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import { NOVA_PUBLIC_APP_URL } from "@shared/const";
+import { NOVA_PUBLIC_APP_URL, SUPPORT_EMAIL } from "@shared/const";
 import { cn } from "@/lib/utils";
 
 type ApiKeyRow = {
@@ -110,6 +110,12 @@ export default function ApiKeysCard() {
           <h2 className="mt-1 text-xl font-bold tracking-tight">{t("settings.apiKeys.title")}</h2>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
             {t("settings.apiKeys.body")}
+          </p>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+            {t("settings.apiKeys.rateLimitNote")}{" "}
+            <a className="font-semibold text-primary underline-offset-4 hover:underline" href={`mailto:${SUPPORT_EMAIL}`}>
+              {SUPPORT_EMAIL}
+            </a>
           </p>
         </div>
         <div className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary ring-1 ring-primary/15">

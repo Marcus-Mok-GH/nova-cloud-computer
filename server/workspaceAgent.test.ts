@@ -131,6 +131,7 @@ vi.mock("./db", () => ({
   }),
   getCommunicationStyleForUser: vi.fn(async () => null),
   getUserOnboarding: vi.fn(async () => null),
+  getPreferredLanguageForUser: vi.fn(async () => null),
   setCommunicationStyleForUser: vi.fn(async (_owner: number, style: string) =>
     style.trim().slice(0, 500)
   ),
@@ -4041,7 +4042,7 @@ describe("Nova tool-calling workspace agent", () => {
       content: string;
     }>;
     const system = messages.find(message => message.role === "system");
-    expect(system?.content).toContain("account language is Spanish");
+    expect(system?.content).toContain("The user's preferred language is Spanish");
     expect(system?.content).toContain("write your replies in Spanish");
     // The generic rule still stands for the moment the user switches.
     expect(system?.content).toContain(
@@ -4049,7 +4050,88 @@ describe("Nova tool-calling workspace agent", () => {
     );
   });
 
+  it("prefers the language the user picked in Settings over the signup country", async () => {
+    const { getUserOnboarding, getPreferredLanguageForUser } = await import("./db");
+    // The country is only read when no preference is saved, so set it as a
+    // persistent value and restore the default afterwards: a queued Once
+    // value would otherwise leak into the next test.
+    vi.mocked(getUserOnboarding).mockResolvedValue({
+      source: null,
+      useCase: null,
+      experience: null,
+      country: "MX",
+      completedAt: new Date(),
+    });
+    vi.mocked(getPreferredLanguageForUser).mockResolvedValueOnce("fr");
+    try {
+      chatWithAiGateway.mockResolvedValueOnce(chatResult({ text: "Done." }));
+      await runWorkspaceAgent(1, 3, "do the thing", {});
+      const messages = chatWithAiGateway.mock.calls[0][1] as Array<{
+        role: string;
+        content: string;
+      }>;
+      const system = messages.find(message => message.role === "system");
+      expect(system?.content).toContain("The user's preferred language is French");
+      expect(system?.content).not.toContain("write your replies in Spanish");
+    } finally {
+      vi.mocked(getUserOnboarding).mockResolvedValue(null);
+    }
+  });
+
+  it("uses the saved language even when the account has no mapped country", async () => {
+    chatWithAiGateway.mockClear();
+    const { getUserOnboarding, getPreferredLanguageForUser } = await import("./db");
+    vi.mocked(getUserOnboarding).mockResolvedValueOnce({
+      source: null,
+      useCase: null,
+      experience: null,
+      country: null,
+      completedAt: null,
+    });
+    vi.mocked(getPreferredLanguageForUser).mockResolvedValueOnce("de");
+    chatWithAiGateway.mockResolvedValueOnce(chatResult({ text: "Done." }));
+
+    await runWorkspaceAgent(1, 3, "do the thing", {});
+    const messages = chatWithAiGateway.mock.calls[0][1] as Array<{
+      role: string;
+      content: string;
+    }>;
+    const system = messages.find(message => message.role === "system");
+    expect(system?.content).toContain("The user's preferred language is German");
+  });
+
+  it("falls back to the country language when the saved language is no longer shipped", async () => {
+    chatWithAiGateway.mockClear();
+    const { getUserOnboarding, getPreferredLanguageForUser } = await import("./db");
+    // Persistent, restored in finally: a queued Once value can be consumed by
+    // an earlier read and leak into the next test.
+    // Clear any queued Once value first: the earlier saved-language test leaves
+    // one behind, because a saved language skips the onboarding read.
+    vi.mocked(getUserOnboarding).mockReset();
+    vi.mocked(getUserOnboarding).mockResolvedValue({
+      source: null,
+      useCase: null,
+      experience: null,
+      country: "MX",
+      completedAt: new Date(),
+    });
+    vi.mocked(getPreferredLanguageForUser).mockResolvedValueOnce("xx-retired");
+    try {
+      chatWithAiGateway.mockResolvedValueOnce(chatResult({ text: "Done." }));
+      await runWorkspaceAgent(1, 3, "do the thing", {});
+      const messages = chatWithAiGateway.mock.calls[0][1] as Array<{
+        role: string;
+        content: string;
+      }>;
+      const system = messages.find(message => message.role === "system");
+      expect(system?.content).toContain("The user's preferred language is Spanish");
+    } finally {
+      vi.mocked(getUserOnboarding).mockResolvedValue(null);
+    }
+  });
+
   it("adds no language block when the account has no mapped country", async () => {
+    chatWithAiGateway.mockClear();
     const { getUserOnboarding } = await import("./db");
     vi.mocked(getUserOnboarding).mockResolvedValueOnce({
       source: null,
@@ -4066,7 +4148,7 @@ describe("Nova tool-calling workspace agent", () => {
       content: string;
     }>;
     const system = messages.find(message => message.role === "system");
-    expect(system?.content).not.toContain("account language is");
+    expect(system?.content).not.toContain("The user's preferred language is");
     expect(system?.content).not.toContain("{{language}}");
   });
 

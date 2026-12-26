@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useTranslation } from "@/contexts/LanguageContext";
 import { useLocation, useSearch } from "wouter";
-import { ChevronsLeft, ChevronsRight, Check, ChevronDown, Gauge, Lock, LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import { ChevronsLeft, ChevronsRight, Check, ChevronDown, Gauge, Languages, Lock, LogOut, Menu, Moon, Sun, X } from "lucide-react";
 import { adminNavItem, navItems as nav, notificationsNavItem, NavItem } from "@/lib/nav";
 import NovaLogo from "./NovaLogo";
 import { UsernamePrompt } from "./UsernamePrompt";
@@ -15,6 +15,7 @@ import { OnboardingFlow, ONBOARDING_FLOW_SEEN_KEY } from "./OnboardingFlow";
 import { DashboardLayoutSkeleton } from "./DashboardLayoutSkeleton";
 import { trpc } from "@/lib/trpc";
 import type { TranslationKey } from "@/i18n";
+import { toast } from "sonner";
 
 /**
  * The plans an account can be on, lowest first. The header trigger shows the
@@ -68,6 +69,73 @@ export function planMenuDevRow(
   return role === "developer"
     ? { labelKey: "layout.dev.menuLabel", path: "/app/admin/database" }
     : null;
+}
+
+export type LanguageRow = { id: string; label: string; locale: string; current: boolean };
+
+/**
+ * The rows the account menu's Language submenu renders: every selectable
+ * interface language in registry order, with the active one marked current.
+ * Pulled out of the component for the same reason as `planRows` — the menu
+ * body renders in a Radix portal a static render cannot see.
+ */
+export function languageMenuRows(
+  options: ReadonlyArray<{ id: string; label: string; locale: string }>,
+  language: string
+): LanguageRow[] {
+  return options.map(option => ({
+    id: option.id,
+    label: option.label,
+    locale: option.locale,
+    current: option.id === language,
+  }));
+}
+
+/**
+ * The account menu's Language submenu (top-right avatar). Choosing a language
+ * applies it on this device and saves it to the account — the same pair
+ * LanguageCard performs in Settings — so the agent replies in it too.
+ */
+function LanguageSubMenu() {
+  const { language, languages, setLanguage, t } = useTranslation();
+  const savePreferredLanguage = trpc.auth.setPreferredLanguage.useMutation({
+    scope: { id: "preferred-language" },
+    // The device language already switched; without this the account would
+    // silently stay on the old language and the agent would keep replying
+    // in it while the interface shows the new one.
+    onError: () => toast.error(t("settings.language.saveError")),
+  });
+  const currentLabel =
+    languages.find(option => option.id === language)?.label ?? language;
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger className="cursor-pointer rounded-lg py-2.5">
+        <Languages className="me-2 size-4" />
+        <span className="flex-1">{t("layout.language.menuLabel")}</span>
+        <span className="text-xs text-muted-foreground">{currentLabel}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="max-h-[70vh] w-56 overflow-y-auto rounded-xl">
+        {languageMenuRows(languages, language).map(row => (
+          <DropdownMenuItem
+            key={row.id}
+            lang={row.locale}
+            aria-current={row.current || undefined}
+            onSelect={() => {
+              if (row.current) return;
+              setLanguage(row.id);
+              savePreferredLanguage.mutate({ language: row.id });
+            }}
+            className="cursor-pointer rounded-lg py-2.5"
+          >
+            <span className="grid size-4 shrink-0 place-items-center">
+              {row.current && <Check className="size-4 text-primary" />}
+            </span>
+            <span className="flex-1">{row.label}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
 }
 
 
@@ -296,7 +364,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <div className="ms-2 flex shrink-0 items-center gap-2">{isChatWorkspace && <span className="hidden items-center gap-2 rounded-full border border-border bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground sm:flex"><span className="size-1.5 rounded-full bg-emerald-500" />{t("layout.chatWorkspace")}</span>}{usage.data && !(usage.data.usageLimitUnits === 0 && !usage.data.unlimited) && <span className="flex items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 py-1.5 text-xs font-semibold text-muted-foreground" title={usage.data.unlimited ? t("layout.usageTitle.unlimited") : t("layout.usageTitle.remaining", { percent: usage.data.usagePercent ?? 0, limit: usage.data.usageLimitUnits ?? 0 })}><Gauge className="size-3.5 text-primary" /><span>{usage.data.unlimited ? t("layout.usage.unlimited") : t("layout.usage.used", { percent: usage.data.usagePercent ?? 0 })}</span></span>}<DropdownMenu><DropdownMenuTrigger asChild><button className="rounded-full outline-none transition hover:scale-[1.02] focus-visible:ring-2 focus-visible:ring-ring" aria-label={t("layout.accountMenu")}><Avatar className="size-8 border border-border"><AvatarFallback className="bg-primary text-xs font-bold text-primary-foreground">{user.name?.charAt(0).toUpperCase() || "N"}</AvatarFallback></Avatar></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="w-[min(15rem,calc(100vw-1rem))] rounded-xl"><div className="border-b border-border px-3 py-3 text-xs text-muted-foreground">{user.email}</div><DropdownMenuItem onClick={toggleTheme} className="cursor-pointer rounded-lg py-2.5">{theme === "light" ? <Moon className="me-2 size-4" /> : <Sun className="me-2 size-4" />}{theme === "light" ? t("layout.theme.toDark") : t("layout.theme.toLight")}</DropdownMenuItem><DropdownMenuItem onClick={logout} className="cursor-pointer rounded-lg py-2.5 text-red-500 focus:text-red-500"><LogOut className="me-2 size-4" />{t("layout.signOut")}</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
+        <div className="ms-2 flex shrink-0 items-center gap-2">{isChatWorkspace && <span className="hidden items-center gap-2 rounded-full border border-border bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground sm:flex"><span className="size-1.5 rounded-full bg-emerald-500" />{t("layout.chatWorkspace")}</span>}{usage.data && !(usage.data.usageLimitUnits === 0 && !usage.data.unlimited) && <span className="flex items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 py-1.5 text-xs font-semibold text-muted-foreground" title={usage.data.unlimited ? t("layout.usageTitle.unlimited") : t("layout.usageTitle.remaining", { percent: usage.data.usagePercent ?? 0, limit: usage.data.usageLimitUnits ?? 0 })}><Gauge className="size-3.5 text-primary" /><span>{usage.data.unlimited ? t("layout.usage.unlimited") : t("layout.usage.used", { percent: usage.data.usagePercent ?? 0 })}</span></span>}<DropdownMenu><DropdownMenuTrigger asChild><button className="rounded-full outline-none transition hover:scale-[1.02] focus-visible:ring-2 focus-visible:ring-ring" aria-label={t("layout.accountMenu")}><Avatar className="size-8 border border-border"><AvatarFallback className="bg-primary text-xs font-bold text-primary-foreground">{user.name?.charAt(0).toUpperCase() || "N"}</AvatarFallback></Avatar></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="w-[min(15rem,calc(100vw-1rem))] rounded-xl"><div className="border-b border-border px-3 py-3 text-xs text-muted-foreground">{user.email}</div><DropdownMenuItem onClick={toggleTheme} className="cursor-pointer rounded-lg py-2.5">{theme === "light" ? <Moon className="me-2 size-4" /> : <Sun className="me-2 size-4" />}{theme === "light" ? t("layout.theme.toDark") : t("layout.theme.toLight")}</DropdownMenuItem><LanguageSubMenu /><DropdownMenuItem onClick={logout} className="cursor-pointer rounded-lg py-2.5 text-red-500 focus:text-red-500"><LogOut className="me-2 size-4" />{t("layout.signOut")}</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
       </header>
 
       {/* Mobile drawer */}

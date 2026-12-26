@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { API_KEY_PREFIX, findOwnerByApiKey } from "./apiKeys";
-import { NOVA_PRO_MODEL_ID } from "@shared/const";
+import { NOVA_PRO_MODEL_ID, SUPPORT_EMAIL } from "@shared/const";
 import { chatWithCustomModel, getActiveCustomModel } from "./byokGateway";
 import { activatePriorityWindowForUser, enqueueInferenceQueueItem, getDailyCreditStatusForUser, getInferenceQueueItemForOwner, getInferenceQueuePosition } from "./db";
 import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";
@@ -209,6 +209,61 @@ export function mapGatewayClientError(error: AiGatewayClientError): { status: nu
   }
 }
 
+/**
+ * Requests a single API owner may make to the model endpoint per minute. The
+ * window is a sliding log of accepted requests kept in process memory, so
+ * the limit applies per server instance (the same model as the support bot's
+ * limiter). Rejected requests are not recorded, so a caller who backs off
+ * recovers as soon as the oldest accepted request leaves the window.
+ */
+export const INFERENCE_API_RPM_LIMIT = 15;
+const INFERENCE_API_RATE_WINDOW_MS = 60_000;
+const inferenceApiRequestLog = new Map<number, number[]>();
+let inferenceApiLastSweepAt = 0;
+
+/**
+ * Drops owners whose whole request history has left the window, so one-off
+ * API callers do not keep entries forever. Runs at most once per window.
+ */
+function sweepInferenceApiRequestLog(now: number) {
+  if (now - inferenceApiLastSweepAt < INFERENCE_API_RATE_WINDOW_MS) return;
+  inferenceApiLastSweepAt = now;
+  Array.from(inferenceApiRequestLog.entries()).forEach(([ownerId, stamps]: [number, number[]]) => {
+    if (!stamps.some((at: number) => now - at < INFERENCE_API_RATE_WINDOW_MS)) {
+      inferenceApiRequestLog.delete(ownerId);
+    }
+  });
+}
+
+export function checkInferenceApiRateLimit(
+  ownerId: number,
+  now = Date.now()
+): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
+  sweepInferenceApiRequestLog(now);
+  const recent = (inferenceApiRequestLog.get(ownerId) ?? []).filter(
+    at => now - at < INFERENCE_API_RATE_WINDOW_MS
+  );
+  if (recent.length >= INFERENCE_API_RPM_LIMIT) {
+    inferenceApiRequestLog.set(ownerId, recent);
+    const retryAfterMs = recent[0] + INFERENCE_API_RATE_WINDOW_MS - now;
+    return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000)) };
+  }
+  recent.push(now);
+  inferenceApiRequestLog.set(ownerId, recent);
+  return { allowed: true };
+}
+
+/** Test hook: how many owners the limiter is currently tracking. */
+export function trackedInferenceApiOwnerCount(): number {
+  return inferenceApiRequestLog.size;
+}
+
+/** Test hook: forgets every owner's request history. */
+export function resetInferenceApiRateLimits() {
+  inferenceApiRequestLog.clear();
+  inferenceApiLastSweepAt = 0;
+}
+
 function sendError(res: Response, status: number, message: string, type: string, code: string) {
   return res.status(status).json(openAiErrorPayload(status, message, type, code));
 }
@@ -317,6 +372,17 @@ inferenceApiRouter.post("/chat/completions", async (req: Request, res: Response)
   try {
     const ownerId = await requireApiOwner(req, res);
     if (ownerId === null) return;
+    const rate = checkInferenceApiRateLimit(ownerId);
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.retryAfterSeconds));
+      return sendError(
+        res,
+        429,
+        `Rate limit exceeded: ${INFERENCE_API_RPM_LIMIT} requests per minute. Retry in ${rate.retryAfterSeconds} seconds. To request a higher limit, email ${SUPPORT_EMAIL}.`,
+        "rate_limit_error",
+        "rate_limit_exceeded"
+      );
+    }
     failedOwnerId = ownerId;
     const { messages, model, stream } = parseInferenceApiMessages(req.body ?? {});
     // The API is BYOK-aware: an active workspace custom model is a callable

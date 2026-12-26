@@ -59,7 +59,9 @@ afterEach(() => {
 function gatewayFetchStub(respond: (path: string) => Promise<Response> | Response) {
   return vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    const path = url.replace(/^https:\/\/gateway\.example\.com\/v1/, "");
+    const path = url
+      .replace(/^https:\/\/gateway\.example\.com\/v1/, "")
+      .replace(/^https:\/\/text\.pollinations\.ai\/openai/, "");
     if (path === "/models") return modelsResponse();
     return respond(path);
   });
@@ -441,7 +443,7 @@ describe("AI gateway chat stream handling", () => {
         });
       }
       return sseResponse([
-        `data: ${JSON.stringify({ model: "z-ai/glm-5.3-flash", choices: [{ delta: { content: "Fallback reply." } }] })}\n\n`,
+        `data: ${JSON.stringify({ model: "gpt-oss-20b", choices: [{ delta: { content: "Fallback reply." } }] })}\n\n`,
         "data: [DONE]\n\n",
       ]);
     });
@@ -450,8 +452,61 @@ describe("AI gateway chat stream handling", () => {
       onChunk: () => {},
     });
     expect(result.text).toBe("Fallback reply.");
-    expect(result.model).toBe("z-ai/glm-5.3-flash");
+    expect(result.model).toBe("gpt-oss-20b");
     expect(calls).toBe(2);
+  });
+
+  it("does not retry an image turn on the text-only fallback model", async () => {
+    let calls = 0;
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/models")) return modelsResponse();
+      calls += 1;
+      return new Response(JSON.stringify({ error: { message: "overloaded" } }), {
+        status: 429,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    await expect(
+      chatWithAiGateway(1, [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "what is this?" },
+            { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+          ],
+        },
+      ])
+    ).rejects.toThrow();
+    expect(calls).toBe(1);
+  });
+
+  it("sends the anonymous fallback hop to the keyless lane without credentials", async () => {
+    let fallbackHeaders: Record<string, string> | undefined;
+    let fallbackUrl = "";
+    let calls = 0;
+    global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/models")) return modelsResponse();
+      calls += 1;
+      if (calls === 1) {
+        return new Response(JSON.stringify({ error: { message: "overloaded" } }), {
+          status: 429,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      fallbackUrl = url;
+      fallbackHeaders = init?.headers as Record<string, string>;
+      return new Response(
+        JSON.stringify({ model: "gpt-oss-20b", choices: [{ message: { content: "Anon reply." } }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }) as unknown as typeof fetch;
+    const result = await chatWithAiGateway(1, [{ role: "user", content: "hi" }]);
+    expect(result.text).toBe("Anon reply.");
+    expect(fallbackUrl).toBe("https://text.pollinations.ai/openai/chat/completions");
+    expect(fallbackHeaders?.Authorization).toBeUndefined();
+    expect(fallbackHeaders?.["x-api-key"]).toBeUndefined();
   });
 
   it("posts no GLM thinking fields on the primary, but the request-classified effort", async () => {
@@ -476,6 +531,9 @@ describe("AI gateway chat stream handling", () => {
   });
 
   it("posts the request-classified effort for an auto-effort GLM chat", async () => {
+    // This test is about the GLM fallback hop's thinking fields, so pin the
+    // fallback to GLM for its duration.
+    vi.stubEnv("POLLINATIONS_FALLBACK_MODEL", "z-ai/glm-5.3-flash");
     const bodies: Array<Record<string, unknown>> = [];
     global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -508,6 +566,7 @@ describe("AI gateway chat stream handling", () => {
     expect(fallbackBody.model).toBe("z-ai/glm-5.3-flash");
     expect(fallbackBody.reasoning_effort).toBe("low");
     expect(fallbackBody.thinking).toEqual({ type: "enabled" });
+    vi.unstubAllEnvs();
   });
 
   it("maps the max level to each route's top value", () => {
@@ -604,7 +663,7 @@ describe("AI gateway chat stream handling", () => {
       }
       return Promise.resolve(
         sseResponse([
-          `data: ${JSON.stringify({ model: "z-ai/glm-5.3-flash", choices: [{ delta: { content: "Fallback reply." } }] })}\n\n`,
+          `data: ${JSON.stringify({ model: "gpt-oss-20b", choices: [{ delta: { content: "Fallback reply." } }] })}\n\n`,
           "data: [DONE]\n\n",
         ])
       );
@@ -624,7 +683,7 @@ describe("AI gateway chat stream handling", () => {
     await vi.advanceTimersByTimeAsync(45_000);
     await attempt;
     expect(settled).toMatchObject({
-      ok: { text: "Fallback reply.", model: "z-ai/glm-5.3-flash" },
+      ok: { text: "Fallback reply.", model: "gpt-oss-20b" },
     });
     expect(calls).toBe(2);
   });

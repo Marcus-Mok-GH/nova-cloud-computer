@@ -112,7 +112,7 @@ export default function ApiKeysCard() {
             {t("settings.apiKeys.body")}
           </p>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-            Need a higher rate limit (the API allows 15 requests per minute) or have a question?{" "}
+            {t("settings.apiKeys.rateLimitNote")}{" "}
             <a className="font-semibold text-primary underline-offset-4 hover:underline" href={`mailto:${SUPPORT_EMAIL}`}>
               {SUPPORT_EMAIL}
             </a>

@@ -70,7 +70,6 @@ export const en = {
   "layout.plan.locked": "Locked",
   "layout.plan.manage": "Manage your plan",
   "layout.language.menuLabel": "Language",
-  "layout.language.current": "{{language}}",
 
   // Developer status menu (plan-menu Dev row + admin database card)
   "layout.dev.aria": "Developer status menu",
@@ -149,6 +148,7 @@ export const en = {
   "settings.language.eyebrow": "Language",
   "settings.language.title": "App language",
   "settings.language.body": "Choose the language for Nova's interface. Your choice is remembered on this device.",
+  "settings.language.saveError": "This device switched language, but saving it to your account failed. Nova may keep replying in your previous language — pick the language again to retry.",
 
   // Settings: theme picker (General tab)
   "settings.theme.eyebrow": "Appearance",
@@ -475,6 +475,7 @@ export const en = {
   "settings.apiKeys.eyebrow": "API access",
   "settings.apiKeys.title": "API keys",
   "settings.apiKeys.body": "Two kinds of key, each scoped to one job. An inference key calls Nova's AI with an OpenAI-compatible API and draws from the same daily balance and workspace allowance as your chats. A workspace key drives your agent's computer - its files, terminal, automations and deployments - over HTTP. The two never work for each other.",
+  "settings.apiKeys.rateLimitNote": "Need a higher rate limit (the API allows 15 requests per minute) or have a question?",
   "settings.apiKeys.name.placeholder": "Key name, e.g. nightly-scripts",
   "settings.apiKeys.type.label": "Key type",
   "settings.apiKeys.type.inference": "Inference key",

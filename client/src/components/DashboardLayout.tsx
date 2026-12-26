@@ -15,6 +15,7 @@ import { OnboardingFlow, ONBOARDING_FLOW_SEEN_KEY } from "./OnboardingFlow";
 import { DashboardLayoutSkeleton } from "./DashboardLayoutSkeleton";
 import { trpc } from "@/lib/trpc";
 import type { TranslationKey } from "@/i18n";
+import { toast } from "sonner";
 
 /**
  * The plans an account can be on, lowest first. The header trigger shows the
@@ -99,6 +100,10 @@ function LanguageSubMenu() {
   const { language, languages, setLanguage, t } = useTranslation();
   const savePreferredLanguage = trpc.auth.setPreferredLanguage.useMutation({
     scope: { id: "preferred-language" },
+    // The device language already switched; without this the account would
+    // silently stay on the old language and the agent would keep replying
+    // in it while the interface shows the new one.
+    onError: () => toast.error(t("settings.language.saveError")),
   });
   const currentLabel =
     languages.find(option => option.id === language)?.label ?? language;
@@ -115,8 +120,7 @@ function LanguageSubMenu() {
             key={row.id}
             lang={row.locale}
             aria-current={row.current || undefined}
-            onSelect={event => {
-              event.preventDefault();
+            onSelect={() => {
               if (row.current) return;
               setLanguage(row.id);
               savePreferredLanguage.mutate({ language: row.id });

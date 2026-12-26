@@ -4,12 +4,18 @@ import React from "react";
 import { Check, Languages } from "lucide-react";
 import { useTranslation } from "@/contexts/LanguageContext";
 import { trpc } from "@/lib/trpc";
+import { toast } from "sonner";
 
 export default function LanguageCard() {
   const { language, languages, setLanguage, t } = useTranslation();
   // Signed-out visitors have no account to save to; the choice still applies
-  // on this device, so a failed save is ignored.
-  const savePreferredLanguage = trpc.auth.setPreferredLanguage.useMutation({ scope: { id: "preferred-language" } });
+  // on this device. A signed-in save failure is surfaced instead: the device
+  // language has already switched, so staying silent would leave the account
+  // (and therefore the agent's replies) on the previous language.
+  const savePreferredLanguage = trpc.auth.setPreferredLanguage.useMutation({
+    scope: { id: "preferred-language" },
+    onError: () => toast.error(t("settings.language.saveError")),
+  });
   return (
     <section className="rise-in rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-7">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">

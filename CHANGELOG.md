@@ -9,6 +9,15 @@ unchanged-ready-revision checks, so the failed-step condition came out. A
 settled plan-mode turn now records the ready state (and the web controls
 appear) whenever the plan it presented is there to approve.
 
+The exception is an unsaved plan revision. When a plan-write call (create_plan
+or edit_plan) fails in the run and no later plan write lands, the stored file
+is an earlier revision than the one the reply describes, so the ready state is
+withheld - the turn stays pending - and the reply discloses the failed save
+under it, even when the failure and end_turn land in the same round (where no
+failure nudge reaches the model). This keeps the approval controls from
+binding to the stored plan while the reader was shown an unsaved proposal;
+an unrelated tool failure never triggers it.
+
 2026-12-25 - feat(automations): edit automations by sentence or by controls
 
 An automation can now be changed two more ways, beside creating it by

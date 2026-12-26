@@ -529,6 +529,13 @@ ${
   let activePlanId: string | undefined =
     ultraplan?.task ? newPlanId() : undefined;
   let planWrittenThisRun = false;
+  // A plan-write call that never landed, cleared by any later plan write
+  // that did. A failed revision leaves the stored file at its previous
+  // revision, so restoring approval for it would offer a plan the reply
+  // did not describe - the failed save is tracked here so the settle gate
+  // can withhold the controls until a revision is actually saved, and the
+  // settled reply can say so out loud.
+  let planWriteFailure: string | undefined;
   let planApprovalAccepted = false;
   let planApprovalRejected = false;
   // Explicit /ultraplan is also a pending-approval plan. Persist the same
@@ -1919,7 +1926,10 @@ ${
         // them at the bottom - the research report's own source list and the
         // page a browse call opened both count, failed calls do not.
         citations.record(call.name, call.arguments, execution);
-        if (execution.ok && isPlanTool(call.name)) planWrittenThisRun = true;
+        if (execution.ok && isPlanTool(call.name)) {
+          planWrittenThisRun = true;
+          planWriteFailure = undefined;
+        }
         if (execution.action) actions.push(execution.action);
         lastRoundSummaries.push(toolSummary(call, execution));
         if (!execution.ok) {
@@ -1928,6 +1938,8 @@ ${
               ? `${execution.result.slice(0, 240)}…`
               : execution.result;
           failedSteps.push(`${call.name} - ${failureText}`);
+          if (isPlanTool(call.name))
+            planWriteFailure = `${call.name} - ${failureText}`;
           const attempt = failedAttempts.get(attemptKey);
           if (attempt) attempt.count += 1;
           else
@@ -2090,6 +2102,18 @@ ${
       // via accept_own_coding, unlocks Nova's own coding).
       await recordSpecialistAcceptance(ownerId, chatId, "pending");
     }
+    // A plan revision that was attempted but never saved leaves the stored
+    // plan at an earlier revision than the one the reply describes - and when
+    // the failure and end_turn land in the same round, no failure nudge ever
+    // reaches the model, so the final reply carries no disclosure either. Say
+    // it here, under the reply, and keep the approval controls withheld (the
+    // gate below records nothing) until a revision is actually saved. Only
+    // plan-write calls count: an unrelated failed step (a rate-limited
+    // search, a timed-out thinker) discloses nothing about the plan.
+    const failedPlanSave = planWriteFailure
+      ? `\n\nNote: ${planWriteFailure}. The plan on file does not include that change - ask me to save it again, and the approval controls will appear once the plan saves.`
+      : "";
+    if (failedPlanSave) reply += failedPlanSave;
     // Citations sit at the bottom of the message the reader gets: every web
     // source this run consulted that the reply does not already link. It is
     // appended here - after the run has settled - so every way a run can end
@@ -2114,8 +2138,10 @@ ${
     // full text would duplicate what the user watched appear. Only the
     // citation block is new in that case, so that is all that gets sent.
     if (hasReply && streamedReplyChars === 0) await options.onChunk?.(reply);
-    else if (hasReply && citationBlock && streamedReplyChars > 0)
-      await options.onChunk?.(citationBlock);
+    else if (hasReply && streamedReplyChars > 0) {
+      if (citationBlock) await options.onChunk?.(citationBlock);
+      if (failedPlanSave) await options.onChunk?.(failedPlanSave);
+    }
     const message = hasReply ? await persistAssistant(reply) : undefined;
     // A settled planning turn offers its plan for approval whenever the plan
     // document is there to approve - written this run, or already sitting at
@@ -2123,8 +2149,12 @@ ${
     // way (a web search that rate-limited, a thinker call that timed out) says
     // nothing about the plan itself, so it must not withhold the controls: the
     // reader was shown a complete plan and was left with no way to approve it.
-    // The plan-write tools are already covered by `planWrittenThisRun`, and an
-    // unchanged plan by `unchangedReadyPlan`.
+    // The exception is an unsaved plan revision: the stored file is then an
+    // earlier revision than the one the reply describes, so the ready state is
+    // withheld (the turn stays pending, and the reply above discloses the
+    // failed save) until a revision is actually written. `planWriteFailure`
+    // is cleared by any later plan write that landed, and unrelated tool
+    // failures never set it.
     if (
       !options.emailReply &&
       !options.agentChat &&
@@ -2147,7 +2177,11 @@ ${
         const unchangedReadyPlan =
           previousPlanState?.status === "ready" &&
           previousPlanState.revision === revision;
-        if (planContent.trim() && (planWrittenThisRun || unchangedReadyPlan)) {
+        if (
+          planContent.trim() &&
+          planWriteFailure === undefined &&
+          (planWrittenThisRun || unchangedReadyPlan)
+        ) {
           await recordPlanApprovalState(ownerId, chatId, {
             status: "ready",
             planId: activePlanId,

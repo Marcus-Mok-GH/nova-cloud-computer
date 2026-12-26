@@ -2,7 +2,7 @@
  * OpenAI-compatible chat client for Nova's specialist sub-agents.
  *
  * The transport speaks plain OpenAI chat completions, so any compatible
- * provider can serve a specialist. The thinker runs on Coarena's GPT-6.2 Sol
+ * provider can serve a specialist. The thinker runs on Coarena's GPT-6.1 Terra
  * with its own base URL, credential and model (see
  * `resolveThinkerConfig`); personal agents use the shared NVIDIA NIM defaults;
  * and the coder (Nova's editor) passes its own endpoint and key - Pollinations'
@@ -58,7 +58,7 @@ export function isNimConfigured(apiKey?: string) {
  * NIM-served models with a documented deep-reasoning parameter. Kimi K3 takes
  * `reasoning_effort: "max"` in the OpenAI-style payload (per NVIDIA's own
  * kimi-k3 example); K2.5+ thinking models accept the same field. The default
- * thinker (`gpt-6-2-sol` on Coarena) receives no NIM-specific reasoning
+ * thinker (`gpt-6-1-terra` on Coarena) receives no NIM-specific reasoning
  * field. Other NIM models (and self-hosted endpoints serving anything else)
  * also get no extra fields, so a strict endpoint cannot be broken by an
  * unknown parameter.

@@ -410,12 +410,12 @@ describe("resolveThinkerConfig", () => {
     }
   });
 
-  it("defaults to Coarena with GPT-6.2 Sol", () => {
+  it("defaults to Coarena with GPT-6.1 Terra", () => {
     process.env.COARENA_API_KEY = "ca-" + "c".repeat(40);
     expect(resolveThinkerConfig()).toEqual({
       thinkerApiUrl: "https://coarena.ai/api/v1",
       thinkerApiKey: "ca-" + "c".repeat(40),
-      thinkerModel: "gpt-6-2-sol",
+      thinkerModel: "gpt-6-1-terra",
     });
   });
 

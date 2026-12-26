@@ -82,6 +82,25 @@ describe("OpenAI Codex E2B connector", () => {
     const statusScript = String(mocks.commandRun.mock.calls[0]?.[0]);
     expect(statusScript).toContain("([A-Z0-9]{4,}-[A-Z0-9]{4,})");
     expect(statusScript).not.toContain("[A-Z0-9]{4}-[A-Z0-9]{4})");
+    // Exercise the pattern actually sent to the VM (extracted from the
+    // script above) against a realistic Codex log, so a truncating
+    // pattern fails here instead of in production.
+    const marker = 're.search(r"';
+    const patternStart = statusScript.indexOf(marker);
+    expect(patternStart).toBeGreaterThanOrEqual(0);
+    const patternEnd = statusScript.indexOf('"', patternStart + marker.length);
+    const vmPattern = new RegExp(
+      statusScript.slice(patternStart + marker.length, patternEnd),
+      "i"
+    );
+    const sampleLog =
+      "2. Enter this one-time code (expires in 15 minutes)\n   ABCD-EFGHI\n";
+    expect(sampleLog.match(vmPattern)?.[1]).toBe("ABCD-EFGHI");
+    // Fail safe rather than truncate if a token ever continues past the
+    // captured code.
+    expect(
+      sampleLog.replace("ABCD-EFGHI", "ABCD-EFGHI-EXTRA").match(vmPattern)
+    ).toBeNull();
     expect(mocks.getWorkspaceComputer).toHaveBeenCalledWith(17);
     expect(mocks.ensurePersistentSandbox).toHaveBeenCalledWith(
       client,
@@ -107,6 +126,30 @@ describe("OpenAI Codex E2B connector", () => {
       pending: true,
       userCode: "ABCD-EFGH",
       verificationUrl: "https://auth.openai.com/codex/device",
+    });
+  });
+
+  it("rejects a malformed code instead of showing a substring of it", async () => {
+    mocks.commandRun.mockResolvedValue(
+      commandResult(
+        JSON.stringify({
+          connected: false,
+          pending: true,
+          state: "pending",
+          userCode: "ABCD-EFGHI-EXTRA",
+        })
+      )
+    );
+
+    // Anchored validation: no code is exposed, and state stays consistent
+    // with that ("starting", not "pending" with a null code).
+    await expect(getOpenAICodexConnectionStatus(17)).resolves.toEqual({
+      configured: true,
+      connected: false,
+      pending: true,
+      state: "starting",
+      verificationUrl: null,
+      userCode: null,
     });
   });
 

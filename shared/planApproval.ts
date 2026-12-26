@@ -47,12 +47,13 @@ export function latestPlanApprovalState(
 /**
  * The ready approval that is still in effect, if any: the latest ready row
  * that no later approval supersedes. A pending row never cancels it - a
- * pending row is only ever written when a turn starts or a plan write
- * fails, and reading it as "the plan is not approvable anymore" would lock
- * the approval controls out for good. A ready row does stop being usable
- * once an approval has been recorded on top of it, so an already-approved
- * plan never resurfaces its controls on a later turn that happens to find
- * its file unchanged.
+ * pending row is written at the start of a turn, after a failed plan
+ * write, or when a requested approval does not match the stored revision -
+ * none of which says the stored plan stopped being approvable, so reading
+ * it as "not ready" would lock the approval controls out for good. A ready
+ * row does stop being usable once an approval has been recorded on top
+ * of it, so an already-approved plan never resurfaces its controls on a
+ * later turn that happens to find its file unchanged.
  */
 export function latestEffectiveReadyPlanApprovalState(
   messages: Array<{ role: string; content: string }>

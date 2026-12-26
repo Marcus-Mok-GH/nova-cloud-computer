@@ -456,6 +456,31 @@ describe("AI gateway chat stream handling", () => {
     expect(calls).toBe(2);
   });
 
+  it("does not retry an image turn on the text-only fallback model", async () => {
+    let calls = 0;
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/models")) return modelsResponse();
+      calls += 1;
+      return new Response(JSON.stringify({ error: { message: "overloaded" } }), {
+        status: 429,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    await expect(
+      chatWithAiGateway(1, [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "what is this?" },
+            { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+          ],
+        },
+      ])
+    ).rejects.toThrow();
+    expect(calls).toBe(1);
+  });
+
   it("sends the anonymous fallback hop to the keyless lane without credentials", async () => {
     let fallbackHeaders: Record<string, string> | undefined;
     let fallbackUrl = "";

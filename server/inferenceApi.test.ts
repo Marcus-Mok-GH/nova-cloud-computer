@@ -12,6 +12,7 @@ import {
   parseInferenceApiMessages,
   readApiKeyFromRequest,
   resetInferenceApiRateLimits,
+  trackedInferenceApiOwnerCount,
   resolveInferenceModel,
 } from "./inferenceApi";
 import { AiGatewayClientError } from "./aiGateway";
@@ -247,6 +248,16 @@ describe("checkInferenceApiRateLimit", () => {
     for (let i = 0; i < 50; i += 1) expect(checkInferenceApiRateLimit(9, start + 30_000).allowed).toBe(false);
     for (let i = 0; i < 15; i += 1) expect(checkInferenceApiRateLimit(9, start + 60_000).allowed).toBe(true);
     expect(checkInferenceApiRateLimit(9, start + 60_000).allowed).toBe(false);
+  });
+
+  it("drops owners whose requests have all left the window", () => {
+    resetInferenceApiRateLimits();
+    const start = 5_000_000;
+    for (let owner = 100; owner < 110; owner += 1) checkInferenceApiRateLimit(owner, start);
+    expect(trackedInferenceApiOwnerCount()).toBe(10);
+    // A later call from a different owner sweeps the idle owners out.
+    checkInferenceApiRateLimit(200, start + 61_000);
+    expect(trackedInferenceApiOwnerCount()).toBe(1);
   });
 
   it("keeps each owner's window separate", () => {

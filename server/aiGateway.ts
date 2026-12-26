@@ -137,6 +137,8 @@ const APINEX_MODELS = new Set(["free/gemini-4-hydrogen"]);
  */
 const ANONYMOUS_POLLINATIONS_API_BASE_URL = "https://text.pollinations.ai/openai";
 const ANONYMOUS_POLLINATIONS_MODELS = new Set(["gpt-oss-20b"]);
+/** Models that cannot accept image input; image turns must skip these hops. */
+const TEXT_ONLY_GATEWAY_MODELS = new Set(["gpt-oss-20b"]);
 
 /** The primary model Nova's built-in gateway serves. */
 export const POLLINATIONS_CHAT_MODEL = "openai/gpt-6-luna";
@@ -223,6 +225,15 @@ export function novaUltraModelChain(selectedModel: string): GatewayChainEntry[] 
     ? [configuredFallback]
     : [];
   return [selected, ...configured, ...NOVA_ULTRA_CANDIDATE_MODELS.filter(model => model !== selected && model !== configuredFallback)].map(model => ({ model }));
+}
+
+/** True when any message carries an image content part. */
+export function messagesHaveImages(messages: GatewayChatMessage[]): boolean {
+  return messages.some(
+    message =>
+      Array.isArray(message.content) &&
+      message.content.some(part => part.type === "image_url")
+  );
 }
 
 /**
@@ -743,7 +754,10 @@ export async function listGatewayModels(
 ): Promise<AvailableGatewayModel[]> {
   return [
     { id: POLLINATIONS_CHAT_MODEL, kind: "vision" },
-    { id: POLLINATIONS_FALLBACK_MODEL, kind: "vision" },
+    {
+      id: POLLINATIONS_FALLBACK_MODEL,
+      kind: TEXT_ONLY_GATEWAY_MODELS.has(POLLINATIONS_FALLBACK_MODEL) ? "text" : "vision",
+    },
   ];
 }
 
@@ -1510,9 +1524,15 @@ export async function chatWithAiGateway(
   // first hop from its four-model pool, then keeps the other three as ordered
   // transient-failure fallbacks. Other catalogue entries retain the normal
   // explicit-model -> built-in-chain behavior.
-  const chain = selectedModel?.upstreamModel === NOVA_ULTRA_ROUTER_MODEL
+  const fullChain = selectedModel?.upstreamModel === NOVA_ULTRA_ROUTER_MODEL
     ? novaUltraModelChain(await chooseNovaUltraModel(messages, options.signal))
     : chatModelChain(selectedModel?.upstreamModel);
+  // Text-only hops cannot read attached images, so an image turn never falls
+  // back onto them. The first hop is kept even if it is text-only, because the
+  // caller chose it explicitly.
+  const chain = messagesHaveImages(messages)
+    ? fullChain.filter((entry, index) => index === 0 || !TEXT_ONLY_GATEWAY_MODELS.has(entry.model))
+    : fullChain;
   let streamedBeforeFallback = false;
   const trackingOnChunk = options.onChunk
     ? (chunk: string) => {

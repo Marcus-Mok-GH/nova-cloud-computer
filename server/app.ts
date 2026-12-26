@@ -607,7 +607,7 @@ app.post("/api/chat/stream", async (req: express.Request, res: express.Response)
         writeEvent({ type: "queued", queueId: item.id, queuePosition: position, message: queuePositionMessage(position) });
         res.write("data: [DONE]\n\n");
         res.end();
-        trackBackgroundWork(autoTitleChatForUser(user.id, chatIdValue).catch(() => {}));
+        // No auto-title here: the worker titles the chat once the reply exists.
         kickPeakQueue();
         return;
       }

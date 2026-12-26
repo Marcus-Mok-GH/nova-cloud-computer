@@ -219,11 +219,27 @@ export function mapGatewayClientError(error: AiGatewayClientError): { status: nu
 export const INFERENCE_API_RPM_LIMIT = 15;
 const INFERENCE_API_RATE_WINDOW_MS = 60_000;
 const inferenceApiRequestLog = new Map<number, number[]>();
+let inferenceApiLastSweepAt = 0;
+
+/**
+ * Drops owners whose whole request history has left the window, so one-off
+ * API callers do not keep entries forever. Runs at most once per window.
+ */
+function sweepInferenceApiRequestLog(now: number) {
+  if (now - inferenceApiLastSweepAt < INFERENCE_API_RATE_WINDOW_MS) return;
+  inferenceApiLastSweepAt = now;
+  Array.from(inferenceApiRequestLog.entries()).forEach(([ownerId, stamps]: [number, number[]]) => {
+    if (!stamps.some((at: number) => now - at < INFERENCE_API_RATE_WINDOW_MS)) {
+      inferenceApiRequestLog.delete(ownerId);
+    }
+  });
+}
 
 export function checkInferenceApiRateLimit(
   ownerId: number,
   now = Date.now()
 ): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
+  sweepInferenceApiRequestLog(now);
   const recent = (inferenceApiRequestLog.get(ownerId) ?? []).filter(
     at => now - at < INFERENCE_API_RATE_WINDOW_MS
   );
@@ -237,9 +253,15 @@ export function checkInferenceApiRateLimit(
   return { allowed: true };
 }
 
+/** Test hook: how many owners the limiter is currently tracking. */
+export function trackedInferenceApiOwnerCount(): number {
+  return inferenceApiRequestLog.size;
+}
+
 /** Test hook: forgets every owner's request history. */
 export function resetInferenceApiRateLimits() {
   inferenceApiRequestLog.clear();
+  inferenceApiLastSweepAt = 0;
 }
 
 function sendError(res: Response, status: number, message: string, type: string, code: string) {

@@ -37,7 +37,7 @@ const FALLBACK_ERROR =
 function TypingDots() {
   return (
     <div
-      className="flex w-fit items-center gap-1 rounded-2xl rounded-tl-md bg-secondary px-3.5 py-3 text-secondary-foreground"
+      className="ml-auto flex w-fit items-center gap-1 rounded-2xl rounded-tr-md bg-secondary px-3.5 py-3 text-secondary-foreground"
       aria-label="Nova is typing"
     >
       {[0, 1, 2].map(index => (
@@ -236,8 +236,8 @@ export default function SupportBot() {
             aria-relevant="additions text"
             className="flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4"
           >
-            <div className="flex justify-start">
-              <div className="max-w-[87%] rounded-2xl rounded-tl-md bg-secondary px-3.5 py-2.5 text-sm leading-6 text-secondary-foreground">
+            <div className="flex">
+              <div className="ml-auto max-w-[87%] rounded-2xl rounded-tr-md bg-secondary px-3.5 py-2.5 text-sm leading-6 text-secondary-foreground">
                 Hi! I&apos;m Nova&apos;s Q&amp;A assistant. Ask me anything
                 about how Nova works.
               </div>
@@ -265,19 +265,13 @@ export default function SupportBot() {
             ) : null}
 
             {messages.map((message, index) => (
-              <div
-                key={`${message.role}-${index}`}
-                className={cn(
-                  "flex",
-                  message.role === "user" ? "justify-end" : "justify-start"
-                )}
-              >
+              <div key={`${message.role}-${index}`} className="flex">
                 <div
                   className={cn(
                     "max-w-[87%] rounded-2xl px-3.5 py-2.5 text-sm leading-6",
                     message.role === "user"
-                      ? "rounded-br-md bg-primary text-primary-foreground"
-                      : "rounded-tl-md bg-secondary text-secondary-foreground"
+                      ? "mr-auto rounded-bl-md bg-primary text-primary-foreground"
+                      : "ml-auto rounded-tr-md bg-secondary text-secondary-foreground"
                   )}
                 >
                   {message.role === "assistant" ? (
@@ -292,7 +286,7 @@ export default function SupportBot() {
             ))}
 
             {pending && messages[messages.length - 1]?.content === "" ? (
-              <div className="flex justify-start">
+              <div className="flex">
                 <TypingDots />
               </div>
             ) : null}

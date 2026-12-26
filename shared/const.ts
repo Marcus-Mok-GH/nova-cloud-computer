@@ -10,6 +10,8 @@ export const NOT_ADMIN_ERR_MSG = "You do not have required permission (10002)";
  * one address rather than assignable from the admin console.
  */
 export const SOLE_DEVELOPER_EMAIL = "mokmarcus068@gmail.com";
+/** Where users send requests for a higher API rate limit, and any other inquiry. */
+export const SUPPORT_EMAIL = "obedient_mayflower177@simplelogin.com";
 export function isDeveloperEmail(email: string | null | undefined): boolean {
   return (
     typeof email === "string" &&

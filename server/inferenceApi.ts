@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { API_KEY_PREFIX, findOwnerByApiKey } from "./apiKeys";
-import { NOVA_PRO_MODEL_ID } from "@shared/const";
+import { NOVA_PRO_MODEL_ID, SUPPORT_EMAIL } from "@shared/const";
 import { chatWithCustomModel, getActiveCustomModel } from "./byokGateway";
 import { activatePriorityWindowForUser, enqueueInferenceQueueItem, getDailyCreditStatusForUser, getInferenceQueueItemForOwner, getInferenceQueuePosition } from "./db";
 import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";
@@ -356,7 +356,7 @@ inferenceApiRouter.post("/chat/completions", async (req: Request, res: Response)
       return sendError(
         res,
         429,
-        `Rate limit exceeded: ${INFERENCE_API_RPM_LIMIT} requests per minute. Retry in ${rate.retryAfterSeconds} seconds.`,
+        `Rate limit exceeded: ${INFERENCE_API_RPM_LIMIT} requests per minute. Retry in ${rate.retryAfterSeconds} seconds. To request a higher limit, email ${SUPPORT_EMAIL}.`,
         "rate_limit_error",
         "rate_limit_exceeded"
       );

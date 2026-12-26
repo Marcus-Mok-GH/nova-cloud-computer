@@ -23,7 +23,7 @@ import {
   Users as UsersIcon,
   Zap,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useLocation } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -140,11 +140,84 @@ function downloadAdminText(filename: string, content: string, mimeType: string) 
 type AdminInspectTab = "chats" | "files";
 type AdminFileSort = "updated" | "name" | "size";
 
+/** Lightweight row shapes returned by the paginated inspector endpoints. */
+type AdminChatRow = {
+  id: string;
+  title: string;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+  messageCount: number;
+  lastMessagePreview: string | null;
+  lastMessageAt: Date | string | null;
+};
+type AdminFileRow = {
+  id: number;
+  name: string;
+  folderName: string | null;
+  mimeType: string;
+  sizeBytes: number;
+  updatedAt: Date | string;
+  preview: string;
+};
+type AdminMessageRow = {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: Date | string;
+};
+
 function isInternalChatMessage(content: string) {
   return (
     content.startsWith(SPECIALIST_ACCEPTANCE_MESSAGE_PREFIX) ||
     content.startsWith(AGENT_MODE_MESSAGE_PREFIX) ||
     content.startsWith(FOLLOW_UP_MESSAGE_PREFIX)
+  );
+}
+
+/** Debounce a search box so the server is queried once typing settles. */
+function useDebouncedValue(value: string, delayMs = 300) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+/** Shared “load more” footer for the paginated inspector lists. */
+function AdminLoadMore({
+  shown,
+  total,
+  isFetching,
+  onLoadMore,
+  noun,
+  error = false,
+}: {
+  shown: number;
+  total: number;
+  isFetching: boolean;
+  onLoadMore: () => void;
+  noun: string;
+  error?: boolean;
+}) {
+  if (total === 0) return null;
+  return (
+    <div className="mt-3 flex items-center justify-between gap-2">
+      <p className="text-[11px] text-muted-foreground">
+        Showing {shown.toLocaleString()} of {total.toLocaleString()} {noun}
+      </p>
+      {shown < total && (
+        <button
+          type="button"
+          onClick={onLoadMore}
+          disabled={isFetching}
+          className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] disabled:opacity-60"
+        >
+          {isFetching && <Loader2 className="size-3 animate-spin" />}
+          {error ? "Couldn't load more — Retry" : "Load more"}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -198,14 +271,14 @@ function AdminMessageBubble({
         {isUser ? (
           <div
             data-message-role="user"
-            className={`mr-auto max-w-[92%] whitespace-pre-wrap break-words border border-primary/20 bg-primary px-3.5 py-2.5 text-sm leading-6 text-primary-foreground shadow-sm sm:max-w-[75%] ${expanded || !long ? "" : "max-h-64 overflow-y-auto"}`}
+            className={`mr-auto max-w-[92%] whitespace-pre-wrap break-words border border-primary/20 bg-primary px-4 py-3 text-[15px] leading-7 text-primary-foreground shadow-sm sm:max-w-[80%] ${expanded || !long ? "" : "max-h-72 overflow-y-auto"}`}
           >
             {content}
           </div>
         ) : (
           <div
             data-message-role="assistant"
-            className={`ml-auto max-w-[92%] border border-border border-s-2 border-s-primary/40 bg-card/65 px-3.5 py-2.5 text-sm leading-6 shadow-sm dark:border-white/10 dark:bg-white/[0.045] sm:max-w-[75%] ${expanded || !long ? "" : "max-h-80 overflow-y-auto"}`}
+            className={`ml-auto max-w-[92%] border border-border border-s-2 border-s-primary/40 bg-card/65 px-4 py-3 text-[15px] leading-7 shadow-sm dark:border-white/10 dark:bg-white/[0.045] sm:max-w-[80%] ${expanded || !long ? "" : "max-h-96 overflow-y-auto"}`}
           >
             <div className="break-words text-foreground">
               <MarkdownText text={content} />
@@ -320,7 +393,141 @@ function AdminFileViewer({
   );
 }
 
-/** Read-only inspection of one account's chats and workspace files. */
+/** One opened chat: loads message pages on demand, newest page first.
+ * Older pages prepend above so the conversation reads top→bottom. Each
+ * “Load older” click fetches exactly one page at offset = rows loaded so
+ * far (raw count, including hidden internal rows), so paging always
+ * advances and never repeats a page. */
+export function AdminChatMessages({ userId, chatId }: { userId: number; chatId: string }) {
+  const utils = trpc.useUtils();
+  const pageSize = 50;
+  const [olderMessages, setOlderMessages] = useState<AdminMessageRow[]>([]);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState(false);
+  const loadTokenRef = useRef(0);
+
+  // Fresh chat (or account) starts from the newest page again.
+  useEffect(() => {
+    loadTokenRef.current += 1;
+    setOlderMessages([]);
+    setLoadingOlder(false);
+    setOlderError(false);
+  }, [chatId, userId]);
+
+  const query = trpc.admin.userChatMessages.useQuery(
+    { userId, chatId, limit: pageSize, offset: 0 },
+    { retry: false }
+  );
+
+  const total = query.data?.total ?? 0;
+  const newestMessages = (query.data?.messages ?? []) as AdminMessageRow[];
+  // Raw loaded count (internal rows included) — this is the server offset.
+  const loadedRaw = olderMessages.length + newestMessages.length;
+  const hasOlder = loadedRaw < total;
+
+  const messages = useMemo(() => {
+    const seen = new Set<number>();
+    const merged: AdminMessageRow[] = [];
+    for (const m of [...olderMessages, ...newestMessages]) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      merged.push(m);
+    }
+    return merged.filter(m => !isInternalChatMessage(m.content));
+  }, [olderMessages, newestMessages]);
+
+  const loadOlder = async () => {
+    if (loadingOlder || !hasOlder) return;
+    const token = loadTokenRef.current;
+    setLoadingOlder(true);
+    setOlderError(false);
+    try {
+      const result = await utils.admin.userChatMessages.fetch({
+        userId,
+        chatId,
+        limit: pageSize,
+        offset: loadedRaw,
+      });
+      if (token !== loadTokenRef.current) return; // chat changed mid-flight
+      const page = result.messages as AdminMessageRow[];
+      if (page.length > 0) {
+        setOlderMessages(prev => [...page, ...prev]);
+      }
+    } catch {
+      if (token === loadTokenRef.current) setOlderError(true);
+    } finally {
+      if (token === loadTokenRef.current) setLoadingOlder(false);
+    }
+  };
+
+  if (query.isError) {
+    return (
+      <div className="flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+        Couldn't load messages.
+        <button onClick={() => query.refetch()} className="pill-btn px-2.5 py-1 text-[11px]">Retry</button>
+      </div>
+    );
+  }
+  if (query.isLoading) {
+    return (
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Loader2 className="size-3.5 animate-spin" /> Loading messages…
+      </div>
+    );
+  }
+  if (messages.length === 0) {
+    return <p className="text-xs text-muted-foreground">No messages.</p>;
+  }
+  return (
+    <div>
+      {hasOlder && (
+        <div className="mb-3 flex justify-center">
+          <button
+            type="button"
+            className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] disabled:opacity-60"
+            disabled={loadingOlder}
+            onClick={() => void loadOlder()}
+          >
+            {loadingOlder && <Loader2 className="size-3 animate-spin" />}
+            {olderError
+              ? "Couldn't load older messages — Retry"
+              : `Load older messages (${loadedRaw.toLocaleString()} of ${total.toLocaleString()} shown)`}
+          </button>
+        </div>
+      )}
+      <div className="mx-auto w-full max-w-3xl space-y-3">
+        {messages.map(message => {
+          const tool =
+            message.role === "assistant" ? parsePersistedToolActivity(message.content) : null;
+          if (tool) {
+            return (
+              <div key={message.id} className="flex justify-center">
+                <div className="flex items-center gap-2">
+                  <div className={toolChipContainerClass(tool, "line")}>
+                    <ToolActivityLine activity={tool} />
+                  </div>
+                  <span className="shrink-0 text-[10px] text-muted-foreground">{formatStamp(message.createdAt)}</span>
+                </div>
+              </div>
+            );
+          }
+          return (
+            <AdminMessageBubble
+              key={message.id}
+              role={message.role}
+              content={message.content}
+              createdAt={message.createdAt}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Read-only inspection of one account's chats and workspace files.
+ * Lists are server-paginated and searched; chat bodies load only on open,
+ * so accounts with thousands of chats/files stay fast and scannable. */
 export function AdminUserContent({ userId }: { userId: number }) {
   const [tab, setTab] = useState<AdminInspectTab>("chats");
   const [chatSearch, setChatSearch] = useState("");
@@ -330,48 +537,121 @@ export function AdminUserContent({ userId }: { userId: number }) {
   const [openFileId, setOpenFileId] = useState<number | null>(null);
   const [openChatId, setOpenChatId] = useState<string | null>(null);
 
-  const chatsQuery = trpc.admin.userChats.useQuery({ userId }, { retry: false });
-  const filesQuery = trpc.admin.userFiles.useQuery({ userId }, { retry: false });
+  const debouncedChatSearch = useDebouncedValue(chatSearch);
+  const debouncedFileSearch = useDebouncedValue(fileSearch);
 
-  const chats = chatsQuery.data ?? [];
-  const files = filesQuery.data ?? [];
+  const utils = trpc.useUtils();
+  const pageSize = 25;
+  // Pages beyond the first, appended as the admin clicks “Load more”.
+  // Each fetch asks the server for one page at offset = rows already shown,
+  // so the window never grows past the server's per-request limit.
+  const [extraChats, setExtraChats] = useState<AdminChatRow[]>([]);
+  const [extraFiles, setExtraFiles] = useState<AdminFileRow[]>([]);
+  const [loadingMoreChats, setLoadingMoreChats] = useState(false);
+  const [loadingMoreFiles, setLoadingMoreFiles] = useState(false);
+  const [moreChatsError, setMoreChatsError] = useState(false);
+  const [moreFilesError, setMoreFilesError] = useState(false);
+  const chatsTokenRef = useRef(0);
+  const filesTokenRef = useRef(0);
 
-  const chatTerm = chatSearch.trim().toLowerCase();
-  const visibleChats = chats
-    .map(chat => {
-      const messages = chat.messages.filter(
-        message => !isInternalChatMessage(message.content)
-      );
-      const matches =
-        !chatTerm ||
-        chat.title.toLowerCase().includes(chatTerm) ||
-        messages.some(message => message.content.toLowerCase().includes(chatTerm));
-      return { chat, messages, matches };
-    })
-    .filter(entry => entry.matches);
+  useEffect(() => {
+    chatsTokenRef.current += 1;
+    setExtraChats([]);
+    setLoadingMoreChats(false);
+    setMoreChatsError(false);
+  }, [debouncedChatSearch, userId]);
+  useEffect(() => {
+    filesTokenRef.current += 1;
+    setExtraFiles([]);
+    setLoadingMoreFiles(false);
+    setMoreFilesError(false);
+  }, [debouncedFileSearch, fileSort, folderFilter, userId]);
 
-  const folders = Array.from(
-    new Set(files.map(file => file.folderName ?? "(root)"))
-  ).sort();
-  const fileTerm = fileSearch.trim().toLowerCase();
-  const visibleFiles = files
-    .filter(file => {
-      if (folderFilter !== "all" && (file.folderName ?? "(root)") !== folderFilter)
-        return false;
-      if (!fileTerm) return true;
-      return (
-        file.name.toLowerCase().includes(fileTerm) ||
-        (file.folderName ?? "").toLowerCase().includes(fileTerm) ||
-        file.preview.toLowerCase().includes(fileTerm)
-      );
-    })
-    .sort((a, b) => {
-      if (fileSort === "name") return a.name.localeCompare(b.name);
-      if (fileSort === "size") return b.sizeBytes - a.sizeBytes;
-      return (
-        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-      );
-    });
+  const chatsQuery = trpc.admin.userChats.useQuery(
+    { userId, search: debouncedChatSearch.trim() || undefined, limit: pageSize, offset: 0 },
+    { retry: false, placeholderData: prev => prev }
+  );
+  const filesQuery = trpc.admin.userFiles.useQuery(
+    {
+      userId,
+      search: debouncedFileSearch.trim() || undefined,
+      folder: folderFilter === "all" ? undefined : folderFilter,
+      sort: fileSort,
+      limit: pageSize,
+      offset: 0,
+    },
+    { retry: false, placeholderData: prev => prev }
+  );
+
+  const chats = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: AdminChatRow[] = [];
+    for (const chat of [...((chatsQuery.data?.chats ?? []) as AdminChatRow[]), ...extraChats]) {
+      if (seen.has(chat.id)) continue;
+      seen.add(chat.id);
+      merged.push(chat);
+    }
+    return merged;
+  }, [chatsQuery.data, extraChats]);
+  const chatsTotal = chatsQuery.data?.total ?? 0;
+  const files = useMemo(() => {
+    const seen = new Set<number>();
+    const merged: AdminFileRow[] = [];
+    for (const file of [...((filesQuery.data?.files ?? []) as AdminFileRow[]), ...extraFiles]) {
+      if (seen.has(file.id)) continue;
+      seen.add(file.id);
+      merged.push(file);
+    }
+    return merged;
+  }, [filesQuery.data, extraFiles]);
+  const filesTotal = filesQuery.data?.total ?? 0;
+  const folders = filesQuery.data?.folders ?? [];
+
+  const loadMoreChats = async () => {
+    if (loadingMoreChats || chats.length >= chatsTotal) return;
+    const token = chatsTokenRef.current;
+    setLoadingMoreChats(true);
+    setMoreChatsError(false);
+    try {
+      const result = await utils.admin.userChats.fetch({
+        userId,
+        search: debouncedChatSearch.trim() || undefined,
+        limit: pageSize,
+        offset: chats.length,
+      });
+      if (token !== chatsTokenRef.current) return; // search/account changed mid-flight
+      const page = result.chats as AdminChatRow[];
+      if (page.length > 0) setExtraChats(prev => [...prev, ...page]);
+    } catch {
+      if (token === chatsTokenRef.current) setMoreChatsError(true);
+    } finally {
+      if (token === chatsTokenRef.current) setLoadingMoreChats(false);
+    }
+  };
+
+  const loadMoreFiles = async () => {
+    if (loadingMoreFiles || files.length >= filesTotal) return;
+    const token = filesTokenRef.current;
+    setLoadingMoreFiles(true);
+    setMoreFilesError(false);
+    try {
+      const result = await utils.admin.userFiles.fetch({
+        userId,
+        search: debouncedFileSearch.trim() || undefined,
+        folder: folderFilter === "all" ? undefined : folderFilter,
+        sort: fileSort,
+        limit: pageSize,
+        offset: files.length,
+      });
+      if (token !== filesTokenRef.current) return; // filters changed mid-flight
+      const page = result.files as AdminFileRow[];
+      if (page.length > 0) setExtraFiles(prev => [...prev, ...page]);
+    } catch {
+      if (token === filesTokenRef.current) setMoreFilesError(true);
+    } finally {
+      if (token === filesTokenRef.current) setLoadingMoreFiles(false);
+    }
+  };
 
   const tabButtonClass = (active: boolean) =>
     `inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
@@ -380,24 +660,19 @@ export function AdminUserContent({ userId }: { userId: number }) {
         : "bg-muted/70 text-muted-foreground hover:text-foreground"
     }`;
 
+  const searchInputClass =
+    "w-full rounded-full border border-border bg-card py-2 pl-8 pr-3 text-sm outline-none placeholder:text-muted-foreground/70 focus:border-primary/50 dark:border-white/10";
+
   return (
     <div className="w-full space-y-4 rounded-2xl bg-muted/40 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className={tabButtonClass(tab === "chats")}
-          onClick={() => setTab("chats")}
-        >
+        <button type="button" className={tabButtonClass(tab === "chats")} onClick={() => setTab("chats")}>
           <MessageSquareText className="size-3.5" /> Chats{" "}
-          {chatsQuery.isLoading ? "…" : `(${chats.length})`}
+          {chatsQuery.isLoading ? "…" : `(${chatsTotal.toLocaleString()})`}
         </button>
-        <button
-          type="button"
-          className={tabButtonClass(tab === "files")}
-          onClick={() => setTab("files")}
-        >
+        <button type="button" className={tabButtonClass(tab === "files")} onClick={() => setTab("files")}>
           <FileText className="size-3.5" /> Files{" "}
-          {filesQuery.isLoading ? "…" : `(${files.length})`}
+          {filesQuery.isLoading ? "…" : `(${filesTotal.toLocaleString()})`}
         </button>
         <span className="ms-auto hidden text-[11px] text-muted-foreground sm:block">
           Read-only inspection — admins cannot edit this content.
@@ -407,129 +682,112 @@ export function AdminUserContent({ userId }: { userId: number }) {
       {tab === "chats" ? (
         <div>
           <label className="relative block">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <input
               type="search"
               value={chatSearch}
               onChange={event => setChatSearch(event.target.value)}
               placeholder="Search chats by title or message text…"
-              className="w-full rounded-full border border-border bg-card py-1.5 pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-primary/50 dark:border-white/10"
+              className={searchInputClass}
             />
           </label>
           {chatsQuery.isError ? (
-            <div className="mt-2 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+            <div className="mt-3 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
               Couldn't load chats.
-              <button onClick={() => chatsQuery.refetch()} className="pill-btn px-2.5 py-1 text-[11px]">
-                Retry
-              </button>
+              <button onClick={() => chatsQuery.refetch()} className="pill-btn px-2.5 py-1 text-[11px]">Retry</button>
             </div>
           ) : chatsQuery.isLoading ? (
-            <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" /> Loading chats…
+            <div className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> Loading chats…
             </div>
-          ) : chats.length === 0 ? (
-            <p className="mt-2 text-xs text-muted-foreground">No chats in this workspace.</p>
-          ) : visibleChats.length === 0 ? (
-            <p className="mt-2 text-xs text-muted-foreground">
-              No chats match “{chatSearch.trim()}”.
+          ) : chatsTotal === 0 ? (
+            <p className="mt-3 text-sm text-muted-foreground">
+              {debouncedChatSearch.trim()
+                ? `No chats match “${debouncedChatSearch.trim()}”.`
+                : "No chats in this workspace."}
             </p>
           ) : (
-            <div className="mt-2 space-y-2">
-              {visibleChats.map(({ chat, messages }) => {
-                const isOpen = openChatId === chat.id;
-                const lastUser = [...messages].reverse().find(m => m.role === "user");
-                return (
-                  <div
-                    key={chat.id}
-                    className="rounded-xl border border-border bg-card px-3 py-2 dark:border-white/10 dark:bg-card"
-                  >
-                    <button
-                      type="button"
-                      className="flex w-full items-start justify-between gap-2 text-left"
-                      onClick={() => setOpenChatId(isOpen ? null : chat.id)}
-                      aria-expanded={isOpen}
+            <>
+              <div className="mt-3 space-y-2">
+                {chats.map(chat => {
+                  const isOpen = openChatId === chat.id;
+                  const preview = chat.lastMessagePreview?.replace(/\s+/g, " ").trim() ?? "";
+                  return (
+                    <div
+                      key={chat.id}
+                      className="rounded-xl border border-border bg-card px-3.5 py-2.5 dark:border-white/10 dark:bg-card"
                     >
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-semibold">{chat.title}</span>
-                        <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">
-                          {messages.length} messages · {formatStamp(chat.updatedAt)}
-                          {lastUser ? ` · Last: “${lastUser.content.replace(/\s+/g, " ").trim().slice(0, 80)}”` : ""}
+                      <button
+                        type="button"
+                        className="flex w-full items-start justify-between gap-3 text-left"
+                        onClick={() => setOpenChatId(isOpen ? null : chat.id)}
+                        aria-expanded={isOpen}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold leading-snug">{chat.title}</span>
+                          <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                            {chat.messageCount.toLocaleString()} messages · updated {formatStamp(chat.updatedAt)}
+                            {chat.lastMessageAt ? ` · last ${formatStamp(chat.lastMessageAt)}` : ""}
+                          </span>
+                          {preview && (
+                            <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-muted-foreground">
+                              “{preview}”
+                            </span>
+                          )}
                         </span>
-                      </span>
-                      <ChevronDown
-                        className={`mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? "rotate-180" : ""}`}
-                      />
-                    </button>
-                    {isOpen && (
-                      <div className="mt-2.5 space-y-2.5 border-t border-border/70 pt-2.5 dark:border-white/10">
-                        {messages.length === 0 && (
-                          <p className="text-xs text-muted-foreground">No messages.</p>
-                        )}
-                        {messages.map(message => {
-                          const tool =
-                            message.role === "assistant"
-                              ? parsePersistedToolActivity(message.content)
-                              : null;
-                          if (tool) {
-                            return (
-                              <div key={message.id} className="ml-auto flex w-fit items-center gap-2">
-                                <div className={toolChipContainerClass(tool, "line")}>
-                                  <ToolActivityLine activity={tool} />
-                                </div>
-                                <span className="shrink-0 text-[10px] text-muted-foreground">
-                                  {formatStamp(message.createdAt)}
-                                </span>
-                              </div>
-                            );
-                          }
-                          return (
-                            <AdminMessageBubble
-                              key={message.id}
-                              role={message.role}
-                              content={message.content}
-                              createdAt={message.createdAt}
-                            />
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                        <ChevronDown
+                          className={`mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? "rotate-180" : ""}`}
+                        />
+                      </button>
+                      {isOpen && (
+                        <div className="mt-3 border-t border-border/70 pt-3 dark:border-white/10">
+                          <AdminChatMessages userId={userId} chatId={chat.id} />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <AdminLoadMore
+                shown={chats.length}
+                total={chatsTotal}
+                isFetching={loadingMoreChats}
+                onLoadMore={() => void loadMoreChats()}
+                noun="chats"
+                error={moreChatsError}
+              />
+            </>
           )}
         </div>
       ) : (
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <label className="relative min-w-52 flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="search"
                 value={fileSearch}
                 onChange={event => setFileSearch(event.target.value)}
-                placeholder="Search files by name or preview text…"
-                className="w-full rounded-full border border-border bg-card py-1.5 pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-primary/50 dark:border-white/10"
+                placeholder="Search files by name or content…"
+                className={searchInputClass}
               />
             </label>
             <select
               value={folderFilter}
               onChange={event => setFolderFilter(event.target.value)}
               aria-label="Filter by folder"
-              className="rounded-full border border-border bg-card px-2.5 py-1.5 text-xs outline-none dark:border-white/10"
+              className="rounded-full border border-border bg-card px-2.5 py-2 text-sm outline-none dark:border-white/10"
             >
               <option value="all">All folders</option>
               {folders.map(folder => (
-                <option key={folder} value={folder}>
-                  {folder}
-                </option>
+                <option key={folder} value={folder}>{folder}</option>
               ))}
             </select>
             <select
               value={fileSort}
               onChange={event => setFileSort(event.target.value as AdminFileSort)}
               aria-label="Sort files"
-              className="rounded-full border border-border bg-card px-2.5 py-1.5 text-xs outline-none dark:border-white/10"
+              className="rounded-full border border-border bg-card px-2.5 py-2 text-sm outline-none dark:border-white/10"
             >
               <option value="updated">Recently updated</option>
               <option value="name">Name A–Z</option>
@@ -537,64 +795,71 @@ export function AdminUserContent({ userId }: { userId: number }) {
             </select>
           </div>
           {filesQuery.isError ? (
-            <div className="mt-2 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+            <div className="mt-3 flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
               Couldn't load files.
-              <button onClick={() => filesQuery.refetch()} className="pill-btn px-2.5 py-1 text-[11px]">
-                Retry
-              </button>
+              <button onClick={() => filesQuery.refetch()} className="pill-btn px-2.5 py-1 text-[11px]">Retry</button>
             </div>
           ) : filesQuery.isLoading ? (
-            <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" /> Loading files…
+            <div className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> Loading files…
             </div>
-          ) : files.length === 0 ? (
-            <p className="mt-2 text-xs text-muted-foreground">No files in this workspace.</p>
-          ) : visibleFiles.length === 0 ? (
-            <p className="mt-2 text-xs text-muted-foreground">
-              No files match the current search/filter.
+          ) : filesTotal === 0 ? (
+            <p className="mt-3 text-sm text-muted-foreground">
+              {debouncedFileSearch.trim() || folderFilter !== "all"
+                ? "No files match the current search/filter."
+                : "No files in this workspace."}
             </p>
           ) : (
-            <ul className="mt-2 space-y-2">
-              {visibleFiles.map(file => {
-                const isOpen = openFileId === file.id;
-                return (
-                  <li
-                    key={file.id}
-                    className="rounded-xl border border-border bg-card px-3 py-2 dark:border-white/10 dark:bg-card"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="min-w-0 truncate text-sm font-semibold">
-                        <Folder className="me-1 inline size-3.5 text-muted-foreground" />
-                        {file.folderName ? (
-                          <span className="text-muted-foreground">{file.folderName}/</span>
-                        ) : (
-                          ""
-                        )}
-                        {file.name}
-                        <span className="ms-2 text-xs font-normal text-muted-foreground">
-                          {formatFileSize(file.sizeBytes, "decimal")} · {file.mimeType} ·{" "}
-                          {formatStamp(file.updatedAt)}
-                        </span>
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setOpenFileId(isOpen ? null : file.id)}
-                        className="pill-btn shrink-0 px-2.5 py-1 text-[11px]"
-                        aria-expanded={isOpen}
-                      >
-                        {isOpen ? "Hide" : "View"}
-                      </button>
-                    </div>
-                    {file.preview && !isOpen && (
-                      <p className="mt-1 truncate text-xs text-muted-foreground">
-                        {file.preview.replace(/\s+/g, " ").trim()}
-                      </p>
-                    )}
-                    {isOpen && <AdminFileViewer userId={userId} file={file} />}
-                  </li>
-                );
-              })}
-            </ul>
+            <>
+              <ul className="mt-3 space-y-2">
+                {files.map(file => {
+                  const isOpen = openFileId === file.id;
+                  return (
+                    <li
+                      key={file.id}
+                      className="rounded-xl border border-border bg-card px-3.5 py-2.5 dark:border-white/10 dark:bg-card"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="min-w-0 truncate text-sm font-semibold leading-snug">
+                          <Folder className="me-1 inline size-3.5 text-muted-foreground" />
+                          {file.folderName ? (
+                            <span className="text-muted-foreground">{file.folderName}/</span>
+                          ) : (
+                            ""
+                          )}
+                          {file.name}
+                          <span className="ms-2 text-xs font-normal text-muted-foreground">
+                            {formatFileSize(file.sizeBytes, "decimal")} · {file.mimeType} · {formatStamp(file.updatedAt)}
+                          </span>
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setOpenFileId(isOpen ? null : file.id)}
+                          className="pill-btn shrink-0 px-2.5 py-1 text-[11px]"
+                          aria-expanded={isOpen}
+                        >
+                          {isOpen ? "Hide" : "View"}
+                        </button>
+                      </div>
+                      {file.preview && !isOpen && (
+                        <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                          {file.preview.replace(/\s+/g, " ").trim()}
+                        </p>
+                      )}
+                      {isOpen && <AdminFileViewer userId={userId} file={file} />}
+                    </li>
+                  );
+                })}
+              </ul>
+              <AdminLoadMore
+                shown={files.length}
+                total={filesTotal}
+                isFetching={loadingMoreFiles}
+                onLoadMore={() => void loadMoreFiles()}
+                noun="files"
+                error={moreFilesError}
+              />
+            </>
           )}
         </div>
       )}

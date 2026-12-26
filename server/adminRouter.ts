@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { adminProcedure, router } from "./_core/trpc";
-import { countOtherActiveAdmins, deleteUserForAdmin, getAdminOverview, getUserChatsForAdmin, getUserFileContentForAdmin, getUserFilesForAdmin, getUserRoleForAdmin, listUsersForAdmin, setUserBannedForAdmin, setUserRoleForAdmin } from "./admin";
+import { countOtherActiveAdmins, deleteUserForAdmin, getAdminOverview, getUserChatMessagesForAdmin, getUserChatsForAdmin, getUserFileContentForAdmin, getUserFilesForAdmin, getUserRoleForAdmin, listUsersForAdmin, setUserBannedForAdmin, setUserRoleForAdmin } from "./admin";
 import { clearNovaApiErrorLogs, listNovaApiErrorLogs } from "./novaApiErrors";
 import { getDatabaseStatus, getReplicationStatus } from "./db/status";
 
@@ -60,15 +60,43 @@ export const adminRouter = router({
       return { success: true, user: updated };
     }),
 
-  /** Another account's chats with their most recent messages, newest activity first. */
+  /** Paginated, searchable chat list for one account: counts + last-message
+   * previews only, newest activity first. Message bodies load on demand. */
   userChats: adminProcedure
-    .input(z.object({ userId: z.number().int().positive() }))
-    .query(({ input }) => getUserChatsForAdmin(input.userId)),
+    .input(z.object({
+      userId: z.number().int().positive(),
+      search: z.string().max(200).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+      offset: z.number().int().min(0).optional(),
+    }))
+    .query(({ input }) => getUserChatsForAdmin(input.userId, input)),
 
-  /** Another account's workspace files, newest first, with short previews. */
+  /** One page of a single chat's messages (oldest→newest within the page).
+   * Pages walk backwards from the newest message; pass offset to go older. */
+  userChatMessages: adminProcedure
+    .input(z.object({
+      userId: z.number().int().positive(),
+      chatId: z.string().min(1),
+      limit: z.number().int().min(1).max(200).optional(),
+      offset: z.number().int().min(0).optional(),
+    }))
+    .query(async ({ input }) => {
+      const result = await getUserChatMessagesForAdmin(input.userId, input);
+      if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "That chat is no longer available." });
+      return result;
+    }),
+
+  /** Paginated, searchable file list for one account, with short previews. */
   userFiles: adminProcedure
-    .input(z.object({ userId: z.number().int().positive() }))
-    .query(({ input }) => getUserFilesForAdmin(input.userId)),
+    .input(z.object({
+      userId: z.number().int().positive(),
+      search: z.string().max(200).optional(),
+      folder: z.string().max(240).optional(),
+      sort: z.enum(["updated", "name", "size"]).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+      offset: z.number().int().min(0).optional(),
+    }))
+    .query(({ input }) => getUserFilesForAdmin(input.userId, input)),
 
   /** Full content of one file, only when it belongs to that account's workspace. */
   userFileContent: adminProcedure

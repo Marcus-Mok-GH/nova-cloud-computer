@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import Admin, { AdminUserContent } from "./Admin";
+import Admin, { AdminChatMessages, AdminUserContent } from "./Admin";
 
 let authState: {
   loading: boolean;
@@ -36,6 +36,9 @@ vi.mock("@/lib/trpc", () => ({
       admin: {
         overview: { invalidate: vi.fn() },
         users: { invalidate: vi.fn() },
+        userChats: { fetch: vi.fn(async () => ({ chats: [], total: 1 })) },
+        userFiles: { fetch: vi.fn(async () => ({ files: [], total: 0, folders: [] })) },
+        userChatMessages: { fetch: vi.fn(async () => ({ messages: [], total: 0 })) },
       },
     }),
     admin: {
@@ -81,53 +84,46 @@ vi.mock("@/lib/trpc", () => ({
       deleteUser: { useMutation: () => ({ mutate: vi.fn() }) },
       userChats: {
         useQuery: () => ({
-          data: [
-            {
-              id: 1,
-              title: "Deploy check",
-              createdAt: new Date("2026-09-27T10:00:00Z"),
-              updatedAt: new Date("2026-09-27T11:00:00Z"),
-              messages: [
-                {
-                  id: 1,
-                  role: "user",
-                  content: "Can you deploy my site?",
-                  createdAt: new Date("2026-09-27T10:00:00Z"),
-                },
-                {
-                  id: 2,
-                  role: "assistant",
-                  content:
-                    "__nova_tool_activity__:" +
-                    JSON.stringify({
-                      id: "t1",
-                      name: "deploy_website",
-                      state: "completed",
-                      args: { url: "https://x.dev" },
-                      summary: "Deployed x.dev",
-                    }),
-                  createdAt: new Date("2026-09-27T10:05:00Z"),
-                },
-                {
-                  id: 3,
-                  role: "assistant",
-                  content: '__nova_specialist_acceptance__:{"whatever":1}',
-                  createdAt: new Date("2026-09-27T10:06:00Z"),
-                },
-                {
-                  id: 4,
-                  role: "assistant",
-                  content:
-                    "Done. **Deployed** to:\n- https://x.dev\n\n```js\nconsole.log(1)\n```",
-                  createdAt: new Date("2026-09-27T10:07:00Z"),
-                },
-              ],
-            },
-          ],
+          data: {
+            total: 1,
+            chats: [
+              {
+                id: "1",
+                title: "Deploy check",
+                createdAt: new Date("2026-09-27T10:00:00Z"),
+                updatedAt: new Date("2026-09-27T11:00:00Z"),
+                messageCount: 3,
+                lastMessagePreview: "Done. Deployed to https://x.dev",
+                lastMessageAt: new Date("2026-09-27T10:07:00Z"),
+              },
+            ],
+          },
           isLoading: false,
+          isFetching: false,
         }),
       },
-      userFiles: { useQuery: () => ({ data: [], isLoading: false }) },
+      userChatMessages: {
+        useQuery: () => ({
+          data: {
+            total: 4,
+            messages: [
+              { id: 1, role: "user", content: "Can you deploy my site?", createdAt: new Date("2026-09-27T10:00:00Z") },
+              { id: 2, role: "assistant", content: "__nova_tool_activity__:" + JSON.stringify({ id: "t1", name: "deploy_website", state: "completed", args: { url: "https://x.dev" }, summary: "Deployed x.dev" }), createdAt: new Date("2026-09-27T10:05:00Z") },
+              { id: 3, role: "assistant", content: '__nova_specialist_acceptance__:{"whatever":1}', createdAt: new Date("2026-09-27T10:06:00Z") },
+              { id: 4, role: "assistant", content: "Done. **Deployed** to:\n- https://x.dev\n\n```js\nconsole.log(1)\n```", createdAt: new Date("2026-09-27T10:07:00Z") },
+            ],
+          },
+          isLoading: false,
+          isError: false,
+        }),
+      },
+      userFiles: {
+        useQuery: () => ({
+          data: { total: 0, files: [], folders: [] },
+          isLoading: false,
+          isFetching: false,
+        }),
+      },
       userFileContent: {
         useQuery: () => ({ data: undefined, isLoading: false }),
       },
@@ -147,8 +143,25 @@ describe("Admin chat log readability smoke", () => {
     expect(markup).toContain("Files");
     expect(markup).toContain("Search chats by title or message text");
     expect(markup).toContain("Deploy check");
-    expect(markup).toContain("3 messages"); // specialist row excluded from the count
+    expect(markup).toContain("3 messages"); // server count excludes internal rows from preview
+    expect(markup).toContain("Showing"); // pagination footer
     expect(markup).not.toContain("__nova_specialist_acceptance__"); // internal row hidden
     expect(markup).not.toContain("deploy_website"); // no raw tool JSON blob
+  });
+});
+
+describe("Admin expanded chat log", () => {
+  it("renders markdown and tool chips, hides internal rows, and reads top-to-bottom", () => {
+    authState = { loading: false, user: { id: 1, role: "admin" } };
+    const markup = renderToStaticMarkup(<AdminChatMessages userId={2} chatId="1" />);
+    expect(markup).toContain("Can you deploy my site?");
+    expect(markup).toContain("Deployed");
+    expect(markup).toMatch(/<strong[^>]*>Deployed<\/strong>/); // markdown bold renders
+    expect(markup).toContain(">console<"); // code block renders (syntax-highlighted tokens)
+    expect(markup).toContain("Copy"); // per-message copy action
+    expect(markup).not.toContain("__nova_specialist_acceptance__");
+    expect(markup).not.toContain('"args"'); // no raw tool JSON blob
+    // Oldest message renders before the newest reply.
+    expect(markup.indexOf("Can you deploy")).toBeLessThan(markup.indexOf("Done."));
   });
 });

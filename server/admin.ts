@@ -2,7 +2,7 @@
  * Admin console data access. Every function here is reached only through
  * `adminProcedure`, which rejects any caller whose role is not `admin`.
  */
-import { and, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import {
   agentVmRuns,
@@ -176,14 +176,19 @@ export async function deleteUserForAdmin(userId: number) {
 // Reached only through `adminProcedure`, so every caller is a verified admin.
 // ---------------------------------------------------------------------------
 
-/** Newest chats inspected per account. */
-const ADMIN_INSPECT_CHATS_LIMIT = 50;
-/** Most recent messages kept per inspected chat. */
-const ADMIN_INSPECT_MESSAGES_PER_CHAT = 100;
-/** Most recent files inspected per account. */
-const ADMIN_INSPECT_FILES_LIMIT = 200;
+/** Default/max chats per page in the admin inspector (lightweight rows only). */
+const ADMIN_INSPECT_CHATS_PAGE = 25;
+const ADMIN_INSPECT_CHATS_MAX = 100;
+/** Messages per page when one chat is opened. */
+const ADMIN_INSPECT_MESSAGES_PAGE = 50;
+const ADMIN_INSPECT_MESSAGES_MAX = 200;
+/** Default/max files per page in the admin inspector. */
+const ADMIN_INSPECT_FILES_PAGE = 25;
+const ADMIN_INSPECT_FILES_MAX = 100;
 /** Characters of text shown inline before a file needs to be opened fully. */
 const ADMIN_INSPECT_PREVIEW_CHARS = 400;
+/** Characters of the last-message preview shown on a collapsed chat row. */
+const ADMIN_INSPECT_LAST_MESSAGE_CHARS = 240;
 
 export type AdminInspectedMessage = {
   id: number;
@@ -192,12 +197,15 @@ export type AdminInspectedMessage = {
   createdAt: Date;
 };
 
+/** Lightweight chat row for the inspector list: no message bodies. */
 export type AdminInspectedChat = {
   id: string;
   title: string;
   createdAt: Date;
   updatedAt: Date;
-  messages: AdminInspectedMessage[];
+  messageCount: number;
+  lastMessagePreview: string | null;
+  lastMessageAt: Date | null;
 };
 
 export type AdminInspectedFile = {
@@ -210,79 +218,236 @@ export type AdminInspectedFile = {
   preview: string;
 };
 
-/** Another account's chats with their most recent messages, newest activity first. */
-export async function getUserChatsForAdmin(userId: number): Promise<AdminInspectedChat[]> {
-  const db = await requireDb();
+export type AdminChatListInput = {
+  search?: string;
+  limit?: number;
+  offset?: number;
+};
 
-  const chatRows = await db
-    .select({ id: chats.id, title: chats.title, createdAt: chats.createdAt, updatedAt: chats.updatedAt })
-    .from(chats)
-    .innerJoin(workspaces, eq(chats.workspaceId, workspaces.id))
-    .where(eq(workspaces.ownerId, userId))
-    .orderBy(desc(chats.updatedAt))
-    .limit(ADMIN_INSPECT_CHATS_LIMIT);
+export type AdminChatListResult = {
+  chats: AdminInspectedChat[];
+  total: number;
+};
 
-  if (chatRows.length === 0) return [];
-
-  // Rank messages per chat so one very active chat cannot crowd the others out
-  // of a shared result limit: each selected chat always gets its own newest N.
-  const chatIdList = sql.join(chatRows.map(chat => sql`${chat.id}`), sql`, `);
-  const rankedResult = (await db.execute(sql`
-    SELECT id, "chatId", role, content, "createdAt"
-    FROM (
-      SELECT id, "chatId", role, content, "createdAt",
-             ROW_NUMBER() OVER (PARTITION BY "chatId" ORDER BY "createdAt" DESC, id DESC) AS rn
-      FROM chat_messages
-      WHERE "chatId" IN (${chatIdList})
-    ) ranked
-    WHERE rn <= ${ADMIN_INSPECT_MESSAGES_PER_CHAT}
-  `)) as unknown as
-    | { rows?: Array<{ id: number; chatId: string; role: "user" | "assistant"; content: string; createdAt: Date | string }> }
-    | Array<{ id: number; chatId: string; role: "user" | "assistant"; content: string; createdAt: Date | string }>;
-  const messageRows = Array.isArray(rankedResult) ? rankedResult : (rankedResult.rows ?? []);
-
-  const messagesByChat = new Map<string, AdminInspectedMessage[]>();
-  for (const message of messageRows) {
-    const bucket = messagesByChat.get(message.chatId) ?? [];
-    bucket.push({ id: message.id, role: message.role, content: message.content, createdAt: new Date(message.createdAt) });
-    messagesByChat.set(message.chatId, bucket);
-  }
-
-  return chatRows.map(chat => ({
-    ...chat,
-    messages: (messagesByChat.get(chat.id) ?? []).sort(
-      (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
-    ),
-  }));
+function clampPageLimit(limit: number | undefined, fallback: number, max: number) {
+  if (!limit || !Number.isFinite(limit)) return fallback;
+  return Math.min(Math.max(Math.floor(limit), 1), max);
 }
 
-/** Another account's workspace files, newest first, with a short inline preview. */
-export async function getUserFilesForAdmin(userId: number): Promise<AdminInspectedFile[]> {
-  const db = await requireDb();
+function clampOffset(offset: number | undefined) {
+  if (!offset || !Number.isFinite(offset) || offset < 0) return 0;
+  return Math.floor(offset);
+}
 
-  // Compute size and preview in the database: selecting full content for up to
-  // 200 files could pull tens of millions of characters into the app.
-  const rows = await db
-    .select({
-      id: workspaceFiles.id,
-      name: workspaceFiles.name,
-      folderName: workspaceFolders.name,
-      mimeType: workspaceFiles.mimeType,
-      sizeBytes: sql<number>`length(${workspaceFiles.content})`,
-      preview: sql<string>`left(${workspaceFiles.content}, ${ADMIN_INSPECT_PREVIEW_CHARS})`,
-      updatedAt: workspaceFiles.updatedAt,
-    })
+/** Paginated, searchable chat list for one account: counts + previews only,
+ * never message bodies, so opening the inspector stays fast at any scale. */
+export async function getUserChatsForAdmin(
+  userId: number,
+  input: AdminChatListInput = {},
+): Promise<AdminChatListResult> {
+  const db = await requireDb();
+  const limit = clampPageLimit(input.limit, ADMIN_INSPECT_CHATS_PAGE, ADMIN_INSPECT_CHATS_MAX);
+  const offset = clampOffset(input.offset);
+  const term = input.search?.trim() ?? "";
+  const pattern = `%${term.replace(/[%_\\]/g, "\\$&")}%`;
+
+  const searchFilter = term
+    ? or(
+        ilike(chats.title, pattern),
+        sql`exists (select 1 from ${chatMessages} where ${chatMessages.chatId} = ${chats.id} and ${chatMessages.content} ilike ${pattern})`,
+      )
+    : undefined;
+
+  const baseWhere = searchFilter
+    ? and(eq(workspaces.ownerId, userId), searchFilter)
+    : eq(workspaces.ownerId, userId);
+
+  const [[totalRow], rows] = await Promise.all([
+    db
+      .select({ value: count() })
+      .from(chats)
+      .innerJoin(workspaces, eq(chats.workspaceId, workspaces.id))
+      .where(baseWhere),
+    db
+      .select({
+        id: chats.id,
+        title: chats.title,
+        createdAt: chats.createdAt,
+        updatedAt: chats.updatedAt,
+        messageCount: sql<number>`(select count(*)::int from ${chatMessages} where ${chatMessages.chatId} = ${chats.id})`,
+        lastMessagePreview: sql<string | null>`(select left(${chatMessages.content}, ${ADMIN_INSPECT_LAST_MESSAGE_CHARS}) from ${chatMessages} where ${chatMessages.chatId} = ${chats.id} order by ${chatMessages.createdAt} desc, ${chatMessages.id} desc limit 1)`,
+        lastMessageAt: sql<Date | string | null>`(select ${chatMessages.createdAt} from ${chatMessages} where ${chatMessages.chatId} = ${chats.id} order by ${chatMessages.createdAt} desc, ${chatMessages.id} desc limit 1)`,
+      })
+      .from(chats)
+      .innerJoin(workspaces, eq(chats.workspaceId, workspaces.id))
+      .where(baseWhere)
+      .orderBy(desc(chats.updatedAt), desc(chats.id))
+      .limit(limit)
+      .offset(offset),
+  ]);
+
+  return {
+    total: Number(totalRow?.value ?? 0),
+    chats: rows.map(row => ({
+      ...row,
+      messageCount: Number(row.messageCount ?? 0),
+      lastMessageAt: row.lastMessageAt ? new Date(row.lastMessageAt) : null,
+    })),
+  };
+}
+
+export type AdminChatMessagesInput = {
+  chatId: string;
+  limit?: number;
+  offset?: number;
+};
+
+export type AdminChatMessagesResult = {
+  messages: AdminInspectedMessage[];
+  total: number;
+};
+
+/** One page of a single chat's messages, oldest→newest within the page.
+ * Returns undefined when the chat does not belong to the account. */
+export async function getUserChatMessagesForAdmin(
+  userId: number,
+  input: AdminChatMessagesInput,
+): Promise<AdminChatMessagesResult | undefined> {
+  const db = await requireDb();
+  const limit = clampPageLimit(input.limit, ADMIN_INSPECT_MESSAGES_PAGE, ADMIN_INSPECT_MESSAGES_MAX);
+  const offset = clampOffset(input.offset);
+
+  const [chat] = await db
+    .select({ id: chats.id })
+    .from(chats)
+    .innerJoin(workspaces, eq(chats.workspaceId, workspaces.id))
+    .where(and(eq(workspaces.ownerId, userId), eq(chats.id, input.chatId)))
+    .limit(1);
+  if (!chat) return undefined;
+
+  const [[totalRow], rows] = await Promise.all([
+    db.select({ value: count() }).from(chatMessages).where(eq(chatMessages.chatId, input.chatId)),
+    db
+      .select({ id: chatMessages.id, role: chatMessages.role, content: chatMessages.content, createdAt: chatMessages.createdAt })
+      .from(chatMessages)
+      .where(eq(chatMessages.chatId, input.chatId))
+      .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
+      .limit(limit)
+      .offset(offset),
+  ]);
+
+  return {
+    total: Number(totalRow?.value ?? 0),
+    messages: rows
+      .map(row => ({ ...row, createdAt: new Date(row.createdAt) }))
+      .reverse(),
+  };
+}
+
+export type AdminFileListInput = {
+  search?: string;
+  folder?: string;
+  sort?: "updated" | "name" | "size";
+  limit?: number;
+  offset?: number;
+};
+
+export type AdminFileListResult = {
+  files: AdminInspectedFile[];
+  total: number;
+  folders: string[];
+};
+
+/** Paginated, searchable, sortable file list for one account. Size and
+ * preview are computed in SQL so full content is never pulled for a list. */
+export async function getUserFilesForAdmin(
+  userId: number,
+  input: AdminFileListInput = {},
+): Promise<AdminFileListResult> {
+  const db = await requireDb();
+  const limit = clampPageLimit(input.limit, ADMIN_INSPECT_FILES_PAGE, ADMIN_INSPECT_FILES_MAX);
+  const offset = clampOffset(input.offset);
+  const term = input.search?.trim() ?? "";
+  const pattern = `%${term.replace(/[%_\\]/g, "\\$&")}%`;
+
+  const conditions = [eq(workspaces.ownerId, userId)];
+  if (input.folder && input.folder !== "all") {
+    conditions.push(
+      input.folder === "(root)"
+        ? isNull(workspaceFiles.folderId)
+        : eq(workspaceFolders.name, input.folder),
+    );
+  }
+  if (term) {
+    conditions.push(
+      or(
+        ilike(workspaceFiles.name, pattern),
+        ilike(workspaceFolders.name, pattern),
+        ilike(workspaceFiles.content, pattern),
+      )!,
+    );
+  }
+  const where = and(...conditions);
+
+  const orderBy =
+    input.sort === "name"
+      ? [asc(workspaceFiles.name), desc(workspaceFiles.id)]
+      : input.sort === "size"
+        ? [sql`coalesce(length(${workspaceFiles.content}), 0) desc`, desc(workspaceFiles.updatedAt)]
+        : [desc(workspaceFiles.updatedAt), desc(workspaceFiles.id)];
+
+  const [[totalRow], rows, folderRows] = await Promise.all([
+    db
+      .select({ value: count() })
+      .from(workspaceFiles)
+      .innerJoin(workspaces, eq(workspaceFiles.workspaceId, workspaces.id))
+      .leftJoin(workspaceFolders, eq(workspaceFiles.folderId, workspaceFolders.id))
+      .where(where),
+    db
+      .select({
+        id: workspaceFiles.id,
+        name: workspaceFiles.name,
+        folderName: workspaceFolders.name,
+        mimeType: workspaceFiles.mimeType,
+        sizeBytes: sql<number>`length(${workspaceFiles.content})`,
+        preview: sql<string>`left(${workspaceFiles.content}, ${ADMIN_INSPECT_PREVIEW_CHARS})`,
+        updatedAt: workspaceFiles.updatedAt,
+      })
+      .from(workspaceFiles)
+      .innerJoin(workspaces, eq(workspaceFiles.workspaceId, workspaces.id))
+      .leftJoin(workspaceFolders, eq(workspaceFiles.folderId, workspaceFolders.id))
+      .where(where)
+      .orderBy(...orderBy)
+      .limit(limit)
+      .offset(offset),
+    db
+      .selectDistinct({ name: workspaceFolders.name })
+      .from(workspaceFiles)
+      .innerJoin(workspaces, eq(workspaceFiles.workspaceId, workspaces.id))
+      .leftJoin(workspaceFolders, eq(workspaceFiles.folderId, workspaceFolders.id))
+      .where(eq(workspaces.ownerId, userId)),
+  ]);
+
+  const folders = folderRows
+    .map(row => row.name)
+    .filter((name): name is string => Boolean(name))
+    .sort();
+  const hasRoot = await db
+    .select({ id: workspaceFiles.id })
     .from(workspaceFiles)
     .innerJoin(workspaces, eq(workspaceFiles.workspaceId, workspaces.id))
-    .leftJoin(workspaceFolders, eq(workspaceFiles.folderId, workspaceFolders.id))
-    .where(eq(workspaces.ownerId, userId))
-    .orderBy(desc(workspaceFiles.updatedAt))
-    .limit(ADMIN_INSPECT_FILES_LIMIT);
+    .where(and(eq(workspaces.ownerId, userId), isNull(workspaceFiles.folderId)))
+    .limit(1);
+  if (hasRoot.length > 0) folders.unshift("(root)");
 
-  return rows.map(file => ({
-    ...file,
-    sizeBytes: Number(file.sizeBytes ?? 0),
-  }));
+  return {
+    total: Number(totalRow?.value ?? 0),
+    folders,
+    files: rows.map(file => ({
+      ...file,
+      sizeBytes: Number(file.sizeBytes ?? 0),
+    })),
+  };
 }
 
 /** Full content of a single file, but only when it belongs to that account's workspace. */

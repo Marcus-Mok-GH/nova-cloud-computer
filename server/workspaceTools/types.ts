@@ -40,6 +40,13 @@ export type ToolExecution = {
    */
   specialistDown?: boolean;
   /**
+   * The editor specialist paused at its time-slice deadline with work
+   * remaining (or was queued without starting). The run loop treats this
+   * like a deadline close: the segment ends out-of-budget and the durable
+   * editor row continues in later slices. The task is NOT done.
+   */
+  editorIncomplete?: boolean;
+  /**
    * The desktop screenshot a browse call took, so the run loop can hand it
    * back to the model as vision input: seeing the screen is how the agent
    * decides where to click. Absent when the tool did not capture anything, or

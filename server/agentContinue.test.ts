@@ -32,6 +32,13 @@ const spies = vi.hoisted(() => ({
     token: "bot-token",
     telegramChatId: "42",
   })),
+  hasOpenEditorProcessForChat: vi.fn(async () => false),
+  getAgentRunById: vi.fn(async () => undefined as unknown),
+  getChatForUser: vi.fn(async () => ({ id: "3", workspaceId: 41 })),
+  registerRunningProcess: vi.fn(async () => ({ id: 901 })),
+  heartbeatRunningProcesses: vi.fn(async () => undefined),
+  finishRunningProcess: vi.fn(async () => undefined),
+  checkpointRunningProcess: vi.fn(async () => undefined),
   runWorkspaceAgent: vi.fn(async () => ({
     message: { content: "It's a corgi!" },
     actions: [],
@@ -71,6 +78,13 @@ vi.mock("./db", () => ({
   finishAgentRunForUser: spies.finishAgentRunForUser,
   holdAgentRunForContinue: spies.holdAgentRunForContinue,
   claimAgentRunContinuation: spies.claimAgentRunContinuation,
+  hasOpenEditorProcessForChat: spies.hasOpenEditorProcessForChat,
+  getAgentRunById: spies.getAgentRunById,
+  getChatForUser: spies.getChatForUser,
+  registerRunningProcess: spies.registerRunningProcess,
+  heartbeatRunningProcesses: spies.heartbeatRunningProcesses,
+  finishRunningProcess: spies.finishRunningProcess,
+  checkpointRunningProcess: spies.checkpointRunningProcess,
 }));
 
 vi.mock("./workspace/workspaceAgent", () => ({
@@ -183,6 +197,8 @@ describe("Agent continuation endpoint", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    spies.hasOpenEditorProcessForChat.mockResolvedValue(false);
+    spies.getAgentRunById.mockResolvedValue(undefined);
     spies.claimAgentRunContinuation.mockResolvedValue({
       runId: 501,
       segment: 1,
@@ -237,6 +253,20 @@ describe("Agent continuation endpoint", () => {
     const response = await signedPost(baseUrl, { runId: 501, segment: 0 });
     expect(response.status).toBe(409);
     expect(spies.claimAgentRunContinuation).toHaveBeenCalledWith(501, 0);
+  });
+
+  it("refuses the claim while an editor task owns the chat, leaving the segment awaiting_continue", async () => {
+    // A continuation must never start beside a running (or slice-paused)
+    // editor task on the same workspace. The claim is refused BEFORE the
+    // atomic claim, so the run row stays awaiting_continue and the sweep
+    // re-dispatches this segment once the editor row closes.
+    spies.getAgentRunById.mockResolvedValue({ id: 501, chatId: "3" });
+    spies.hasOpenEditorProcessForChat.mockResolvedValue(true);
+    const response = await signedPost(baseUrl, { runId: 501, segment: 0 });
+    expect(response.status).toBe(409);
+    const body = await response.json();
+    expect(body.error).toBe("editor-running");
+    expect(spies.claimAgentRunContinuation).not.toHaveBeenCalled();
   });
 
   it("claims the segment, acks, and runs the continuation through the same runner", async () => {
@@ -354,6 +384,9 @@ describe("Segment chaining inside the runner", () => {
     });
     spies.listChatsForUser.mockResolvedValue([{ id: 3 }]);
     spies.holdAgentRunForContinue.mockResolvedValue({ id: 501, segment: 0 });
+    spies.hasOpenEditorProcessForChat.mockResolvedValue(false);
+    spies.getChatForUser.mockResolvedValue({ id: "3", workspaceId: 41 });
+    spies.registerRunningProcess.mockResolvedValue({ id: 901 });
   });
 
   const postUpdate = (body: unknown) =>
@@ -815,6 +848,140 @@ describe("Segment chaining inside the runner", () => {
       602,
       "completed"
     );
+  });
+
+  it("defers the continuation while an editor task owns the chat, leaving the segment row open", async () => {
+    // The segment ended out-of-budget because the editor paused at its
+    // slice deadline (checkpointed, resumable). Scheduling the next
+    // segment now would run two agents on the same workspace in parallel,
+    // so the runner holds the run, skips the self-call, and detaches the
+    // segment's durable process row: the recovery sweep chains the
+    // continuation once the editor row closes.
+    spies.startAgentRunForUser.mockResolvedValue({ id: 605, segment: 0 });
+    spies.runWorkspaceAgent.mockResolvedValueOnce({
+      message: { content: "The specialist is still building." },
+      actions: [],
+      outOfBudget: true,
+    });
+    spies.hasOpenEditorProcessForChat.mockResolvedValueOnce(true);
+    const result = await executeWebAgentRun({
+      ownerId: 7,
+      chatId: 3,
+      content: "build me a site",
+      requestStartedAtMs: Date.now(),
+    });
+    expect(result.runId).toBe(605);
+    expect(result.outOfBudget).toBe(true);
+    // Held, but no continuation self-call while the editor owns the chat.
+    expect(spies.holdAgentRunForContinue).toHaveBeenCalledWith(7, 605);
+    expect(continuationFetches).toHaveLength(0);
+    // The run did not close: it waits awaiting_continue for the sweep.
+    expect(
+      spies.finishAgentRunForUser.mock.calls.some(
+        call => call[1] === 605 && call[2] === "completed"
+      )
+    ).toBe(false);
+    expect(
+      spies.appendChatMessageForUser.mock.calls.some(call =>
+        String(call[1]?.content ?? "").includes(CONTINUATION_SCHEDULE_FAILED_MESSAGE)
+      )
+    ).toBe(false);
+    // The segment's durable process row was registered and DETACHED (left
+    // running), not finished - that open row is what lets the sweep chain
+    // the continuation after the editor completes.
+    expect(spies.registerRunningProcess).toHaveBeenCalled();
+    // No finish call for the segment row, whatever its argument shape:
+    // the handle forwards ("completed", undefined), which neither
+    // expect.anything() nor a two-argument matcher would catch.
+    expect(
+      spies.finishRunningProcess.mock.calls.filter(call => call[0] === 901)
+    ).toHaveLength(0);
+  });
+
+  it("defers on an editor-lookup failure instead of scheduling into a terminal refusal", async () => {
+    // The runner's ownership lookup throws (transient DB error). With a
+    // durable parent row registered, the safe move is to defer untouched:
+    // scheduling anyway would hit the endpoint's editor-running refusal on
+    // every retry and close the run for what is only an intentional
+    // deferral.
+    spies.startAgentRunForUser.mockResolvedValue({ id: 606, segment: 0 });
+    spies.runWorkspaceAgent.mockResolvedValueOnce({
+      message: { content: "The specialist is still building." },
+      actions: [],
+      outOfBudget: true,
+    });
+    spies.hasOpenEditorProcessForChat.mockRejectedValueOnce(
+      new Error("db blip")
+    );
+    const result = await executeWebAgentRun({
+      ownerId: 7,
+      chatId: 3,
+      content: "build me a site",
+      requestStartedAtMs: Date.now(),
+    });
+    expect(result.runId).toBe(606);
+    expect(continuationFetches).toHaveLength(0);
+    expect(spies.holdAgentRunForContinue).toHaveBeenCalledWith(7, 606);
+    expect(
+      spies.finishAgentRunForUser.mock.calls.some(
+        call => call[1] === 606 && call[2] === "completed"
+      )
+    ).toBe(false);
+    expect(
+      spies.finishRunningProcess.mock.calls.filter(call => call[0] === 901)
+    ).toHaveLength(0);
+  });
+
+  it("treats an endpoint editor-running refusal as a deferral, detaching instead of closing", async () => {
+    // The runner's own lookup sees no editor (one opened just after), but
+    // the continuation endpoint refuses the claim. That refusal is a
+    // deferral, not a scheduling failure: the run stays held with its
+    // process row detached for the sweep, instead of closing completed
+    // after pointless retries.
+    spies.startAgentRunForUser.mockResolvedValue({ id: 607, segment: 0 });
+    spies.runWorkspaceAgent.mockResolvedValueOnce({
+      message: { content: "The specialist is still building." },
+      actions: [],
+      outOfBudget: true,
+    });
+    const previousFetch = globalThis.fetch;
+    let attempts = 0;
+    globalThis.fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (String(url).includes("/api/agent/continue")) {
+        attempts += 1;
+        return new Response(JSON.stringify({ error: "editor-running" }), {
+          status: 409,
+        });
+      }
+      return realFetch(url as string, init as RequestInit);
+    }) as unknown as typeof fetch;
+    try {
+      const result = await executeWebAgentRun({
+        ownerId: 7,
+        chatId: 3,
+        content: "build me a site",
+        requestStartedAtMs: Date.now(),
+      });
+      expect(result.runId).toBe(607);
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+    // Exactly one attempt: an editor-running refusal is not retried.
+    expect(attempts).toBe(1);
+    expect(spies.holdAgentRunForContinue).toHaveBeenCalledWith(7, 607);
+    expect(
+      spies.finishAgentRunForUser.mock.calls.some(
+        call => call[1] === 607 && call[2] === "completed"
+      )
+    ).toBe(false);
+    expect(
+      spies.appendChatMessageForUser.mock.calls.some(call =>
+        String(call[1]?.content ?? "").includes(CONTINUATION_SCHEDULE_FAILED_MESSAGE)
+      )
+    ).toBe(false);
+    expect(
+      spies.finishRunningProcess.mock.calls.filter(call => call[0] === 901)
+    ).toHaveLength(0);
   });
 
   it("closes a web run completed and tells the chat to resume manually when scheduling fails", async () => {

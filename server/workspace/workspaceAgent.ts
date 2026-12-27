@@ -177,8 +177,14 @@ const DEADLINE_CLOSE_MODEL_CAP_MS = 8_000;
  */
 /** Sub-agent calls (research, thinker) run longer than an ordinary tool. */
 const MIN_SUBAGENT_BUDGET_MS = 90_000;
-/** The coding specialist works autonomously and is the longest call Nova makes. */
-const MIN_EDITOR_BUDGET_MS = 210_000;
+/**
+ * The coding specialist works in durable time slices, so it no longer needs
+ * most of a segment to finish: it only needs enough time to wake the
+ * sandbox, register its durable process row, and checkpoint a paused slice.
+ * The old 210s floor made late delegation impossible (the specialist was
+ * skipped outright whenever the main agent spent >75s before calling it).
+ */
+const MIN_EDITOR_BUDGET_MS = 30_000;
 
 /**
  * Reserve a long sub-agent call must have before it may start; ordinary tools
@@ -2044,6 +2050,18 @@ ${
             coderNudgePending = true;
             coderNudgeFile = execution.action.name;
           }
+        }
+        // The editor specialist paused at its slice deadline with work
+        // remaining (its checkpoint is durable and the next slice resumes
+        // automatically). Close this segment out-of-budget like a deadline
+        // interrupt - the continuation defers to the open editor row - and
+        // never let a later call in this round start side effects on a
+        // workspace the specialist is about to keep editing.
+        if (execution.editorIncomplete) {
+          reply = await composeDeadlineClose(call.name, true);
+          streamedReplyChars = 0;
+          closedByDeadline = true;
+          break;
         }
       }
       // end_turn breaks the call loop above, so a follow_up call the model

@@ -9,11 +9,13 @@ import { sleep } from "@shared/timing";
 import {
   runAutonomousCoderTask,
   runCoderTask,
+  type CoderCheckpoint,
   type CoderOutcome,
   type CoderToolActivity,
 } from "../coder";
 import { NimConfigError } from "../nim";
 import { syncAgentSandbox } from "../sandboxWorkspace";
+import { persistWorkspaceTextFile } from "../workspace/workspaceSync";
 import { trackRunningProcess } from "../runningProcesses";
 import { recordSpecialistAcceptance } from "../workspace/workspaceAgentTypes";
 import { createProgressNudge } from "./progress";
@@ -73,6 +75,27 @@ export async function toolAcceptOwnCoding(
   };
 }
 
+/**
+ * Reserve at the end of the parent segment for checkpointing the editor
+ * slice, syncing its files back, and persisting the segment's closing
+ * reply. The editor slice stops itself this much before the segment
+ * deadline (its own checks), so the parent's deadline race is a backstop
+ * that should never fire - and even if sync overruns, the checkpoint is
+ * already durable before the sync starts.
+ */
+const EDITOR_SLICE_CLOSE_RESERVE_MS = 30_000;
+
+/**
+ * Minimum segment time the NON-resumable single-shot shape (no live
+ * sandbox) needs before it may start. That shape is one model request whose
+ * result dies with this invocation — it cannot pause, checkpoint or resume
+ * — so starting it late would lose the finished code when the segment ends
+ * (and the continuation would proceed without it). Below this floor the
+ * call defers to the next segment, which starts it fresh with a full
+ * budget.
+ */
+const SINGLE_SHOT_MIN_REMAINING_MS = 120_000;
+
 export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
   const {
     args,
@@ -84,6 +107,7 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
     sandbox,
     onProgress,
     onSubToolActivity,
+    deadlineAtMs,
   } = ctx;
   const task = str(args.task).trim();
   if (!task) return { ok: false, result: "A coding task is required." };
@@ -95,16 +119,31 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
   // work in a fresh invocation - the sub-agent keeps running on its own instead of the main agent having to recall
   // it. Only the autonomous (sandbox) shape is resumable; the single-shot call is one bounded request whose result
   // dies with this invocation by design.
-  const process =
-    sandbox && chatId
-      ? await trackRunningProcess({
-          workspaceId: computer.workspace.id,
-          chatId,
-          kind: "editor",
-          payload: { task, context, language },
-        }).catch(() => undefined)
-      : undefined;
+  const registerEditorProcess = (forChatId: string) =>
+    trackRunningProcess({
+      workspaceId: computer.workspace.id,
+      chatId: forChatId,
+      kind: "editor",
+      payload: { task, context, language },
+    }).catch(() => undefined);
+  let process =
+    sandbox && chatId ? await registerEditorProcess(chatId) : undefined;
+  // One immediate retry: a transient ledger hiccup must not silently turn a
+  // later slice pause into a false "resumable" promise — the pause branches
+  // below require the durable row and fail honestly without it.
+  if (sandbox && chatId && !process)
+    process = await registerEditorProcess(chatId);
   let processStatus: "completed" | "failed" = "completed";
+  // True when the specialist paused at its slice deadline with work
+  // remaining: the durable row stays open (detached, not finished) so the
+  // sweep resumes the next slice from the stored checkpoint.
+  let keepProcessOpen = false;
+  // This slice's deadline: the parent segment's deadline minus the close
+  // reserve. Undefined when the run carries no deadline (tests/direct calls).
+  const sliceDeadlineAtMs =
+    deadlineAtMs !== undefined
+      ? deadlineAtMs - EDITOR_SLICE_CLOSE_RESERVE_MS
+      : undefined;
   // One coding task, two possible shapes: with a live sandbox the
   // specialist works autonomously (it lists, reads and writes workspace
   // files and runs commands itself, and its writes sync back into the
@@ -140,6 +179,34 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
           context,
           language,
           sandbox,
+          ...(sliceDeadlineAtMs !== undefined
+            ? { deadlineAtMs: sliceDeadlineAtMs }
+            : {}),
+          // Every completed tool batch checkpoints durably, so even a
+          // platform kill mid-slice resumes from the last batch instead of
+          // restarting the task.
+          ...(process
+            ? {
+                onCheckpoint: (checkpoint: CoderCheckpoint) =>
+                  process.checkpoint(
+                    { editorCheckpoint: checkpoint },
+                    { resetAttempts: true }
+                  ),
+              }
+            : {}),
+          // Write-through: each specialist write lands in the durable store
+          // as it happens, so the main agent (which reads that store) sees
+          // the editor's files immediately - not only after the batch sync.
+          onFileWrite: async (path, content) => {
+            await persistWorkspaceTextFile(ownerId, path, content);
+          },
+          // Files a command created/modified exist only in the sandbox;
+          // sync them before the batch's checkpoint records the command as
+          // done, so a kill + sandbox expiry cannot resurrect a
+          // conversation that claims effects the restore does not have.
+          onCommandsSettled: async () => {
+            await syncAgentSandbox(ownerId, computer.workspace.id, sandbox);
+          },
           onProgress: note,
           // The specialist's own tool calls stream out as real activity
           // rows, namespaced under this editor call's id so they can
@@ -160,11 +227,88 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
               }
             : {}),
         })
-      : runCoderTask(task, context, language).then(result => ({
+      : runCoderTask(
+          task,
+          context,
+          language,
+          deadlineAtMs !== undefined ? { deadlineAtMs } : undefined
+        ).then(result => ({
           kind: "single",
           ...result,
         }));
+  // Shared deferral result for the single-shot shape (the pre-check below
+  // and the deadline-abort conversion in the catch): the work has not
+  // started, so nothing is lost — the next segment simply runs it fresh.
+  const singleShotDeferral = (): ToolExecution => ({
+    ok: true,
+    editorIncomplete: true,
+    result:
+      `The coding specialist has not started: without a live sandbox it runs as one single request, and this segment has too little time left for that request to finish safely. ` +
+      `The task "${task.slice(0, 200)}" was NOT started and runs at the start of the next segment automatically with a full time budget - do not claim the coding work is done and do not write the code yourself.`,
+    detail:
+      "Deferred to the next segment (single-shot specialist needs more time).",
+    action: {
+      kind: "tool",
+      name: `editor: ${task.slice(0, 45)}`,
+      operation: "completed",
+    },
+  });
   try {
+    // Single-shot shape (no sandbox) cannot pause or resume: starting it
+    // with too little segment time left would lose its result mid-request.
+    // Defer instead. No durable row exists for this shape, so nothing waits
+    // on it — the continuation schedules immediately and the next segment
+    // starts the delegation fresh.
+    if (
+      !sandbox &&
+      deadlineAtMs !== undefined &&
+      deadlineAtMs - Date.now() < SINGLE_SHOT_MIN_REMAINING_MS
+    ) {
+      return singleShotDeferral();
+    }
+    // No slice time left in this segment: register-only pause. The durable
+    // row above already holds the task; the sweep starts the first slice
+    // in a fresh invocation with a full budget. (This replaces the old
+    // behaviour of skipping the editor entirely when it was called late.)
+    if (
+      sandbox &&
+      sliceDeadlineAtMs !== undefined &&
+      sliceDeadlineAtMs <= Date.now()
+    ) {
+      // Without the durable row there is nowhere the task is recorded, so
+      // a "queued, resumes automatically" promise would be false. Fail
+      // honestly instead: this segment simply continues without the
+      // specialist having started anything.
+      if (!process) {
+        return {
+          ok: false,
+          result:
+            `The coding specialist could not be recorded for automatic resumption (its durable registration failed), so the task "${task.slice(0, 200)}" was NOT queued and has not started. ` +
+            `Tell the user the coding work could not be set up in this segment, and ask whether to delegate it again shortly. Do not claim the work is done.`,
+          detail: "Editor registration failed; task not queued.",
+          action: {
+            kind: "tool",
+            name: `editor: ${task.slice(0, 45)}`,
+            operation: "failed",
+          },
+        };
+      }
+      keepProcessOpen = true;
+      return {
+        ok: true,
+        editorIncomplete: true,
+        result:
+          `The coding specialist has not started yet: this segment's time ran out before its slice could begin. ` +
+          `The task "${task.slice(0, 200)}" is recorded and the specialist will start automatically in a fresh slice - ` +
+          `do not claim the coding work is done and do not write the code yourself.`,
+        detail: "Queued for the coding specialist's next slice.",
+        action: {
+          kind: "tool",
+          name: `editor: ${task.slice(0, 45)}`,
+          operation: "completed",
+        },
+      };
+    }
     let outcome: CoderOutcome;
     try {
       outcome = await runSpecialist();
@@ -190,6 +334,62 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
         ok: true,
         result: outcome.code,
         detail: outcome.code.slice(0, 16000),
+        action: {
+          kind: "tool",
+          name: `editor: ${task.slice(0, 45)}`,
+          operation: "completed",
+        },
+      };
+    }
+    if (outcome.kind === "autonomous" && outcome.incomplete) {
+      // Slice paused with work remaining. Checkpoint FIRST (durable before
+      // anything else can overrun), then sync the sandbox backstop, and
+      // keep the process row open for the next slice. The parent segment
+      // closes out-of-budget on this result (see editorIncomplete in the
+      // run loop) and its continuation defers to this editor row.
+      keepProcessOpen = true;
+      if (outcome.checkpoint) {
+        await process
+          ?.checkpoint(
+            { editorCheckpoint: outcome.checkpoint },
+            { resetAttempts: true }
+          )
+          .catch(() => {});
+      }
+      await syncAgentSandbox(ownerId, computer.workspace.id, sandbox);
+      const pausedFileList =
+        outcome.writtenPaths.length > 0
+          ? outcome.writtenPaths.join(", ")
+          : "(none yet)";
+      // Without the durable row the paused conversation was not recorded
+      // anywhere, so there is nothing to resume from. The files written so
+      // far are synced (above), but the task state is lost — report that
+      // honestly instead of promising an automatic continuation that will
+      // never happen. (The segment then continues normally; no editor row
+      // exists for a continuation to defer to.)
+      if (!process) {
+        return {
+          ok: false,
+          result:
+            `The coding specialist paused before finishing (${outcome.summary}) and the files it wrote so far were synced into the workspace. ` +
+            `However, its task state could not be saved for automatic resumption, so the remaining work will NOT continue on its own. ` +
+            `Tell the user plainly that the coding task stopped part-way (files written so far: ${pausedFileList}), and ask whether to delegate the remaining work again as a fresh task. Do not present the partial work as complete.`,
+          detail: `${outcome.summary}\n\nFiles written so far: ${pausedFileList}`,
+          action: {
+            kind: "tool",
+            name: `editor: ${task.slice(0, 45)}`,
+            operation: "failed",
+          },
+        };
+      }
+      return {
+        ok: true,
+        editorIncomplete: true,
+        result:
+          `The coding specialist paused at its time slice before finishing. ${outcome.summary}\n\n` +
+          `Files written so far: ${pausedFileList}. The task continues automatically in the next slice from the checkpointed conversation - ` +
+          `do NOT present this as completed work and do not write the remaining code yourself.`,
+        detail: `${outcome.summary}\n\nFiles written so far: ${pausedFileList}`,
         action: {
           kind: "tool",
           name: `editor: ${task.slice(0, 45)}`,
@@ -226,6 +426,17 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
       },
     };
   } catch (error) {
+    // The single-shot shape was cut off by this segment's deadline: the
+    // work never started, so this is a deferral to the next segment, not a
+    // specialist failure. (The request itself is deadline-bounded, so
+    // nothing outlives the segment either.)
+    if (
+      !sandbox &&
+      deadlineAtMs !== undefined &&
+      Date.now() >= deadlineAtMs - 1_000
+    ) {
+      return singleShotDeferral();
+    }
     // The task failed inside this invocation: the durable row closes with it - only a KILLED invocation leaves
     // its row behind for the reaper.
     processStatus = "failed";
@@ -250,8 +461,14 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
     };
   } finally {
     nudge.stop();
-    // Close the durable row for this task; a killed invocation never reaches this line, which is exactly how its
-    // row becomes resumable.
-    await process?.finish(processStatus);
+    if (keepProcessOpen) {
+      // Paused slice: stop the beacon but leave the row running with its
+      // checkpoint - the sweep resumes the next slice in a fresh invocation.
+      process?.detach();
+    } else {
+      // Close the durable row for this task; a killed invocation never reaches this line, which is exactly how its
+      // row becomes resumable.
+      await process?.finish(processStatus);
+    }
   }
 }

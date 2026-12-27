@@ -337,7 +337,15 @@ export async function executeSubagentToolCall(
   name: string,
   rawArguments: string,
   writtenPaths: Set<string>,
-  remainingMs = COMMAND_TIMEOUT_MS
+  remainingMs = COMMAND_TIMEOUT_MS,
+  /**
+   * Optional write-through hook: invoked with (path, content) after a
+   * write_file lands in the sandbox, so the caller can persist the same
+   * bytes to the durable store immediately instead of waiting for the
+   * end-of-slice batch sync. Failures are logged by the hook's owner and
+   * never fail the tool call (the batch sync remains the backstop).
+   */
+  onWriteFile?: (path: string, content: string) => Promise<void> | void
 ): Promise<{ ok: boolean; result: string }> {
   let args: Record<string, unknown> = {};
   try {
@@ -404,6 +412,16 @@ export async function executeSubagentToolCall(
           result: `Could not write ${path}: ${mirrored.error}`,
         };
       writtenPaths.add(path);
+      if (onWriteFile) {
+        try {
+          await onWriteFile(path, content);
+        } catch (error) {
+          console.error(
+            `[Subagent] write-through persist failed for ${path}:`,
+            error instanceof Error ? error.message : error
+          );
+        }
+      }
       return {
         ok: true,
         result: `Wrote ${path} (${content.length} characters).`,

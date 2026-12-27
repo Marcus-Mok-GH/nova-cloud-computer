@@ -90,6 +90,12 @@ const renameChat = vi.fn(
     _defaults: string[]
   ) => ({ id: 3, title })
 );
+// The durable running-process ledger the editor registers its task in; a
+// registered row (id 77) lets tests observe checkpoint/detach behavior.
+const registerRunningProcess = vi.fn(async () => ({ id: 77 }));
+const heartbeatRunningProcesses = vi.fn(async () => undefined);
+const finishRunningProcess = vi.fn(async () => undefined);
+const checkpointRunningProcess = vi.fn(async () => undefined);
 
 const getActiveCustomModelForUser = vi.fn(async () => null);
 vi.mock("./db", () => ({
@@ -107,6 +113,10 @@ vi.mock("./db", () => ({
   getChatForUser: chat,
   listChatMessagesForUser: chatMessages,
   renameChatIfDefaultForUser: renameChat,
+  registerRunningProcess,
+  heartbeatRunningProcesses,
+  finishRunningProcess,
+  checkpointRunningProcess,
   // The personal/team agent paths read their approval state straight from the
   // connection rather than through the layer above it; no database in a test
   // means "approvals: unavailable right now", which is a real state the prompt
@@ -1735,7 +1745,8 @@ describe("Nova tool-calling workspace agent", () => {
     expect(runCoderTaskMock).toHaveBeenCalledWith(
       "write an add function",
       undefined,
-      "Python"
+      "Python",
+      expect.objectContaining({ deadlineAtMs: expect.any(Number) })
     );
     // Its code was fed back to the model as the tool result.
     const secondCallMessages = chatWithAiGateway.mock.calls[1][1];
@@ -1758,10 +1769,12 @@ describe("Nova tool-calling workspace agent", () => {
     expect(result.message.content).toBe("Added calc.py with an add function.");
   });
 
-  it("does not start the coding specialist when this segment cannot give it enough time", async () => {
-    // Starting the editor with a minute left only gets it interrupted
-    // mid-flight, and the next segment restarts the same task from scratch.
-    // Defer instead: close out of budget so the next segment begins it fresh.
+  it("does not start the coding specialist when this segment cannot even hand off", async () => {
+    // The specialist now works in durable slices, so it no longer needs
+    // most of a segment to finish - but the handoff itself (waking the
+    // sandbox, registering the durable task) still needs roughly 30s.
+    // Below that, defer: close out of budget so the next segment begins
+    // the task instead of starting something this segment cannot hold.
     runCoderTaskMock.mockReset();
     runAutonomousCoderTaskMock.mockReset();
     chatWithAiGateway.mockResolvedValueOnce(
@@ -1779,7 +1792,37 @@ describe("Nova tool-calling workspace agent", () => {
       text: "Starting the coding work now - it continues automatically.",
     });
     const result = await runWorkspaceAgent(1, 3, "build my game", {
-      deadlineAtMs: Date.now() + 60_000,
+      deadlineAtMs: Date.now() + 20_000,
+      continuationPlanned: true,
+    });
+    expect(runCoderTaskMock).not.toHaveBeenCalled();
+    expect(runAutonomousCoderTaskMock).not.toHaveBeenCalled();
+    expect(result.outOfBudget).toBe(true);
+  });
+
+  it("defers the single-shot specialist (no sandbox) when the segment has too little time for it", async () => {
+    // Without a live sandbox the editor runs as one non-resumable request.
+    // Starting it with 90s left (enough to pass the hand-off gate, not
+    // enough for the request to finish safely) would lose its result when
+    // the segment ends; it must defer to the next segment instead.
+    runCoderTaskMock.mockReset();
+    runAutonomousCoderTaskMock.mockReset();
+    chatWithAiGateway.mockResolvedValueOnce(
+      chatResult({
+        toolCalls: [
+          {
+            id: "call-editor-single",
+            name: "editor",
+            arguments: JSON.stringify({ task: "build the game" }),
+          },
+        ],
+      })
+    );
+    completeWithAiGateway.mockResolvedValueOnce({
+      text: "Starting the coding work now - it continues automatically.",
+    });
+    const result = await runWorkspaceAgent(1, 3, "build my game", {
+      deadlineAtMs: Date.now() + 90_000,
       continuationPlanned: true,
     });
     expect(runCoderTaskMock).not.toHaveBeenCalled();
@@ -2250,7 +2293,8 @@ describe("Nova tool-calling workspace agent", () => {
     expect(runCoderTaskMock).toHaveBeenCalledWith(
       "write app.js properly",
       undefined,
-      undefined
+      undefined,
+      expect.objectContaining({ deadlineAtMs: expect.any(Number) })
     );
     expect(result.message.content).toBe(
       "Rewrote app.js with the coding specialist."
@@ -2379,7 +2423,8 @@ describe("Nova tool-calling workspace agent", () => {
     expect(runCoderTaskMock).toHaveBeenCalledWith(
       "review app.js",
       undefined,
-      undefined
+      undefined,
+      expect.objectContaining({ deadlineAtMs: expect.any(Number) })
     );
     expect(result.message.content).toBe(
       "Written and reviewed with the specialist."
@@ -2774,6 +2819,149 @@ describe("Nova tool-calling workspace agent", () => {
       expect(result.message.content).toBe(
         "Done - the game is in your workspace."
       );
+    });
+
+    it("closes the segment out of budget when the editor pauses at its slice deadline, leaving its row open", async () => {
+      const sandbox = fakeSandbox();
+      enableSandbox(sandbox);
+      const pausedCheckpoint = {
+        messages: [{ role: "user", content: "build a game" }],
+        writtenPaths: ["index.html"],
+        commandsRun: 1,
+        roundsRun: 2,
+        sliceCount: 1,
+      };
+      runAutonomousCoderTaskMock.mockReset().mockResolvedValueOnce({
+        kind: "autonomous",
+        summary:
+          "The coding specialist paused (its time slice ended) after 2 round(s).",
+        writtenPaths: ["index.html"],
+        commandsRun: 1,
+        rounds: 2,
+        model: "moonshotai/kimi-k3",
+        incomplete: true,
+        checkpoint: pausedCheckpoint,
+      });
+      runCoderTaskMock.mockReset();
+      const segmentDeadlineAtMs = Date.now() + 180_000;
+      chatWithAiGateway
+        .mockReset()
+        .mockResolvedValueOnce(
+          chatResult({
+            toolCalls: [
+              {
+                id: "call-code",
+                name: "editor",
+                arguments: JSON.stringify({ task: "build a game" }),
+              },
+            ],
+          })
+        )
+        .mockResolvedValue(
+          chatResult({ text: "should never be asked" })
+        );
+      completeWithAiGateway.mockResolvedValueOnce({
+        text: "The game is still being built - the specialist continues automatically.",
+      });
+      const result = await runWorkspaceAgent(1, 3, "build me a game", {
+        deadlineAtMs: segmentDeadlineAtMs,
+        continuationPlanned: true,
+      });
+
+      // The segment closed out-of-budget with the deadline-close status...
+      expect(result.outOfBudget).toBe(true);
+      expect(result.message.content).toContain(
+        "still being built"
+      );
+      // ...without another model round that could present the paused,
+      // partial work as finished.
+      expect(chatWithAiGateway).toHaveBeenCalledTimes(1);
+      // The slice ran against its own deadline: the segment deadline minus
+      // the close reserve.
+      expect(runAutonomousCoderTaskMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          task: "build a game",
+          deadlineAtMs: segmentDeadlineAtMs - 30_000,
+        })
+      );
+      // The pause checkpointed durably and the editor row stayed OPEN
+      // (detached, not finished) so the sweep resumes the next slice.
+      expect(checkpointRunningProcess).toHaveBeenCalledWith(
+        77,
+        { editorCheckpoint: pausedCheckpoint },
+        { resetAttempts: true }
+      );
+      // No finish call for the editor row, whatever its argument shape:
+      // the handle forwards ("completed", undefined), which neither
+      // expect.anything() nor a two-argument matcher would catch.
+      expect(
+        finishRunningProcess.mock.calls.filter(call => call[0] === 77)
+      ).toHaveLength(0);
+      // The sandbox writes synced back before the pause returned.
+      expect(persistE2BWorkspace).toHaveBeenCalledWith(1, sandbox);
+    });
+
+    it("reports a slice pause as an honest failure when the task could not be recorded durably", async () => {
+      const sandbox = fakeSandbox();
+      enableSandbox(sandbox);
+      // Registration fails twice (initial attempt + the one retry): there
+      // is no durable row to resume from.
+      registerRunningProcess
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined);
+      runAutonomousCoderTaskMock.mockReset().mockResolvedValueOnce({
+        kind: "autonomous",
+        summary: "Paused mid-task.",
+        writtenPaths: ["index.html"],
+        commandsRun: 1,
+        rounds: 2,
+        model: "moonshotai/kimi-k3",
+        incomplete: true,
+        checkpoint: {
+          messages: [{ role: "user", content: "build a game" }],
+          writtenPaths: ["index.html"],
+          commandsRun: 1,
+          roundsRun: 2,
+          sliceCount: 1,
+        },
+      });
+      runCoderTaskMock.mockReset();
+      chatWithAiGateway
+        .mockReset()
+        .mockImplementation(endTurnEchoOnNudge)
+        .mockResolvedValueOnce(
+          chatResult({
+            toolCalls: [
+              {
+                id: "call-code",
+                name: "editor",
+                arguments: JSON.stringify({ task: "build a game" }),
+              },
+            ],
+          })
+        )
+        .mockResolvedValueOnce(
+          chatResult({ text: "Understood - the coding task stopped part-way." })
+        );
+      const result = await runWorkspaceAgent(1, 3, "build me a game", {
+        deadlineAtMs: Date.now() + 180_000,
+        continuationPlanned: true,
+      });
+      // Registration was attempted twice (initial + retry)...
+      expect(registerRunningProcess).toHaveBeenCalledTimes(2);
+      // ...and with no durable row there is no resumable-pause promise: the
+      // model hears an honest failure and the segment does NOT close
+      // out-of-budget (no continuation defers to a nonexistent row).
+      expect(result.outOfBudget).toBe(false);
+      expect(result.message.content).toBe(
+        "Understood - the coding task stopped part-way."
+      );
+      expect(checkpointRunningProcess).not.toHaveBeenCalled();
+      const toolResult = lastToolResult(
+        chatWithAiGateway.mock.calls[1][1]
+      )!;
+      expect(toolResult.content).toContain("will NOT continue on its own");
+      expect(toolResult.content).toContain("index.html");
     });
 
     it("cites the page a browse call opened at the bottom of the reply", async () => {

@@ -87,6 +87,27 @@ function sitePath(segments: string[]): string {
   return `/${segments.map(encodeURIComponent).join("/")}`;
 }
 
+/**
+ * Files that must never be published as static site content. The workspace
+ * legitimately holds dotfiles like `.env` (workspace sync admits them for
+ * local work), but a deployment serves every file to anyone over HTTPS —
+ * so credential-bearing names are excluded at this publishing boundary:
+ * env files (except the conventional inert `.example`/`.sample`/
+ * `.template` variants), private key material, and token-bearing rc files.
+ */
+export function isSecretDeployFileName(baseName: string): boolean {
+  const name = baseName.trim().toLowerCase();
+  if (/^\.env(?:\.(?!example$|sample$|template$).+)?$/.test(name)) return true;
+  if (name === ".npmrc" || name === ".netrc") return true;
+  if (name.endsWith(".pem") || name.endsWith(".key")) return true;
+  return (
+    name === "id_rsa" ||
+    name === "id_ed25519" ||
+    name === "id_ecdsa" ||
+    name === "id_dsa"
+  );
+}
+
 /** Normalizes a chosen deploy directory to decoded segments, e.g. "my-app/src" -> ["my-app", "src"]. "" is the workspace root. */
 function directorySegments(directory: string | null | undefined): string[] {
   if (!directory) return [];
@@ -167,14 +188,28 @@ export async function deployWorkspaceSite(
   const dirSegments = directorySegments(directory);
   const segments = buildFileSegments(folders as FolderRow[], files as FileRow[]);
   const selected: Array<{ file: FileRow; siteSegments: string[] }> = [];
+  const skippedSecrets: string[] = [];
   segments.forEach((fileSegments, fileId) => {
     if (!insideDirectory(fileSegments, dirSegments)) return;
+    const siteSegments = fileSegments.slice(dirSegments.length);
+    // Secret files stay in the workspace but never publish (see
+    // isSecretDeployFileName): a static deployment would serve them
+    // verbatim to anyone who asks.
+    if (isSecretDeployFileName(siteSegments[siteSegments.length - 1] ?? "")) {
+      skippedSecrets.push(sitePath(siteSegments));
+      return;
+    }
     selected.push({
       file: files.find(file => file.id === fileId)!,
       // Re-root: paths inside the chosen directory become the site's paths.
-      siteSegments: fileSegments.slice(dirSegments.length),
+      siteSegments,
     });
   });
+  if (skippedSecrets.length > 0) {
+    console.warn(
+      `[Deploy] excluded ${skippedSecrets.length} secret file(s) from publication: ${skippedSecrets.join(", ")}`
+    );
+  }
   const dirLabel = dirSegments.length === 0 ? "the workspace root" : `/${dirSegments.join("/")}`;
   if (selected.length === 0) {
     return {

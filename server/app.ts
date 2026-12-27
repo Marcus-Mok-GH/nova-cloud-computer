@@ -15,7 +15,7 @@ import { buildScheduleCron, deriveScheduleForm, withWallClockSchedule, type Auto
 import { dispatchDueAutomations } from "./scheduler";
 import { isValidCron, isValidTimezone } from "./cron";
 import { automationPlannerRouter } from "./automationPlannerRoute";
-import { findWorkspaceOwnerByTelegramLinkCode, findWorkspaceOwnerByTelegramToken, getTelegramCredentialsForUser, deleteChatForUser, listChatsForUser, listMessagelessChatsForUser, updateTelegramChatForUser, createChatForUser, createWorkspaceFileForUser, isUserBanned, cancelActiveAgentVmRunsForUser, requestAgentStopForUser, claimTelegramUpdate, claimAgentRunContinuation, claimRunningProcess, enqueueInferenceQueueItem, getInferenceQueuePosition, cancelWaitingInferenceQueueItemsForUser, activatePriorityWindowForUser } from "./db";
+import { findWorkspaceOwnerByTelegramLinkCode, findWorkspaceOwnerByTelegramToken, getTelegramCredentialsForUser, deleteChatForUser, listChatsForUser, listMessagelessChatsForUser, updateTelegramChatForUser, createChatForUser, createWorkspaceFileForUser, isUserBanned, cancelActiveAgentVmRunsForUser, requestAgentStopForUser, claimTelegramUpdate, claimAgentRunContinuation, claimRunningProcess, getAgentRunById, hasOpenEditorProcessForChat, enqueueInferenceQueueItem, getInferenceQueuePosition, cancelWaitingInferenceQueueItemsForUser, activatePriorityWindowForUser } from "./db";
 import { priorityActiveMessage, queuePositionMessage, shouldQueue } from "./peakQueue";
 import { kickPeakQueue } from "./peakQueueScheduler";
 import { advancePeakQueue } from "./peakQueueWorker";
@@ -663,6 +663,17 @@ app.post("/api/agent/continue", async (req, res) => {
   const runId = Number(req.body?.runId);
   const segment = Number(req.body?.segment);
   if (!Number.isInteger(runId) || runId <= 0 || !Number.isInteger(segment) || segment < 0) return res.status(400).json({ error: "bad-payload" });
+  // An editor task still owning this chat (beating, checkpointed between
+  // slices, or stale awaiting its next slice) must finish first: starting
+  // the continuation segment beside it would run two agents on the same
+  // workspace in parallel. Refuse the claim - the row stays
+  // awaiting_continue and the recovery sweep re-dispatches this segment
+  // once the editor row closes. Best-effort: any lookup failure falls
+  // through to the claim below rather than stalling continuations.
+  try {
+    const runRow = await getAgentRunById(runId);
+    if (runRow?.chatId && await hasOpenEditorProcessForChat(runRow.chatId, 0)) return res.status(409).json({ error: "editor-running" });
+  } catch {}
   let claim: Awaited<ReturnType<typeof claimAgentRunContinuation>>;
   try {
     claim = await claimAgentRunContinuation(runId, segment);

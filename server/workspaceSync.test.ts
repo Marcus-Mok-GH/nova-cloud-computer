@@ -4,6 +4,7 @@ import {
   decodeWorkspaceFileContent,
   encodeWorkspaceFileContent,
   isBinaryDataUri,
+  normalizeBinaryDataUri,
   persistE2BWorkspace,
   persistWorkspaceTextFile,
   restoreWorkspaceToE2B,
@@ -232,6 +233,30 @@ describe("persistE2BWorkspace", () => {
     expect(
       decodeWorkspaceFileContent("data:image/png;base64,aGk=", "image/png")
     ).toEqual(Buffer.from("hi"));
+  });
+
+  it("round-trips literal text that begins with the marked prefix without corruption", () => {
+    // Capy finding: a text file containing the marked prefix itself must be
+    // escaped on encode, or the next restore would decode it to garbage.
+    const literal = "data:text/plain;nova-binary;base64,aGVsbG8=";
+    const stored = encodeWorkspaceFileContent(
+      new TextEncoder().encode(literal),
+      "text/plain"
+    );
+    expect(stored).toContain(";nova-binary;base64,");
+    expect(decodeWorkspaceFileContent(stored, "text/plain").toString("utf8")).toBe(literal);
+  });
+
+  it("normalizes marked binaries to the plain form consumers understand", () => {
+    // Capy finding: Telegram delivery, previews, and site publishing parse
+    // only the plain form — normalization is the read-time bridge.
+    expect(
+      normalizeBinaryDataUri("data:image/png;nova-binary;base64,aGk=")
+    ).toBe("data:image/png;base64,aGk=");
+    expect(normalizeBinaryDataUri("data:image/png;base64,aGk=")).toBe(
+      "data:image/png;base64,aGk="
+    );
+    expect(normalizeBinaryDataUri("plain text")).toBe("plain text");
   });
 });
 

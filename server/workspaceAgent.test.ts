@@ -416,7 +416,7 @@ vi.mock("./workspace/workspaceSync", () => ({
     } catch {
       return `data:${mimeType || "application/octet-stream"};nova-binary;base64,${Buffer.from(bytes).toString("base64")}`;
     }
-    if (/^data:([^;,]+);base64,([\s\S]*)$/i.test(text))
+    if (/^data:([^;,]+);base64,([\s\S]*)$/i.test(text) || /^data:([^;,]+);nova-binary;base64,([\s\S]*)$/i.test(text))
       return `data:${mimeType || "application/octet-stream"};nova-binary;base64,${Buffer.from(bytes).toString("base64")}`;
     return text;
   },
@@ -430,6 +430,10 @@ vi.mock("./workspace/workspaceSync", () => ({
       if (legacy) return Buffer.from(legacy[2], "base64");
     }
     return Buffer.from(content, "utf8");
+  },
+  normalizeBinaryDataUri: (content: string) => {
+    const marked = /^data:([^;,]+);nova-binary;base64,([\s\S]*)$/i.exec(content);
+    return marked ? `data:${marked[1]};base64,${marked[2]}` : content;
   },
 }));
 

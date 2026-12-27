@@ -12,7 +12,7 @@ import { preparePublishedHtml } from "../htmlPublish";
 import { isHtmlFileName } from "../novaBadge";
 import { folderPathOf, workspaceRelativePathOf } from "../workspace/paths";
 import { isCodeFileName, isSubstantialCode, unifiedDiff } from "../workspace/workspaceEdits";
-import { isBinaryDataUri } from "../workspace/workspaceSync";
+import { isBinaryDataUri, normalizeBinaryDataUri } from "../workspace/workspaceSync";
 import {
   fileNotFoundResult,
   folderNotFound,
@@ -129,7 +129,9 @@ export async function toolPreviewFile(ctx: ToolCtx): Promise<ToolExecution> {
     workspaceRelativePathOf(folderRows, file.name, file.folderId ?? null) ??
     file.name;
   const mimeType = String(file.mimeType || "text/plain").toLowerCase();
-  const raw = String(file.content ?? "");
+  // Sync-marked binaries normalize to the plain data-URI form the preview
+  // (and its client validator) understands; stored content is untouched.
+  const raw = normalizeBinaryDataUri(String(file.content ?? ""));
   const dataUri = /^data:([^;,]+);base64,/i.exec(raw);
   const dataMimeType = dataUri?.[1]?.toLowerCase();
   const supportedImageData =

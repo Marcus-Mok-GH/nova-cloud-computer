@@ -340,6 +340,20 @@ describe("Workspace website deployer", () => {
     expect(logo.content.toString("utf8")).toBe("hello");
   });
 
+  it("publishes sync-marked binaries as their real bytes, not wrapper text", async () => {
+    // Capy finding: the marker segment must normalize before parsing, or
+    // fileBody misreads it as percent-encoding and corrupts the upload.
+    spies.listWorkspaceFilesForUser.mockResolvedValue([
+      indexFile,
+      { id: 2, folderId: null, name: "logo.png", content: "data:image/png;nova-binary;base64,aGVsbG8=" },
+    ]);
+    const result = await deployWorkspaceSite(1, null, { description: "test site" });
+    expect(result.ok).toBe(true);
+    const files = spies.deployFilesToNetlifySite.mock.calls[0][1];
+    const logo = files.find((file: { path: string }) => file.path === "/logo.png");
+    expect(logo.content.toString("utf8")).toBe("hello");
+  });
+
   it("records the failure when Netlify rejects the deployment", async () => {
     spies.listWorkspaceFilesForUser.mockResolvedValue([indexFile]);
     spies.deployFilesToNetlifySite.mockRejectedValue(new Error("status 429: slow down"));

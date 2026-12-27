@@ -450,7 +450,9 @@ function parseFilePreview(value: unknown): ToolActivity["preview"] {
     typeof preview.truncated !== "boolean"
   ) return undefined;
   if (!preview.content && preview.fileId === undefined) return undefined;
-  if (isImage && preview.content && !/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(preview.content)) return undefined;
+  // Sync-marked binaries carry an optional `;nova-binary` segment before
+  // `;base64` (see server workspaceSync); accept both stored forms.
+  if (isImage && preview.content && !/^data:image\/(?:png|jpeg|gif|webp)(?:;nova-binary)?;base64,/i.test(preview.content)) return undefined;
   return {
     fileId: preview.fileId,
     name: preview.name,

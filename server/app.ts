@@ -28,6 +28,7 @@ import { trackBackgroundWork } from "./backgroundWork";
 import { handleWhopWebhook, isWhopConfigured } from "./whop";
 import { createWaitlistHandler } from "./waitlist";
 import { workspaceApiRouter } from "./workspaceApi";
+import { normalizeBinaryDataUri } from "./workspace/workspaceSync";
 import {
   prepareSupportQuestion,
   streamSupportAnswer,
@@ -569,7 +570,9 @@ app.get("/api/workspace/files/:id/preview", async (req, res) => {
     const computer = await getWorkspaceComputer(user.id);
     const file = computer.files.find(candidate => candidate.id === fileId);
     if (!file) return res.status(404).json({ error: "File not found." });
-    const content = String(file.content ?? "");
+    // Sync-marked binaries normalize to the plain data-URI form the client
+    // preview validator understands; stored content is untouched.
+    const content = normalizeBinaryDataUri(String(file.content ?? ""));
     const mimeType = String(file.mimeType || "text/plain").toLowerCase();
     const dataUri = /^data:([^;,]+);base64,/i.exec(content);
     const dataMimeType = dataUri?.[1]?.toLowerCase();

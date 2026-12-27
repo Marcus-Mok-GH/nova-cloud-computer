@@ -73,12 +73,14 @@ export function inferMimeTypeFromName(name: string): string {
 
 /** Bytes to store in the durable text column: plain text when the file is
  * valid UTF-8, otherwise a marked base64 data URI tagged with the MIME type.
- * Text that itself begins with a data-URI prefix is stored marked too, so
- * the round-trip is always lossless. */
+ * Text that itself begins with either reserved data-URI prefix (legacy
+ * unmarked or sync-marked) is stored marked too, so the round-trip is
+ * always lossless. */
 export function encodeWorkspaceFileContent(bytes: Uint8Array, mimeType: string): string {
   try {
     const text = utf8Decoder.decode(bytes);
-    if (!LEGACY_BINARY_DATA_URI.test(text)) return text;
+    if (!LEGACY_BINARY_DATA_URI.test(text) && !SYNC_BINARY_DATA_URI.test(text))
+      return text;
     return `data:${mimeType || "application/octet-stream"};nova-binary;base64,${Buffer.from(bytes).toString("base64")}`;
   } catch {
     return `data:${mimeType || "application/octet-stream"};nova-binary;base64,${Buffer.from(bytes).toString("base64")}`;
@@ -117,6 +119,19 @@ export function decodeWorkspaceFileContent(
  * either sync-marked, or a legacy unmarked upload URI. */
 export function isBinaryDataUri(content: string): boolean {
   return SYNC_BINARY_DATA_URI.test(content) || LEGACY_BINARY_DATA_URI.test(content);
+}
+
+/**
+ * Consumer-facing form of stored binary content: a sync-marked URI is
+ * rewritten to the plain `data:<mime>;base64,…` form every downstream parser
+ * (Telegram delivery, inline previews, site publishing) already understands.
+ * Anything else — plain text, legacy upload URIs — passes through unchanged.
+ * The stored representation is never rewritten; this is a read-time view.
+ */
+export function normalizeBinaryDataUri(content: string): string {
+  const marked = SYNC_BINARY_DATA_URI.exec(content);
+  if (!marked) return content;
+  return `data:${marked[1]};base64,${marked[2]}`;
 }
 
 function workspaceFilePath(

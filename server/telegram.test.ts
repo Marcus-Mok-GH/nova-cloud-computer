@@ -205,6 +205,41 @@ describe("Telegram Bot API client", () => {
     expect(sentBytes).toBe(originalBytes);
   });
 
+  it("decodes sync-marked binary URIs into real bytes for documents and photos", async () => {
+    // Capy finding: sync-stored binaries carry the `nova-binary` marker;
+    // delivery must normalize to the plain form instead of sending the
+    // wrapper text as the file.
+    const docFetch = vi.fn(async () => telegramResponse({ ok: true, result: { message_id: 36 } }));
+    const originalBytes = "PK\u0003\u0004fake-xlsx-bytes";
+    const base64 = Buffer.from(originalBytes, "binary").toString("base64");
+    const mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const docResult = await presentTelegramFile(
+      "token",
+      "42",
+      { name: "Budget.xlsx", content: `data:${mimeType};nova-binary;base64,${base64}`, mimeType },
+      undefined,
+      docFetch
+    );
+    expect(docResult).toEqual({ messageId: 36, as: "document" });
+    const docInit = docFetch.mock.calls[0][1] as RequestInit;
+    const document = (docInit.body as FormData).get("document") as File;
+    expect(Buffer.from(await document.arrayBuffer()).toString("binary")).toBe(originalBytes);
+
+    const photoFetch = vi.fn(async () => telegramResponse({ ok: true, result: { message_id: 37 } }));
+    const photoResult = await presentTelegramFile(
+      "token",
+      "42",
+      { name: "chart.png", content: "data:image/png;nova-binary;base64,aGVsbG8=", mimeType: "image/png" },
+      undefined,
+      photoFetch
+    );
+    expect(photoResult).toEqual({ messageId: 37, as: "photo" });
+    const photoInit = photoFetch.mock.calls[0][1] as RequestInit;
+    const photo = (photoInit.body as FormData).get("photo") as File;
+    expect(photo.type).toBe("image/png");
+    expect(Buffer.from(await photo.arrayBuffer()).toString("utf8")).toBe("hello");
+  });
+
   it("reports Telegram failures when presenting a file", async () => {
     const failureFetch = vi.fn(async () => telegramResponse({ ok: false, description: "Bad Request: file is too big" }, 400));
     await expect(presentTelegramFile("token", "42", { name: "big.txt", content: "x".repeat(100), mimeType: "text/plain" }, undefined, failureFetch)).rejects.toThrow("file is too big");

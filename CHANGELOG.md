@@ -1,3 +1,42 @@
+2026-12-27 - feat(models): retier six picker models (DeepSeek/Mistral/GLM to Plus, Terra/Savant/Grok to Pro)
+
+Six catalogue slots change gating tier (routing unchanged): DeepSeek
+V4.1 Flash 1017 and Mistral Large 4 move down from Pro to Plus, so a Plus
+plan (or Pro) now unlocks them in the picker and at chat creation;
+GPT-6.1 Terra and Grok 4.7 move back up from Plus to Pro and need Pro
+access again (Terra still served through Coarena, Grok through
+Pollinations). The picker regroups them accordingly - the demoted models
+now sit under Plus models with a PLUS badge, the promoted ones under Pro
+models with a PRO badge - and the server re-checks the new tiers on every
+model set and chat request.
+
+2026-12-27 - feat(models): add GLM 5.3 Flash (Plus) and Subq Savant 1.5 (Pro) via NaraRouter
+
+The model selector gains two entries served through NaraRouter (Bynara's
+OpenAI-compatible gateway): GLM 5.3 Flash, shown without the provider's
+"Free" suffix, gated at Plus, and Subq Savant 1.5, gated at Pro. Both
+aliases (`glm-5.3-flash-free`, `subq-savant-1.5`) are covered by
+NaraRouter's free daily tokens upstream, but in Nova they sit under Plus
+models and Pro models respectively - locked for lower plans - and the
+public catalogue carries no Free label for them (the GLM routing alias
+keeps its suffix server-side only, never in the client bundle).
+
+Routing follows the existing designated-provider pattern in
+`server/aiGateway.ts`: requests naming either upstream go to
+`https://router.bynara.id/v1` with the server-only `BYNARA_API_KEY_1`
+(`sk-nry-…`), and a transient failure still falls back to the Pollinations
+chain behind the slot. GLM 5.3 Flash keeps the full effort ladder and the
+GLM reasoning contract (`thinking` + `reasoning_effort`); Subq Savant 1.5
+always reasons upstream and accepts `reasoning_effort` low/high/max, so
+its selector offers `auto`/`low`/`high`/`max` and the gateway maps Nova
+levels onto that vocabulary. Only the explicitly selected, entitled chat
+hop may route to NaraRouter - the built-in chain, public/support paths,
+and single-shot completions stay on Pollinations even if a NaraRouter
+alias is configured as the fallback model. Set
+`BYNARA_API_KEY_1` in Vercel Production for the slots to answer; without
+it they fail with the usual configuration error instead of silently
+routing elsewhere.
+
 2026-12-25 - fix(chat): show the plan approval controls even when a research step failed
 
 A planning turn only marked its plan ready for approval when every tool call in

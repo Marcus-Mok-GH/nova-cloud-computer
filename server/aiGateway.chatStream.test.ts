@@ -317,6 +317,24 @@ describe("AI gateway chat stream handling", () => {
     // endpoints must never see a parameter they do not implement.
     expect(reasoningParamsForModel("ministral-14b-latest")).toEqual({});
     expect(reasoningParamsForModel("open-nemo-12b")).toEqual({});
+    // NaraRouter's GLM 5.3 Flash free alias keeps the GLM contract. Subq
+    // Savant 1.5 on the same gateway always reasons upstream: with no text
+    // and no explicit level it keeps Savant's own high default (no field),
+    // while explicit/auto levels map onto its native low/high/max.
+    expect(reasoningParamsForModel("glm-5.3-flash-free")).toEqual({ thinking: { type: "enabled" }, reasoning_effort: "max" });
+    expect(reasoningParamsForModel("subq-savant-1.5")).toEqual({});
+    expect(reasoningParamsForModel("subq-savant-1.5", "high", "think hard")).toEqual({ reasoning_effort: "high" });
+    expect(reasoningParamsForModel("subq-savant-1.5", "low")).toEqual({ reasoning_effort: "low" });
+    expect(reasoningParamsForModel("subq-savant-1.5", "max")).toEqual({ reasoning_effort: "max" });
+    // Medium folds to high; the off-family lands on low — never `none`,
+    // which SubQ rejects with a permanent 400.
+    expect(reasoningParamsForModel("subq-savant-1.5", "medium")).toEqual({ reasoning_effort: "high" });
+    expect(reasoningParamsForModel("subq-savant-1.5", "none")).toEqual({ reasoning_effort: "low" });
+    // Auto classifies the request text (medium folds to high upstream).
+    expect(reasoningParamsForModel("subq-savant-1.5", "auto", "hi")).toEqual({ reasoning_effort: "low" });
+    expect(
+      reasoningParamsForModel("subq-savant-1.5", "auto", "Design a system with trade-offs, step by step.")
+    ).toEqual({ reasoning_effort: "high" });
   });
 
   it("honors POLLINATIONS_REASONING_EFFORT as the GLM-5.2+ effort lever", () => {

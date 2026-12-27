@@ -35,6 +35,8 @@ const MIRROR_URL = "https://token-harbor-mirror.example.com/v1";
 const API_KEY = "sk-pollinations_" + "k".repeat(40);
 const COARENA_BASE_URL = "https://coarena.ai/api/v1";
 const COARENA_KEY = "ca-" + "c".repeat(40);
+const NARAROUTER_BASE_URL = "https://router.bynara.id/v1";
+const NARAROUTER_KEY = "sk-nry-" + "n".repeat(40);
 
 /** The chat-completion model ids sent across every fetch call, in order. */
 function postedModels() {
@@ -49,6 +51,7 @@ describe("AI gateway client", () => {
   const originalUrl = process.env.POLLINATIONS_GATEWAY_URL;
   const originalFallback = process.env.POLLINATIONS_FALLBACK_MODEL;
   const originalCoarenaKey = process.env.COARENA_API_KEY;
+  const originalNararouterKey = process.env.BYNARA_API_KEY_1;
 
   beforeEach(() => {
     delete process.env.POLLINATIONS_API_KEY;
@@ -57,6 +60,7 @@ describe("AI gateway client", () => {
     process.env.POLLINATIONS_API_KEY = API_KEY;
     process.env.POLLINATIONS_GATEWAY_URL = MIRROR_URL;
     process.env.COARENA_API_KEY = COARENA_KEY;
+    process.env.BYNARA_API_KEY_1 = NARAROUTER_KEY;
     getModelAccess.mockResolvedValue("pro");
     getAllowance.mockResolvedValue({ usedRequests: 0, updatedAt: null });
     claim.mockResolvedValue({ usedRequests: 1 });
@@ -70,6 +74,7 @@ describe("AI gateway client", () => {
     if (originalUrl === undefined) delete process.env.POLLINATIONS_GATEWAY_URL; else process.env.POLLINATIONS_GATEWAY_URL = originalUrl;
     if (originalFallback === undefined) delete process.env.POLLINATIONS_FALLBACK_MODEL; else process.env.POLLINATIONS_FALLBACK_MODEL = originalFallback;
     if (originalCoarenaKey === undefined) delete process.env.COARENA_API_KEY; else process.env.COARENA_API_KEY = originalCoarenaKey;
+    if (originalNararouterKey === undefined) delete process.env.BYNARA_API_KEY_1; else process.env.BYNARA_API_KEY_1 = originalNararouterKey;
   });
 
   it("targets Pollinations' base URL by default", async () => {
@@ -345,17 +350,16 @@ describe("AI gateway client", () => {
     expect(postedModels()).toEqual(["gpt-6-1-terra"]);
   });
 
-  it("keeps GPT-6.1 Terra open on a Plus plan", async () => {
-    getModelAccess.mockResolvedValueOnce("plus");
+  it("refuses GPT-6.1 Terra on a Plus plan now that it is Pro-tier", async () => {
+    getModelAccess.mockResolvedValue("plus");
     globalThis.fetch = vi.fn()
-      .mockResolvedValueOnce(new Response(null, { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "GPT-6.1 Terra reply" } }], model: "gpt-6-1-terra" }), { status: 200 }));
+      .mockResolvedValue(new Response(null, { status: 200 }));
 
-    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gpt-6-1-terra" });
-    expect(result).toMatchObject({ text: "GPT-6.1 Terra reply" });
-    // Terra moved to Plus but still routes to Coarena with its own credential.
-    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${COARENA_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${COARENA_KEY}` }) }));
-    expect(postedModels()).toEqual(["gpt-6-1-terra"]);
+    await expect(
+      chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gpt-6-1-terra" })
+    ).rejects.toMatchObject({ kind: "client_error" });
+    // The refusal happens before any chat hop leaves the process.
+    expect(postedModels()).toEqual([]);
   });
 
   it("routes Nova Plus to Pollinations' Kimi K3.1 Pro on a Plus plan", async () => {
@@ -501,8 +505,119 @@ describe("AI gateway client", () => {
     await expect(
       chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "gpt-6-luna" })
     ).rejects.toMatchObject({ kind: "configuration" });
-    // Only the Pollinations health probe ever left the process.
+    // The credential preflight runs before readiness and before any usage
+    // claim: nothing left the process and no usage was claimed.
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(claim).not.toHaveBeenCalled();
+  });
+
+  it("routes GLM 5.3 Flash to NaraRouter under its free alias on a Plus plan", async () => {
+    // mockResolvedValue (not Once): a hop may resolve access more than
+    // once, and a leftover Once would leak into the next test.
+    getModelAccess.mockResolvedValue("plus");
+    globalThis.fetch = vi.fn()
+      .mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: "glm reply" } }], model: "glm-5.3-flash-free" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "glm-5.3-flash" });
+    expect(result).toMatchObject({ text: "glm reply" });
+    // Provider-aware readiness: an entitled NaraRouter selection issues no
+    // Pollinations probe — the chat hop goes straight to NaraRouter.
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(1, `${NARAROUTER_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${NARAROUTER_KEY}` }) }));
+    // The public id "glm-5.3-flash" crosses the wire as the provider alias.
+    expect(postedModels()).toEqual(["glm-5.3-flash-free"]);
+  });
+
+  it("routes Subq Savant 1.5 to NaraRouter on a Pro plan", async () => {
+    getModelAccess.mockResolvedValue("pro");
+    globalThis.fetch = vi.fn()
+      .mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: "savant reply" } }], model: "subq-savant-1.5" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "subq-savant-1.5" });
+    expect(result).toMatchObject({ text: "savant reply" });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(1, `${NARAROUTER_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${NARAROUTER_KEY}` }) }));
+    expect(postedModels()).toEqual(["subq-savant-1.5"]);
+  });
+
+  it("refuses a NaraRouter model when no NaraRouter credential is configured", async () => {
+    getModelAccess.mockResolvedValue("pro");
+    delete process.env.BYNARA_API_KEY_1;
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+
+    await expect(
+      chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "glm-5.3-flash" })
+    ).rejects.toMatchObject({ kind: "configuration" });
+    // The credential preflight runs before readiness and before any usage
+    // claim: nothing left the process and no usage was claimed.
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(claim).not.toHaveBeenCalled();
+  });
+
+  it("serves an entitled NaraRouter chat while Pollinations is unconfigured", async () => {
+    // Pollinations health must not gate an independent provider: with no
+    // Pollinations key at all, an entitled GLM chat still routes to
+    // NaraRouter (no /models probe is issued for it).
+    getModelAccess.mockResolvedValue("plus");
+    delete process.env.POLLINATIONS_API_KEY;
+    resetAiGatewayHealthCache();
+    globalThis.fetch = vi.fn()
+      .mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: "glm reply" } }], model: "glm-5.3-flash-free" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "glm-5.3-flash" });
+    expect(result).toMatchObject({ text: "glm reply" });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(1, `${NARAROUTER_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${NARAROUTER_KEY}` }) }));
+  });
+
+  it("keeps a NaraRouter alias in the built-in fallback chain on Pollinations", async () => {
+    // Even if an operator configures POLLINATIONS_FALLBACK_MODEL with a
+    // NaraRouter alias, unentitled hops (public/support, single-shot) must
+    // never cross to NaraRouter: they stay on Pollinations with its
+    // credential. The alias string alone does not authorize the hop.
+    process.env.POLLINATIONS_FALLBACK_MODEL = "subq-savant-1.5";
+    globalThis.fetch = vi.fn(async (url: string) => {
+      if (String(url).includes("/models")) return new Response(null, { status: 200 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "public reply" } }] }), { status: 200 });
+    });
+
+    const result = await chatWithPublicAiGateway([{ role: "user", content: "hi" }]);
+    expect(result.text).toBe("public reply");
+    const chatCalls = (globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls
+      .filter(call => String(call[0]).includes("/chat/completions"));
+    expect(chatCalls).toHaveLength(1);
+    expect(String(chatCalls[0][0])).toBe(`${MIRROR_URL}/chat/completions`);
+    expect(chatCalls[0][1].headers).toMatchObject({ Authorization: `Bearer ${API_KEY}` });
+  });
+
+  it("sends Savant its selected reasoning effort on the wire", async () => {
+    getModelAccess.mockResolvedValue("pro");
+    globalThis.fetch = vi.fn()
+      .mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: "savant reply" } }] }), { status: 200 }));
+
+    await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "subq-savant-1.5", effort: "low" });
+    const body = JSON.parse(String((globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[0][1].body));
+    expect(body).toEqual({ model: "subq-savant-1.5", messages: [{ role: "user", content: "hi" }], reasoning_effort: "low" });
+  });
+
+  it("falls back to the Pollinations chain behind a transiently failed NaraRouter hop", async () => {
+    // The entitled hop crosses to NaraRouter first; a retryable failure
+    // there still degrades to the built-in Pollinations chain behind it,
+    // served with the Pollinations credential (never the NaraRouter key).
+    getModelAccess.mockResolvedValue("plus");
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "overloaded" } }), { status: 429, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "luna reply" } }] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "fallback reply" } }] }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "glm-5.3-flash" });
+    expect(result).toMatchObject({ text: "luna reply" });
+    const calls = (globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls;
+    expect(String(calls[0][0])).toBe(`${NARAROUTER_BASE_URL}/chat/completions`);
+    expect(calls[0][1].headers).toMatchObject({ Authorization: `Bearer ${NARAROUTER_KEY}` });
+    expect(String(calls[1][0])).toBe(`${MIRROR_URL}/chat/completions`);
+    expect(calls[1][1].headers).toMatchObject({ Authorization: `Bearer ${API_KEY}` });
+    expect(postedModels()).toEqual(["glm-5.3-flash-free", POLLINATIONS_CHAT_MODEL]);
   });
 
   it("routes the Grok 4.7 slot to Pollinations AI", async () => {
@@ -549,27 +664,27 @@ describe("AI gateway client", () => {
     expect(body).toEqual({ model: "nvidia/nemotron-3.5-lightning", messages: [{ role: "user", content: "hi" }], reasoning_effort: "xhigh" });
   });
 
-  it("keeps the Plus model open on a Plus plan", async () => {
-    getModelAccess.mockResolvedValueOnce("plus");
+  it("keeps the Plus model (Nova Plus) open on a Plus plan", async () => {
+    getModelAccess.mockResolvedValue("plus");
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "plus reply" } }] }), { status: 200 }));
 
     await expect(
-      chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "grok-4.7" })
+      chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "nova-plus" })
     ).resolves.toMatchObject({ text: "plus reply" });
     expect(getModelAccess).toHaveBeenCalledWith(7);
   });
 
-  it("refuses the Plus model on free and a Pro model on Plus before any provider call", async () => {
+  it("refuses the Plus model on free and Pro models on Plus before any provider call", async () => {
     globalThis.fetch = vi.fn();
     getModelAccess.mockResolvedValueOnce("free");
     await expect(
       chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "grok-4.7" })
     ).rejects.toMatchObject({
       kind: "client_error",
-      // A Plus model asks for either plan.
-      message: expect.stringContaining("Upgrade to Nova Plus or Pro"),
+      // Grok 4.7 is Pro-tier now: it asks for Pro only, never Plus.
+      message: expect.stringContaining("Upgrade to Nova Pro to use this model."),
     });
 
     getModelAccess.mockResolvedValueOnce("free");
@@ -587,6 +702,14 @@ describe("AI gateway client", () => {
       kind: "client_error",
       // A Pro model (Nova Pro, formerly Nova Ultra) must not suggest Plus,
       // which would leave it locked.
+      message: expect.stringContaining("Upgrade to Nova Pro to use this model."),
+    });
+    // Grok 4.7 on Plus is refused the same way.
+    getModelAccess.mockResolvedValueOnce("plus");
+    await expect(
+      chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "grok-4.7" })
+    ).rejects.toMatchObject({
+      kind: "client_error",
       message: expect.stringContaining("Upgrade to Nova Pro to use this model."),
     });
     expect(globalThis.fetch).not.toHaveBeenCalled();

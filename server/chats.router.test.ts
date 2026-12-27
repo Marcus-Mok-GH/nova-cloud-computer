@@ -103,23 +103,29 @@ describe("chats model + effort router", () => {
   it("stores a Plus model on an active Plus plan", async () => {
     getModelAccessForUser.mockResolvedValue("plus");
     const caller = appRouter.createCaller(contextFor(userRow(7)));
-    await caller.chats.create({ title: "Task", model: "grok-4.7" });
+    await caller.chats.create({ title: "Task", model: "gpt-6-luna" });
     expect(createChatForUser).toHaveBeenCalledWith(
       7,
       "Task",
-      "grok-4.7",
+      "gpt-6-luna",
       null
     );
   });
 
-  it("stores GPT-6.1 Terra and Nova Plus on an active Plus plan", async () => {
+  it("stores the Plus models on an active Plus plan and refuses Pro-tier Terra", async () => {
     getModelAccessForUser.mockResolvedValue("plus");
     const caller = appRouter.createCaller(contextFor(userRow(7)));
-    // GPT-6.1 Terra moved from Pro to Plus; Nova Plus is the new Plus model.
-    await caller.chats.create({ title: "Task", model: "gpt-6-1-terra" });
-    expect(createChatForUser).toHaveBeenCalledWith(7, "Task", "gpt-6-1-terra", null);
+    // DeepSeek V4.1 Flash and Mistral Large 4 moved down to Plus alongside
+    // Nova Plus; GPT-6.1 Terra moved back up to Pro.
+    await caller.chats.create({ title: "Task", model: "deepseek-v4.1-flash" });
+    expect(createChatForUser).toHaveBeenCalledWith(7, "Task", "deepseek-v4.1-flash", null);
+    await caller.chats.create({ title: "Task", model: "mistral-large-4" });
+    expect(createChatForUser).toHaveBeenCalledWith(7, "Task", "mistral-large-4", null);
     await caller.chats.create({ title: "Task", model: "nova-plus" });
     expect(createChatForUser).toHaveBeenCalledWith(7, "Task", "nova-plus", null);
+    await expect(
+      caller.chats.create({ title: "Task", model: "gpt-6-1-terra" })
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   });
 
   it("clamps an effort the selected model does not offer to auto (Nova Plus has no medium)", async () => {
@@ -182,7 +188,7 @@ describe("chats model + effort router", () => {
   });
 
   it("stores a deeper effort on the reasoning-capable Grok model", async () => {
-    getModelAccessForUser.mockResolvedValue("plus");
+    getModelAccessForUser.mockResolvedValue("pro");
     const caller = appRouter.createCaller(contextFor(userRow(6)));
     // Pollinations-backed Grok 4.7 supports the full reasoning range.
     await caller.chats.create({

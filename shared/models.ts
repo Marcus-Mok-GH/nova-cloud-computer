@@ -121,6 +121,34 @@ const KIMI_K3_PATTERN =
 /** The Nova effort levels a Kimi K3-family route accepts natively. */
 const KIMI_K3_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 
+/**
+ * Upstream ids served through NaraRouter (Bynara's OpenAI-compatible
+ * gateway) instead of Pollinations. The public labels drop the provider's
+ * "Free" suffixes - the selector shows plain model names - while the
+ * routing ids keep the provider's own aliases (`glm-5.3-flash-free`,
+ * `subq-savant-1.5`), which stay server-internal like every upstreamModel.
+ * Both aliases are covered by NaraRouter's free daily tokens upstream;
+ * in Nova's catalogue GLM 5.3 Flash is a Plus slot and Subq Savant 1.5
+ * is a Pro slot.
+ */
+export const NARAROUTER_MODELS = new Set(["glm-5.3-flash-free", "subq-savant-1.5"]);
+
+/**
+ * Subq Savant 1.5's native reasoning levels. SubQ documents Savant 1.5 as
+ * always reasoning: its Chat Completions API accepts `reasoning_effort`
+ * low | high | max (default high; `none` is rejected), and NaraRouter
+ * forwards `reasoning_effort` with clamping instead of erroring. So the
+ * selector offers exactly those Nova levels (plus `auto`, classified
+ * per-request and folded onto a native value gateway-side) - no `medium`,
+ * which SubQ would only alias to high anyway.
+ */
+const SAVANT_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
+
+/** Whether an upstream id is Subq Savant 1.5 on its NaraRouter alias. */
+function isSubqSavantModel(upstreamModel: string | undefined): boolean {
+  return upstreamModel?.trim() === "subq-savant-1.5";
+}
+
 /** Whether a model id (catalogue upstream or BYOK model id) is in the Kimi K3 family. */
 export function isKimiK3Model(
   modelId: string | null | undefined
@@ -135,7 +163,8 @@ export function isKimiK3Model(
  * catalogue source (built-in defaults and `NOVA_CHAT_MODELS_JSON` alike):
  * a route with no reasoning field (APInex's free tier - mirror of
  * `APINEX_MODELS` in server/aiGateway.ts) offers `auto` alone; the Kimi
- * K3 family on Pollinations offers its native low/high/max; every other
+ * K3 family on Pollinations and Subq Savant 1.5 on NaraRouter offer their
+ * native low/high/max; every other
  * route Nova serves (Pollinations' generic ladder, Coarena's GPTs, GLM
  * routes) accepts the full range, mapped onto the route's own value
  * names gateway-side.
@@ -146,6 +175,7 @@ export function effortLevelsForUpstreamModel(
   const upstream = upstreamModel?.trim();
   if (!upstream) return [...CHAT_EFFORT_OPTIONS];
   if (upstream === "free/gemini-4-hydrogen") return [...AUTO_ONLY_EFFORTS];
+  if (isSubqSavantModel(upstream)) return [...SAVANT_EFFORTS];
   if (isKimiK3Model(upstream)) return [...KIMI_K3_EFFORTS];
   return [...CHAT_EFFORT_OPTIONS];
 }
@@ -198,7 +228,8 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     id: "deepseek-v4.1-flash",
     label: "DeepSeek V4.1 Flash 1017",
     description: "DeepSeek V4.1 Flash - fast, strong coding and reasoning.",
-    tier: "pro",
+    // Moved down from Pro: a Plus plan (or Pro) now unlocks this slot.
+    tier: "plus",
     upstreamModel: "deepseek/deepseek-v4.1-flash-1017",
     efforts: NOVA_EFFORTS,
   },
@@ -206,7 +237,8 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     id: "mistral-large-4",
     label: "Mistral Large 4",
     description: "Mistral's multimodal reasoning model with tool calling, served through Pollinations AI.",
-    tier: "pro",
+    // Moved down from Pro: a Plus plan (or Pro) now unlocks this slot.
+    tier: "plus",
     upstreamModel: "mistralai/mistral-large-4",
     efforts: NOVA_EFFORTS,
   },
@@ -214,10 +246,10 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     id: "gpt-6-1-terra",
     label: "GPT-6.1 Terra",
     description: "OpenAI's GPT-6.1 Terra - capable reasoning and coding.",
-    // Moved down from Pro: a Plus plan (or Pro) now unlocks Terra. It still
-    // routes to Coarena (see COARENA_MODELS in server/aiGateway.ts); only
-    // the gating tier changed.
-    tier: "plus",
+    // Moved up from Plus: Pro access is required again. It still routes
+    // to Coarena (see COARENA_MODELS in server/aiGateway.ts); only the
+    // gating tier changed.
+    tier: "pro",
     upstreamModel: "gpt-6-1-terra",
     efforts: NOVA_EFFORTS,
   },
@@ -234,7 +266,8 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     label: "Grok 4.7",
     description:
       "xAI's Grok 4.7 - long-context reasoning with vision and tool calling.",
-    tier: "plus",
+    // Moved up from Plus: Pro access is required now.
+    tier: "pro",
     upstreamModel: "x-ai/grok-4.7",
     efforts: NOVA_EFFORTS,
   },
@@ -257,6 +290,28 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     tier: "plus",
     upstreamModel: "gpt-6-luna",
     efforts: NOVA_EFFORTS,
+  },
+  {
+    id: "glm-5.3-flash",
+    label: "GLM 5.3 Flash",
+    description: "Zhipu's fast GLM 5.3 Flash - strong coding and reasoning.",
+    tier: "plus",
+    // NaraRouter's free alias (see NARAROUTER_MODELS above). The public
+    // label drops the provider's "Free" suffix; the routing id keeps it
+    // server-internal. Its GLM-5.3 reasoning contract rides the same
+    // gateway-side GLM branch as the Pollinations GLM routes.
+    upstreamModel: "glm-5.3-flash-free",
+    efforts: NOVA_EFFORTS,
+  },
+  {
+    id: "subq-savant-1.5",
+    label: "Subq Savant 1.5",
+    description: "Subquadratic's Savant 1.5 - very fast, huge context.",
+    tier: "pro",
+    // NaraRouter's alias (see NARAROUTER_MODELS above). Always-reasoning
+    // upstream accepting low/high/max (see SAVANT_EFFORTS).
+    upstreamModel: "subq-savant-1.5",
+    efforts: SAVANT_EFFORTS,
   },
 ];
 
@@ -412,4 +467,3 @@ export function effortOptionsForModelId(modelId: string | null | undefined, mode
 export function getDefaultChatModel(models: ChatModel[] = getChatModels()) {
   return models.find(model => model.id === FREE_CHAT_MODEL_ID) ?? models[0];
 }
-

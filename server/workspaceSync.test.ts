@@ -210,6 +210,24 @@ describe("persistE2BWorkspace", () => {
     expect(state.files[0].content).toContain(";nova-binary;base64,");
   });
 
+  it("labels unknown-extension binary bytes octet-stream, never text/plain", async () => {
+    // Codex finding: a .bin with invalid UTF-8 and no listed MIME must not
+    // land in the text/plain fallback — the row MIME drives the binary
+    // guards downstream.
+    const blob = new Uint8Array([0x00, 0xff, 0x80, 0x01]);
+    const binSandbox = {
+      files: {
+        list: vi.fn(async () => [
+          { path: `${E2B_WORKSPACE_DIR}/payload.bin`, type: "file" },
+        ]),
+        read: vi.fn(async () => blob),
+      },
+    } as never;
+    expect(await persistE2BWorkspace(8, binSandbox)).toBe(1);
+    expect(state.files[0].mimeType).toBe("application/octet-stream");
+    expect(state.files[0].content).toContain(";nova-binary;base64,");
+  });
+
   it("encodes plain text as itself and detects data URIs", () => {
     expect(encodeWorkspaceFileContent(new TextEncoder().encode("hello"), "text/plain")).toBe("hello");
     expect(isBinaryDataUri("hello")).toBe(false);

@@ -15,7 +15,7 @@ vi.mock("../db", () => ({
   }),
 }));
 
-import { toolCreateFile, toolEditFile, toolPreviewFile } from "./files";
+import { toolCreateFile, toolEditFile, toolPreviewFile, toolReadFile } from "./files";
 import type { ToolCtx } from "./types";
 
 function ctx(args: Record<string, unknown>, existingContent = ""): ToolCtx {
@@ -95,6 +95,59 @@ describe("workspace file previews", () => {
   });
 });
 
+describe("binary file guards", () => {
+  const literalTextRow = {
+    id: 3,
+    name: "snippet.txt",
+    folderId: null,
+    mimeType: "text/plain",
+    // encodeWorkspaceFileContent escapes literal data-URI text into the
+    // marked form; on a text/plain row it is still readable text.
+    content: "data:text/plain;nova-binary;base64,ZGF0YTp0ZXh0L3BsYWluO2Jhc2U2NCxhR1ZzYkc4PQ==",
+  };
+
+  it("lets literal data-URI text on a text/plain row be read as text", async () => {
+    const result = await toolReadFile({
+      ...ctx({ file: "snippet.txt" }),
+      computer: { files: [literalTextRow], folders: [] },
+    } as unknown as ToolCtx);
+    expect(result.ok).toBe(true);
+    expect(result.result).toContain("nova-binary");
+  });
+
+  it("lets literal data-URI text on a text/plain row be edited as text", async () => {
+    state.updated.length = 0;
+    const result = await toolEditFile({
+      ...ctx({ file: "snippet.txt", content: "edited text" }),
+      computer: { files: [literalTextRow], folders: [] },
+    } as unknown as ToolCtx);
+    expect(result.ok).toBe(true);
+    expect(state.updated[0]).toBe("edited text");
+  });
+
+  it("still blocks reading and editing a real binary row", async () => {
+    const binaryRow = {
+      id: 4,
+      name: "report.xlsx",
+      folderId: null,
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      content: "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;nova-binary;base64,UEsDBA==",
+    };
+    const read = await toolReadFile({
+      ...ctx({ file: "report.xlsx" }),
+      computer: { files: [binaryRow], folders: [] },
+    } as unknown as ToolCtx);
+    expect(read.ok).toBe(false);
+    expect(read.result).toContain("binary file");
+    const edit = await toolEditFile({
+      ...ctx({ file: "report.xlsx", content: "overwrite" }),
+      computer: { files: [binaryRow], folders: [] },
+    } as unknown as ToolCtx);
+    expect(edit.ok).toBe(false);
+    expect(edit.result).toContain("cannot be edited as text");
+  });
+});
+
 describe("HTML workspace files", () => {
   it("injects the badge when the agent creates a page", async () => {
     const result = await toolCreateFile(ctx({ name: "index.html", content: "<html><body>Hi</body></html>" }));
@@ -104,6 +157,7 @@ describe("HTML workspace files", () => {
   });
 
   it("keeps the badge when the agent edits a page", async () => {
+    state.updated.length = 0;
     const result = await toolEditFile(ctx({ file: "site.html", content: "<html><body>Updated</body></html>" }));
     expect(result.ok).toBe(true);
     expect(state.updated[0]).toContain("Made with Nova");

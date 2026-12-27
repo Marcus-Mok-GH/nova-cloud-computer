@@ -93,6 +93,21 @@ export async function toolCreateFile(ctx: ToolCtx): Promise<ToolExecution> {
   };
 }
 
+/**
+ * True when a stored row is opaque binary payload, not readable text.
+ * Sync-marked content is binary by construction — except when the row's
+ * MIME type says text: encodeWorkspaceFileContent escapes literal
+ * data-URI text into the marked form, and that text must stay readable
+ * and editable (restore preserves its literal bytes). Legacy unmarked
+ * upload URIs on binary-MIME rows are binary too.
+ */
+function isStoredBinaryFile(file: { content?: string | null; mimeType?: string | null }): boolean {
+  const mimeType = String(file.mimeType ?? "").toLowerCase();
+  const isTextMime = mimeType === "" || mimeType.startsWith("text/");
+  if (isTextMime) return false;
+  return isBinaryDataUri(String(file.content ?? ""));
+}
+
 export async function toolReadFile(ctx: ToolCtx): Promise<ToolExecution> {
   const { computer, args } = ctx;
   const file = resolveFile(computer, args.file);
@@ -101,8 +116,9 @@ export async function toolReadFile(ctx: ToolCtx): Promise<ToolExecution> {
   const stored = String(file.content ?? "");
   // Binary files are stored as base64 data URIs (the upload convention);
   // dumping that as text would hand the model opaque base64 instead of the
-  // file. Point at the sandbox instead, where the real bytes live.
-  if (isBinaryDataUri(stored))
+  // file. Point at the sandbox instead, where the real bytes live. Literal
+  // data-URI text on a text/plain row is readable text, not binary.
+  if (isStoredBinaryFile(file))
     return {
       ok: false,
       result: `Content of ${file.name} (id ${file.id}): this is a binary file stored as encoded data, so it has no readable text content here. Use run_bash (or the editor) in the workspace sandbox to inspect or process it - the real bytes are on the sandbox filesystem at the same path.`,
@@ -188,8 +204,9 @@ export async function toolEditFile(ctx: ToolCtx): Promise<ToolExecution> {
   const previousContent = String(file.content ?? "");
   // A text edit would overwrite opaque binary bytes with the model's text
   // (and mirror that text into the sandbox, corrupting the real file).
-  // Binary files are modified with sandbox commands instead.
-  if (isBinaryDataUri(previousContent))
+  // Binary files are modified with sandbox commands instead. Literal
+  // data-URI text on a text/plain row stays editable as text.
+  if (isStoredBinaryFile(file))
     return {
       ok: false,
       result: `${file.name} is a binary file, so it cannot be edited as text here - that would destroy its contents. Use run_bash (or delegate to the editor) in the workspace sandbox to modify it instead.`,

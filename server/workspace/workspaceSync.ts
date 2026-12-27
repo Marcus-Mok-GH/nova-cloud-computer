@@ -307,16 +307,24 @@ export async function persistE2BWorkspace(
       // MIME precedence: the listing entry's type, then the existing durable
       // row's type (never overwrite a correct type with a fallback), then
       // inference from the file name. A listing entry without a MIME type
-      // must not relabel a binary workbook as text/plain. Plain-text files
-      // keep text/plain — inference only supplies a binary type when the
-      // name says so, and the encoded content itself settles text vs binary
-      // below (a known-binary extension with valid UTF-8 content is still
-      // stored as plain text, lossless either way).
+      // must not relabel a binary workbook as text/plain. The final fallback
+      // depends on the bytes themselves: invalid UTF-8 is binary by
+      // definition and gets application/octet-stream (never text/plain,
+      // which would mislabel it and defeat the binary guards downstream);
+      // valid UTF-8 keeps text/plain unless the extension says otherwise
+      // (a known-binary extension with valid UTF-8 content still stores as
+      // plain text, lossless either way).
       const listedMimeType =
         typeof entry.mimeType === "string" && entry.mimeType
           ? entry.mimeType
           : undefined;
       const inferredMimeType = inferMimeTypeFromName(name);
+      let bytesAreValidUtf8 = true;
+      try {
+        utf8Decoder.decode(bytes);
+      } catch {
+        bytesAreValidUtf8 = false;
+      }
       const mimeType =
         listedMimeType ??
         (existing?.mimeType && existing.mimeType !== "text/plain"
@@ -324,7 +332,9 @@ export async function persistE2BWorkspace(
           : undefined) ??
         (inferredMimeType !== "application/octet-stream"
           ? inferredMimeType
-          : "text/plain");
+          : bytesAreValidUtf8
+            ? "text/plain"
+            : "application/octet-stream");
       const content = encodeWorkspaceFileContent(bytes, mimeType);
       let saved = existing;
       if (saved) {

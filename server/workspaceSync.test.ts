@@ -31,10 +31,12 @@ vi.mock("./db", () => ({
     state.files.push(file);
     return file;
   },
-  updateWorkspaceFileForUser: async (ownerId: number, id: number, input: { content: string }) => {
+  updateWorkspaceFileForUser: async (ownerId: number, id: number, input: { content: string; mimeType?: string; folderId?: number | null }) => {
     const file = state.files.find(f => f.id === id);
     if (!file) return undefined;
     file.content = input.content;
+    if (input.mimeType !== undefined) file.mimeType = input.mimeType;
+    if (input.folderId !== undefined) file.folderId = input.folderId;
     return file;
   },
 }));
@@ -71,9 +73,12 @@ describe("persistE2BWorkspace", () => {
     const binary = state.files.find(f => f.name === "logo.bin");
     expect(binary).toBeDefined();
     expect(isBinaryDataUri(binary!.content)).toBe(true);
-    expect(decodeWorkspaceFileContent(binary!.content)).toEqual(
+    expect(decodeWorkspaceFileContent(binary!.content, binary!.mimeType)).toEqual(
       Buffer.from([0x44, 0x49, 0x52, 0x43, 0x80, 0x81])
     );
+    // A new plain-text file with no listing MIME stays text/plain — the
+    // extension-inference fallback must not relabel it octet-stream.
+    expect(state.files[0].mimeType).toBe("text/plain");
     expect(state.folders.map(f => f.name)).toEqual(["site", "assets"]);
   });
 
@@ -147,8 +152,8 @@ describe("persistE2BWorkspace", () => {
     } as never;
     expect(await persistE2BWorkspace(8, xlsxSandbox)).toBe(1);
     expect(state.files[0].name).toBe("report.xlsx");
-    expect(state.files[0].content).toContain("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,");
-    expect(decodeWorkspaceFileContent(state.files[0].content)).toEqual(Buffer.from(workbook));
+    expect(state.files[0].content).toContain("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;nova-binary;base64,");
+    expect(decodeWorkspaceFileContent(state.files[0].content, state.files[0].mimeType)).toEqual(Buffer.from(workbook));
     // Restore writes the decoded bytes, not the stored base64 text.
     const written: Array<{ path: string; bytes: unknown }> = [];
     (xlsxSandbox as never as { files: { write: unknown } }).files.write = async (path: string, bytes: unknown) => {
@@ -159,11 +164,74 @@ describe("persistE2BWorkspace", () => {
     expect(Buffer.from(written[0].bytes as Uint8Array)).toEqual(Buffer.from(workbook));
   });
 
+  it("preserves an existing binary MIME type when the listing entry omits one", async () => {
+    // Regression: an E2B listing without mimeType used to relabel the row
+    // text/plain, breaking preview/download for the workbook.
+    const workbook = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x80, 0xff]);
+    state.files.push({
+      id: 7,
+      name: "report.xlsx",
+      folderId: null,
+      content: "stale",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const noMimeSandbox = {
+      files: {
+        list: vi.fn(async () => [
+          { path: `${E2B_WORKSPACE_DIR}/report.xlsx`, type: "file" },
+        ]),
+        read: vi.fn(async () => workbook),
+      },
+    } as never;
+    expect(await persistE2BWorkspace(8, noMimeSandbox)).toBe(1);
+    expect(state.files[0].mimeType).toBe(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    expect(decodeWorkspaceFileContent(state.files[0].content, state.files[0].mimeType)).toEqual(
+      Buffer.from(workbook)
+    );
+  });
+
+  it("infers a binary MIME type from the file name for new files without one", async () => {
+    const workbook = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x80, 0xff]);
+    const noMimeSandbox = {
+      files: {
+        list: vi.fn(async () => [
+          { path: `${E2B_WORKSPACE_DIR}/fresh.xlsx`, type: "file" },
+        ]),
+        read: vi.fn(async () => workbook),
+      },
+    } as never;
+    expect(await persistE2BWorkspace(8, noMimeSandbox)).toBe(1);
+    expect(state.files[0].mimeType).toBe(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    expect(state.files[0].content).toContain(";nova-binary;base64,");
+  });
+
   it("encodes plain text as itself and detects data URIs", () => {
     expect(encodeWorkspaceFileContent(new TextEncoder().encode("hello"), "text/plain")).toBe("hello");
     expect(isBinaryDataUri("hello")).toBe(false);
     expect(isBinaryDataUri("data:text/plain;base64,aGVsbG8=")).toBe(true);
     expect(decodeWorkspaceFileContent("hello").toString("utf8")).toBe("hello");
+  });
+
+  it("round-trips literal text that begins with a data-URI prefix without corruption", async () => {
+    // A text file whose content merely starts with `data:<mime>;base64,`
+    // must store and restore as that literal text, never decode to garbage.
+    const literal = "data:text/plain;base64,aGVsbG8=";
+    const stored = encodeWorkspaceFileContent(
+      new TextEncoder().encode(literal),
+      "text/plain"
+    );
+    expect(stored).toContain(";nova-binary;base64,");
+    expect(decodeWorkspaceFileContent(stored, "text/plain").toString("utf8")).toBe(literal);
+    // Even stored plainly (pre-marker rows), a text/plain row restores verbatim.
+    expect(decodeWorkspaceFileContent(literal, "text/plain").toString("utf8")).toBe(literal);
+    // A legacy unmarked upload on a binary row still decodes to exact bytes.
+    expect(
+      decodeWorkspaceFileContent("data:image/png;base64,aGk=", "image/png")
+    ).toEqual(Buffer.from("hi"));
   });
 });
 

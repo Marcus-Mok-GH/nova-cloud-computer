@@ -406,17 +406,30 @@ vi.mock("./workspace/workspaceSync", () => ({
   persistWorkspaceTextFile: vi.fn(async () => true),
   // Faithful copy of the real helper (partial mocking trips a circular
   // import through ../db in this suite).
-  isBinaryDataUri: (content: string) => /^data:([^;,]+);base64,([\s\S]*)$/i.test(content),
+  isBinaryDataUri: (content: string) =>
+    /^data:([^;,]+);nova-binary;base64,([\s\S]*)$/i.test(content) ||
+    /^data:([^;,]+);base64,([\s\S]*)$/i.test(content),
   encodeWorkspaceFileContent: (bytes: Uint8Array, mimeType: string) => {
+    let text: string;
     try {
-      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
-      return `data:${mimeType || "application/octet-stream"};base64,${Buffer.from(bytes).toString("base64")}`;
+      return `data:${mimeType || "application/octet-stream"};nova-binary;base64,${Buffer.from(bytes).toString("base64")}`;
     }
+    if (/^data:([^;,]+);base64,([\s\S]*)$/i.test(text))
+      return `data:${mimeType || "application/octet-stream"};nova-binary;base64,${Buffer.from(bytes).toString("base64")}`;
+    return text;
   },
-  decodeWorkspaceFileContent: (content: string) => {
-    const match = /^data:([^;,]+);base64,([\s\S]*)$/i.exec(content);
-    return match ? Buffer.from(match[2], "base64") : Buffer.from(content, "utf8");
+  decodeWorkspaceFileContent: (content: string, mimeType?: string | null) => {
+    const marked = /^data:([^;,]+);nova-binary;base64,([\s\S]*)$/i.exec(content);
+    if (marked) return Buffer.from(marked[2], "base64");
+    const isBinaryMime =
+      mimeType != null && mimeType !== "" && mimeType !== "text/plain" && !mimeType.startsWith("text/");
+    if (isBinaryMime) {
+      const legacy = /^data:([^;,]+);base64,([\s\S]*)$/i.exec(content);
+      if (legacy) return Buffer.from(legacy[2], "base64");
+    }
+    return Buffer.from(content, "utf8");
   },
 }));
 

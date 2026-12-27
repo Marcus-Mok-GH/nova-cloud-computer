@@ -1833,6 +1833,9 @@ ${
         // call to address the actual cause or ends the turn and tells the
         // user what failed.
         const attemptKey = `${call.name}:${call.arguments.slice(0, 2000)}`;
+        // Full arguments, not the truncated attemptKey: two long calls that differ
+        // only past the prefix must not resolve each other's failures.
+        const resolveKey = `${call.name}\u0000${call.arguments}`;
         const priorAttempt = failedAttempts.get(attemptKey);
         if (priorAttempt !== undefined && priorAttempt.count >= 2) {
           const refusal =
@@ -1962,13 +1965,13 @@ ${
         lastRoundSummaries.push(toolSummary(call, execution));
         if (execution.ok) {
           // A retry that succeeded resolves its earlier identical failure.
-          failedSteps.delete(attemptKey);
+          failedSteps.delete(resolveKey);
         } else {
           const failureText =
             execution.result.length > 240
               ? `${execution.result.slice(0, 240)}…`
               : execution.result;
-          failedSteps.set(attemptKey, `${call.name} - ${failureText}`);
+          failedSteps.set(resolveKey, `${call.name} - ${failureText}`);
           if (isPlanTool(call.name))
             planWriteFailure = `${call.name} - ${failureText}`;
           const attempt = failedAttempts.get(attemptKey);

@@ -6197,6 +6197,36 @@ describe("Nova tool-calling workspace agent", () => {
     expect(result.message.content).not.toContain("storage hiccup");
   });
 
+  it("keeps a failed step when a later call only matches its arguments up to the truncation point", async () => {
+    // Two long create_file calls share the first 2,000 characters of their
+    // arguments and differ only after that; the second must not resolve the first.
+    const pad = "x".repeat(2100);
+    const failingArgs = JSON.stringify({ name: "long.txt", content: pad + "A" });
+    const laterArgs = JSON.stringify({ name: "long.txt", content: pad + "B" });
+    createFile.mockRejectedValueOnce(new Error("storage hiccup"));
+    chatWithAiGateway
+      .mockReset()
+      .mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [{ id: "call-1", name: "create_file", arguments: failingArgs }],
+        })
+      )
+      .mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [{ id: "call-2", name: "create_file", arguments: laterArgs }],
+        })
+      )
+      .mockRejectedValue(
+        new AiGatewayClientError(
+          "The service may be temporarily overloaded, please try again later",
+          "rate_limit"
+        )
+      );
+    const result = await runWorkspaceAgent(1, 3, "create long.txt");
+    expect(result.message.content).toContain("Steps that failed during this run");
+    expect(result.message.content).toContain("storage hiccup");
+  });
+
   it("retries an upstream 429 three times through the fallback chain before reporting the throttle", async () => {
     chatWithAiGateway
       .mockRejectedValueOnce(

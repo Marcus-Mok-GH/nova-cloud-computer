@@ -600,6 +600,26 @@ describe("AI gateway client", () => {
     expect(body).toEqual({ model: "subq-savant-1.5", messages: [{ role: "user", content: "hi" }], reasoning_effort: "low" });
   });
 
+  it("falls back to the Pollinations chain behind a transiently failed NaraRouter hop", async () => {
+    // The entitled hop crosses to NaraRouter first; a retryable failure
+    // there still degrades to the built-in Pollinations chain behind it,
+    // served with the Pollinations credential (never the NaraRouter key).
+    getModelAccess.mockResolvedValue("plus");
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "overloaded" } }), { status: 429, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "luna reply" } }] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "fallback reply" } }] }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "glm-5.3-flash" });
+    expect(result).toMatchObject({ text: "luna reply" });
+    const calls = (globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls;
+    expect(String(calls[0][0])).toBe(`${NARAROUTER_BASE_URL}/chat/completions`);
+    expect(calls[0][1].headers).toMatchObject({ Authorization: `Bearer ${NARAROUTER_KEY}` });
+    expect(String(calls[1][0])).toBe(`${MIRROR_URL}/chat/completions`);
+    expect(calls[1][1].headers).toMatchObject({ Authorization: `Bearer ${API_KEY}` });
+    expect(postedModels()).toEqual(["glm-5.3-flash-free", POLLINATIONS_CHAT_MODEL]);
+  });
+
   it("routes the Grok 4.7 slot to Pollinations AI", async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 200 }))

@@ -138,7 +138,7 @@ Key configuration (see `server/_core/env.ts`). Set these as Vercel Production va
 | `BYNARA_API_KEY_1`         | Server-only NaraRouter key (`sk-nry-…`) for the GLM 5.3 Flash (Plus) and Subq Savant 1.5 (Pro) slots, served from NaraRouter's free daily tokens as `glm-5.3-flash-free` and `subq-savant-1.5` |
 | `POLLINATIONS_GATEWAY_URL`   | Optional HTTPS override for the Pollinations base URL (defaults to `https://gen.pollinations.ai/v1`) |
 | `POLLINATIONS_MAX_REQUESTS_PER_WORKSPACE` | Optional per-workspace gateway request cap; unset means no cap        |
-| `POLLINATIONS_FALLBACK_MODEL` | Optional override for the built-in gateway fallback model (defaults to `z-ai/glm-5.3-flash`); set to `none`/`disabled` to disable |
+| `POLLINATIONS_FALLBACK_MODEL` | Optional override for the built-in gateway fallback model (defaults to `gpt-oss-20b`); set to `none`/`disabled` to disable |
 | `NOVA_SUPPORT_BOT_DAILY_LIMIT` | Optional per-instance daily cap for the public Q&A assistant on the landing and docs pages; defaults to `500` |
 | `OAUTH_SERVER_URL`           | Neon auth / OAuth server URL                                                    |
 | `WHOP_API_KEY`               | Server-only Whop company API key (`whop_...`); enables Pro subscription and priority checkout |
@@ -156,7 +156,7 @@ Remote database TLS certificates are verified, including when a connection URL
 uses `sslmode=require`; only `sslmode=disable` turns TLS off.
 
 The built-in gateway serves Pollinations' `openai/gpt-6-luna` with
-`z-ai/glm-5.3-flash` as the fallback for transient failures. See
+`gpt-oss-20b` (the keyless anonymous lane) as the fallback for transient failures. See
 [`docs/ai-gateway-contract.md`](docs/ai-gateway-contract.md) for the transport
 details.
 

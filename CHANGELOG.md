@@ -27,8 +27,12 @@ Routing follows the existing designated-provider pattern in
 (`sk-nry-…`), and a transient failure still falls back to the Pollinations
 chain behind the slot. GLM 5.3 Flash keeps the full effort ladder and the
 GLM reasoning contract (`thinking` + `reasoning_effort`); Subq Savant 1.5
-is non-reasoning upstream, so its selector offers `auto` alone and the
-gateway sends it the bare OpenAI-compatible body. Set
+always reasons upstream and accepts `reasoning_effort` low/high/max, so
+its selector offers `auto`/`low`/`high`/`max` and the gateway maps Nova
+levels onto that vocabulary. Only the explicitly selected, entitled chat
+hop may route to NaraRouter - the built-in chain, public/support paths,
+and single-shot completions stay on Pollinations even if a NaraRouter
+alias is configured as the fallback model. Set
 `BYNARA_API_KEY_1` in Vercel Production for the slots to answer; without
 it they fail with the usual configuration error instead of silently
 routing elsewhere.

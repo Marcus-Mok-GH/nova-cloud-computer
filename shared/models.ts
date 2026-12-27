@@ -308,8 +308,8 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     label: "Subq Savant 1.5",
     description: "Subquadratic's Savant 1.5 - very fast, huge context.",
     tier: "pro",
-    // NaraRouter's alias (see NARAROUTER_MODELS above). Non-reasoning
-    // Always-reasoning upstream accepting low/high/max (see SAVANT_EFFORTS).
+    // NaraRouter's alias (see NARAROUTER_MODELS above). Always-reasoning
+    // upstream accepting low/high/max (see SAVANT_EFFORTS).
     upstreamModel: "subq-savant-1.5",
     efforts: SAVANT_EFFORTS,
   },

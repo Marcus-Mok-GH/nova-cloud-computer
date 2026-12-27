@@ -616,15 +616,6 @@ export function isAiGatewayConfigured() {
 }
 
 /**
- * Whether the NaraRouter credential (`BYNARA_API_KEY_1`) is locally
- * configured. Exported for status surfaces; readiness for an entitled
- * NaraRouter chat hop keys off this instead of the Pollinations probe.
- */
-export function isNararouterConfigured() {
-  return !!bynaraToken();
-}
-
-/**
  * The gateway's health flags from the environment and the cached /models
  * probe - no database round-trip. The provider has no dedicated health route:
  * a successful /models round-trip proves both reachability and that the API
@@ -746,6 +737,11 @@ export async function getAiGatewayStatus(ownerId: number) {
     provider: "mistral" as const,
     model: POLLINATIONS_CHAT_MODEL,
     fallbackModel: POLLINATIONS_FALLBACK_MODEL,
+    // Whether the NaraRouter slots (GLM 5.3 Flash / Subq Savant 1.5) have
+    // their server-only credential. Local configuration only — no probe —
+    // so operators can tell a missing BYNARA_API_KEY_1 from a Pollinations
+    // outage in the status surfaces that read this shape.
+    nararouterConfigured: !!bynaraToken(),
     allowance: {
       usedRequests: allowance.usedRequests,
       maxRequests,

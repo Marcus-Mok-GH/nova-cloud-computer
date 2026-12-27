@@ -413,9 +413,8 @@ export default function Workspace() {
     const followUpSuggestions = agentIsWorking
       ? []
       : latestFollowUpSuggestions(persisted);
-    // The web sources each reply gathered, read from the internal rows the
-    // server writes directly beneath them, so a reload shows the same list
-    // under the same reply.
+    // The web sources each reply gathered, read from the internal rows that
+    // name their reply, so a reload shows the same list under the same reply.
     const citationsByReply = citationsByReplyId(persisted);
     // The autonomous goal this conversation is chasing (from the same ledger
     // rows the server reads), shown as a header badge. Null for a chat that

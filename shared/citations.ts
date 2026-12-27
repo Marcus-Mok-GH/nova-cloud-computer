@@ -96,7 +96,6 @@ export function normalizeCitations(value: unknown): MessageCitation[] {
   return citations;
 }
 
-/** Builds the internal ledger row a turn's sources are persisted as. */
 /** One turn's sources, bound to the persisted reply that gathered them. */
 export type CitationsRecord = {
   /** Ledger id of the reply these sources belong to. */

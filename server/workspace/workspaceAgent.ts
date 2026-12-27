@@ -1126,7 +1126,10 @@ ${
           !m.content.startsWith(FOLLOW_UP_MESSAGE_PREFIX) &&
           !m.content.startsWith(GOAL_MESSAGE_PREFIX) &&
           !m.content.startsWith(SCHEDULE_CLARIFICATION_MESSAGE_PREFIX) &&
-          !m.content.startsWith(CITATIONS_MESSAGE_PREFIX)
+          // Citations rows are assistant bookkeeping; a user message that
+          // merely opens with the marker is the user's words and stays in
+          // history, matching how the client renders it.
+          !(m.role === "assistant" && m.content.startsWith(CITATIONS_MESSAGE_PREFIX))
       )
       .slice(-MAX_HISTORY_MESSAGES)) {
       const turn: GatewayChatMessage = {

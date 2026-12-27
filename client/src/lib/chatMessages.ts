@@ -29,7 +29,6 @@ export {
 
 export type { MessageCitation };
 
-/** True for internal rows the UI must never show as chat bubbles. */
 /**
  * True for internal rows the UI must never show as chat bubbles. Role-aware:
  * the server writes these rows as assistant rows, so a *user* message that
@@ -727,8 +726,8 @@ export type TurnRenderItem =
       live: boolean;
       createdAt?: string | Date | null;
       /**
-       * The web sources this reply gathered, read from the citations row the
-       * server wrote beneath it. Attached after the rows are built (see
+       * The web sources this reply gathered, read from the citations row that
+       * names this reply. Attached after the rows are built (see
        * `citationsByReplyId`), so only settled replies carry it.
        */
       citations?: MessageCitation[];

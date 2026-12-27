@@ -14,6 +14,7 @@ import {
   finishAgentRunForUser,
   holdAgentRunForContinue,
   appendChatMessageForUser,
+  hasOpenEditorProcessForChat,
 } from "./db";
 import {
   autoTitleChatForUser,
@@ -94,16 +95,37 @@ export function isTransientRunError(error: unknown): boolean {
  * continuation. One helper so the budget close and the error rescue share
  * exactly the same chain mechanics; returns false whenever the row cannot
  * be held or the continuation cannot be scheduled.
+ *
+ * When an editor task is still open in this chat (the segment ended because
+ * the editor paused at its slice deadline, checkpointed and resumable), the
+ * continuation must NOT be scheduled yet: it would run in parallel with the
+ * editor's next slice on the same workspace. The run stays
+ * `awaiting_continue`, the caller detaches (rather than finishes) its
+ * durable process row, and the recovery sweep schedules the continuation
+ * once the editor row closes. Returns "deferred" for that case.
  */
+type ContinuationHold = "scheduled" | "deferred" | false;
+
 async function holdAndScheduleContinuation(
   ownerId: number,
   runId: number,
-  segment: number
-): Promise<boolean> {
+  segment: number,
+  chatId?: string
+): Promise<ContinuationHold> {
   const held = await holdAgentRunForContinue(ownerId, runId).catch(
     () => undefined
   );
-  return held ? await scheduleContinuation(runId, segment) : false;
+  if (!held) return false;
+  if (chatId) {
+    let editorOpen = false;
+    try {
+      editorOpen = await hasOpenEditorProcessForChat(chatId, 0);
+    } catch {
+      editorOpen = false;
+    }
+    if (editorOpen) return "deferred";
+  }
+  return (await scheduleContinuation(runId, segment)) ? "scheduled" : false;
 }
 
 export interface ExecuteTelegramRunInput {
@@ -176,6 +198,10 @@ export async function executeTelegramAgentRun(
       }).catch(() => undefined)
     : undefined;
   let processStatus: "completed" | "failed" = "completed";
+  // Set when the continuation deferred to a still-open editor task: the
+  // durable segment row is detached (left running) so the recovery sweep
+  // chains the continuation after the editor finishes.
+  let deferredToEditor = false;
   let streamedText = "";
   /* No "Thinking..." placeholder: a placeholder became a permanent orphan bubble whenever its final edit failed, and streaming edits collided with Telegram's per-second edit limit during long runs. A typing action refreshed until the reply lands keeps the chat clean. */
   const typingTimer = setInterval(() => {
@@ -215,10 +241,18 @@ export async function executeTelegramAgentRun(
     // the next segment delivers the eventual final result itself. An
     // out-of-budget reply is a progress note, not the task's answer.
     const outOfBudget = Boolean(result.outOfBudget) && canChain;
-    const chained =
-      run && outOfBudget
-        ? await holdAndScheduleContinuation(ownerId, run.id, run.segment)
-        : false;
+    const hold = run
+      ? outOfBudget
+        ? await holdAndScheduleContinuation(
+            ownerId,
+            run.id,
+            run.segment,
+            chatId
+          )
+        : false
+      : false;
+    const chained = hold !== false;
+    if (hold === "deferred") deferredToEditor = true;
     if (!reply && !chained) {
       // No canned "Nova could not finish that reply" notice here: the run
       // deliberately posts nothing when it produces no text (see the empty
@@ -330,9 +364,11 @@ export async function executeTelegramAgentRun(
       const rescued = await holdAndScheduleContinuation(
         ownerId,
         run.id,
-        run.segment
+        run.segment,
+        chatId
       );
       if (rescued) {
+        if (rescued === "deferred") deferredToEditor = true;
         await sendTelegramMessage(
           token,
           telegramChatId,
@@ -371,9 +407,15 @@ export async function executeTelegramAgentRun(
     return { delivered: false, reply: streamedText, runId: run?.id };
   } finally {
     clearInterval(typingTimer);
-    // Close the durable row for this segment; a killed invocation never
-    // reaches this line, which is exactly how its row becomes resumable.
-    await processHandle?.finish(processStatus);
+    if (deferredToEditor) {
+      // Continuation deferred to the open editor task: leave the segment
+      // row running so the sweep chains the continuation after it closes.
+      processHandle?.detach();
+    } else {
+      // Close the durable row for this segment; a killed invocation never
+      // reaches this line, which is exactly how its row becomes resumable.
+      await processHandle?.finish(processStatus);
+    }
   }
 }
 
@@ -464,6 +506,9 @@ export async function executeWebAgentRun(
       }).catch(() => undefined)
     : undefined;
   let processStatus: "completed" | "failed" = "completed";
+  // Continuation deferred to a still-open editor task (see the Telegram
+  // path): detach the segment row instead of finishing it.
+  let deferredToEditor = false;
   try {
     // Agent-aware routing, shared by every web entry point (chats.send, the
     // SSE stream, the peak queue, continuations): a personal-agent chat runs
@@ -509,10 +554,17 @@ export async function executeWebAgentRun(
       // A segment that ran out of budget with work remaining chains to a
       // fresh serverless invocation, exactly like the Telegram path - the
       // only difference is there is no external message to send.
-      const chained =
+      const hold =
         Boolean(result.outOfBudget) && mayChain
-          ? await holdAndScheduleContinuation(ownerId, run.id, run.segment)
+          ? await holdAndScheduleContinuation(
+              ownerId,
+              run.id,
+              run.segment,
+              chatId
+            )
           : false;
+      const chained = hold !== false;
+      if (hold === "deferred") deferredToEditor = true;
       if (chained) {
         // The claimed next segment owns the ledger row now; it closes the
         // run when the task finishes.
@@ -549,9 +601,11 @@ export async function executeWebAgentRun(
       const rescued = await holdAndScheduleContinuation(
         ownerId,
         run.id,
-        run.segment
+        run.segment,
+        chatId
       );
       if (rescued) {
+        if (rescued === "deferred") deferredToEditor = true;
         const note = await appendChatMessageForUser(ownerId, {
           chatId,
           role: "assistant",
@@ -573,9 +627,15 @@ export async function executeWebAgentRun(
       ).catch(() => {});
     throw error;
   } finally {
-    // Close the durable row for this segment; a killed invocation never
-    // reaches this line, which is exactly how its row becomes resumable.
-    await processHandle?.finish(processStatus);
+    if (deferredToEditor) {
+      // Continuation deferred to the open editor task: leave the segment
+      // row running so the sweep chains the continuation after it closes.
+      processHandle?.detach();
+    } else {
+      // Close the durable row for this segment; a killed invocation never
+      // reaches this line, which is exactly how its row becomes resumable.
+      await processHandle?.finish(processStatus);
+    }
   }
 }
 

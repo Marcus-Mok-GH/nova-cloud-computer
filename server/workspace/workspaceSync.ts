@@ -8,8 +8,17 @@ import { requireWorkspaceOwner } from "./workspaceSecurity";
 import { cleanPath, folderPathOf, safeRelativePath } from "./paths";
 import { ensureE2BWorkspaceDir, E2B_WORKSPACE_DIR, type E2BSandboxLike } from "../e2b";
 
-const MAX_SYNC_FILES = 48;
-const MAX_SYNC_FILE_BYTES = 200_000;
+// Sync caps. These bound one batch sync's work; they must stay well above a
+// realistic generated project (dozens of source files plus config). The old
+// 48-file cap silently truncated larger workspaces in both directions - the
+// editor could not see most files, and files it created never reached the
+// durable store the main agent reads. 500 files / 1MB each is ample for
+// user work while keeping a single sync bounded; anything beyond is logged
+// by name instead of dropped silently.
+export const MAX_SYNC_FILES = 500;
+export const MAX_SYNC_FILE_BYTES = 1_000_000;
+/** Path segments that are tooling artifacts, never user workspace files. */
+const SYNC_EXCLUDED_SEGMENTS = new Set([".git", "node_modules"]);
 /** Throws on invalid UTF-8, which is how non-text files are detected. */
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 const INTERNAL_PATHS = new Set([".nova-task.py", "nova-manifest.json"]);
@@ -104,7 +113,7 @@ export async function persistE2BWorkspace(
   const computer = await getWorkspaceComputer(ownerId);
   await requireWorkspaceOwner(ownerId, computer.workspace.id);
   const entries = await sandbox.files.list(E2B_WORKSPACE_DIR, { depth: 50 });
-  const files = entries
+  const eligible = entries
     .filter(
       (entry: any) =>
         entry.type !== "dir" &&
@@ -122,16 +131,31 @@ export async function persistE2BWorkspace(
       if (!relative) return false;
       if (relative.startsWith("input/")) return false;
       if (relative.startsWith("output/")) return false;
-      // Hidden dot-paths are tooling metadata, not user files (.git/ holds
-      // binary index and object files that cannot round-trip through the
-      // text-only workspace_files.content column - a single DIRC insert
-      // used to abort the whole sync and blank out completed sites).
-      if (relative.split("/").some(segment => segment.startsWith("."))) {
+      // .git/ holds binary index/object files that cannot round-trip through
+      // the text-only workspace_files.content column - a single DIRC insert
+      // used to abort the whole sync and blank out completed sites - and
+      // node_modules/ is regenerable tooling bulk that would crowd real
+      // files out of the sync cap. Other dot-paths (.env, .gitignore,
+      // .github/workflows/…) are ordinary user files and must sync.
+      if (
+        relative
+          .split("/")
+          .some(segment => SYNC_EXCLUDED_SEGMENTS.has(segment))
+      ) {
         return false;
       }
       return !INTERNAL_PATHS.has(relative.split("/").pop() ?? "");
-    })
-    .slice(0, MAX_SYNC_FILES);
+    });
+  // Files beyond the cap are named in the log below rather than dropped
+  // silently - a truncated sync must be diagnosable from the server log.
+  const skippedForCap = Math.max(0, eligible.length - MAX_SYNC_FILES);
+  if (skippedForCap > 0) {
+    console.warn(
+      `[Sandbox] sync cap reached: ${MAX_SYNC_FILES} files imported, ${skippedForCap} eligible file(s) beyond the cap were not imported.`
+    );
+  }
+  const files = eligible.slice(0, MAX_SYNC_FILES);
+  const skippedOversized: string[] = [];
 
   let imported = 0;
   for (const entry of files) {
@@ -147,11 +171,11 @@ export async function persistE2BWorkspace(
     const folderName = parts.join("/");
     try {
       const bytes = await sandbox.files.read(entry.path, { format: "bytes" });
-      if (
-        !(bytes instanceof Uint8Array) ||
-        bytes.byteLength > MAX_SYNC_FILE_BYTES
-      )
+      if (!(bytes instanceof Uint8Array)) continue;
+      if (bytes.byteLength > MAX_SYNC_FILE_BYTES) {
+        skippedOversized.push(relative);
         continue;
+      }
       // The durable store keeps file content as text: skip files that are
       // not valid UTF-8 instead of storing replacement-char garbage (and,
       // before that guard existed, failing the insert and the whole sync).
@@ -199,5 +223,68 @@ export async function persistE2BWorkspace(
     }
   }
 
+  if (skippedOversized.length > 0) {
+    console.warn(
+      `[Sandbox] sync skipped ${skippedOversized.length} oversized file(s) (>${MAX_SYNC_FILE_BYTES} bytes): ${skippedOversized
+        .slice(0, 10)
+        .join(", ")}${skippedOversized.length > 10 ? ", …" : ""}`
+    );
+  }
   return imported;
+}
+
+/**
+ * Persists one text file written inside the sandbox straight into the
+ * durable store (the write-through path the editor specialist uses: every
+ * write_file lands in both stores as it happens, so the main agent and the
+ * workspace UI see the editor's files immediately and a killed slice loses
+ * nothing it already wrote). Returns false for paths that must never be
+ * user files (.git/, node_modules/) or when the save fails; never throws.
+ */
+export async function persistWorkspaceTextFile(
+  ownerId: number,
+  relativePath: string,
+  content: string
+): Promise<boolean> {
+  const safe = safeRelativePath(relativePath);
+  if (!safe) return false;
+  if (safe.split("/").some(segment => SYNC_EXCLUDED_SEGMENTS.has(segment)))
+    return false;
+  if (INTERNAL_PATHS.has(safe.split("/").pop() ?? "")) return false;
+  try {
+    const computer = await getWorkspaceComputer(ownerId);
+    await requireWorkspaceOwner(ownerId, computer.workspace.id);
+    const parts = safe.split("/");
+    const name = parts.pop();
+    if (!name) return false;
+    const folderName = parts.join("/");
+    const folderId = await ensureFolderPath(ownerId, folderName, computer);
+    if (folderName && folderId === null) return false;
+    const existing = computer.files.find(
+      file =>
+        file.name === name && (file.folderId ?? null) === (folderId ?? null)
+    );
+    if (existing) {
+      if (existing.content === content) return true;
+      const updated = await updateWorkspaceFileForUser(ownerId, existing.id, {
+        content,
+        mimeType: existing.mimeType ?? "text/plain",
+        folderId,
+      });
+      return Boolean(updated);
+    }
+    const created = await createWorkspaceFileForUser(ownerId, {
+      name,
+      content,
+      mimeType: "text/plain",
+      folderId,
+    });
+    return Boolean(created);
+  } catch (error) {
+    console.error(
+      `[Sandbox] write-through persist skipped file ${relativePath}:`,
+      error instanceof Error ? error.message : error
+    );
+    return false;
+  }
 }

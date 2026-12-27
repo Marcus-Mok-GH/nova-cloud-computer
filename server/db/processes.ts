@@ -35,6 +35,32 @@ export async function heartbeatRunningProcesses(ids: number[]): Promise<void> {
   await db.update(runningProcesses).set({ heartbeatAt: new Date(), updatedAt: new Date() }).where(and(inArray(runningProcesses.id, ids), eq(runningProcesses.status, "running")));
 }
 
+/**
+ * Merges a patch into a live process row's payload and bumps its heartbeat.
+ * The editor uses this to durably checkpoint its conversation between time
+ * slices: with `resetAttempts`, a slice that made real progress renews the
+ * row's resume budget (slices are planned continuations, not failures, so
+ * they must not burn the attempts reserved for platform kills).
+ */
+export async function checkpointRunningProcess(
+  processId: number,
+  payloadPatch: RunningProcessPayload,
+  options?: { resetAttempts?: boolean }
+) {
+  const db = await requireDb();
+  const [updated] = await db
+    .update(runningProcesses)
+    .set({
+      payload: sql`${runningProcesses.payload} || ${JSON.stringify(payloadPatch)}::jsonb`,
+      heartbeatAt: new Date(),
+      updatedAt: new Date(),
+      ...(options?.resetAttempts ? { attempts: 0 } : {}),
+    })
+    .where(and(eq(runningProcesses.id, processId), eq(runningProcesses.status, "running")))
+    .returning();
+  return updated;
+}
+
 /** Closes a process row (completed/failed); only live rows can be closed. */
 export async function finishRunningProcess(processId: number, status: "completed" | "failed", errorMessage?: string) {
   const db = await requireDb();

@@ -98,6 +98,98 @@ export type CoderToolActivity = {
   summary?: string;
 };
 
+/**
+ * Resumable state between time slices. A slice is one bounded run of the
+ * autonomous loop (bounded by the caller's deadline, i.e. one serverless
+ * invocation); when the slice ends before the task is finished, the loop
+ * returns this checkpoint and the caller stores it durably. The next slice
+ * resumes with the exact conversation, written files and counters - the
+ * task no longer restarts from a bare prompt after a platform kill or a
+ * segment deadline.
+ */
+export type CoderCheckpoint = {
+  messages: NimAgentMessage[];
+  writtenPaths: string[];
+  commandsRun: number;
+  roundsRun: number;
+  /** How many slices this task has spanned (bounded by MAX_CODER_SLICES). */
+  sliceCount: number;
+};
+
+/** Hard cap on slices per editor task, so a looping specialist dead-letters instead of resuming forever. */
+export const MAX_CODER_SLICES = 20;
+/** Minimum remaining slice time before a new model round may start. */
+const CODER_ROUND_MIN_REMAINING_MS = 10_000;
+/** Minimum remaining slice time before a tool call may start. */
+const CODER_TOOL_MIN_REMAINING_MS = 5_000;
+
+/**
+ * Validates an untrusted persisted checkpoint (JSONB from a previous slice)
+ * into a CoderCheckpoint, or undefined when it does not hold the shape the
+ * loop needs. A malformed checkpoint degrades to a fresh start rather than
+ * failing the task.
+ */
+export function parseCoderCheckpoint(value: unknown): CoderCheckpoint | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Record<string, unknown>;
+  if (!Array.isArray(raw.messages) || raw.messages.length === 0) return undefined;
+  const messages: NimAgentMessage[] = [];
+  for (const entry of raw.messages) {
+    if (!entry || typeof entry !== "object") return undefined;
+    const m = entry as Record<string, unknown>;
+    if (m.role === "system" || m.role === "user") {
+      if (typeof m.content !== "string") return undefined;
+      messages.push({ role: m.role, content: m.content });
+    } else if (m.role === "assistant") {
+      if (m.content !== undefined && m.content !== null && typeof m.content !== "string")
+        return undefined;
+      const toolCalls = Array.isArray(m.tool_calls)
+        ? (m.tool_calls as Array<Record<string, unknown>>)
+            .filter(
+              c =>
+                c && typeof c === "object" &&
+                typeof (c as { id?: unknown }).id === "string" &&
+                typeof ((c as { function?: { name?: unknown } }).function?.name) === "string"
+            )
+            .map(c => ({
+              id: String((c as { id: string }).id),
+              type: "function" as const,
+              function: {
+                name: String((c as { function: { name: string } }).function.name),
+                arguments:
+                  typeof (c as { function?: { arguments?: unknown } }).function?.arguments === "string"
+                    ? String((c as { function: { arguments: string } }).function.arguments)
+                    : "{}",
+              },
+            }))
+        : undefined;
+      messages.push({
+        role: "assistant",
+        ...(typeof m.content === "string" ? { content: m.content } : {}),
+        ...(toolCalls && toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      });
+    } else if (m.role === "tool") {
+      if (typeof m.tool_call_id !== "string" || typeof m.content !== "string")
+        return undefined;
+      messages.push({ role: "tool", tool_call_id: m.tool_call_id, content: m.content });
+    } else {
+      return undefined;
+    }
+  }
+  const writtenPaths = Array.isArray(raw.writtenPaths)
+    ? raw.writtenPaths.filter((p): p is string => typeof p === "string")
+    : [];
+  const num = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+  return {
+    messages,
+    writtenPaths,
+    commandsRun: num(raw.commandsRun),
+    roundsRun: num(raw.roundsRun),
+    sliceCount: num(raw.sliceCount),
+  };
+}
+
 export type AutonomousCoderOptions = {
   /** The coding job, described completely. */
   task: string;
@@ -107,6 +199,30 @@ export type AutonomousCoderOptions = {
   language?: string;
   /** The live workspace sandbox the specialist works in. */
   sandbox: E2BSandboxLike;
+  /**
+   * This slice's deadline (epoch ms). The loop checks it before every model
+   * round and tool call and returns an incomplete, checkpointed outcome
+   * instead of being killed mid-flight by the platform or the parent run.
+   * Omit for an unbounded run (local/tests). The parent segment's own
+   * deadline race remains as a backstop, but a checkpointed slice return
+   * happens first - and even a raced slice is recoverable because the
+   * checkpoint is persisted after every tool batch (see onCheckpoint).
+   */
+  deadlineAtMs?: number;
+  /** Resume state from a previous slice of this same task. */
+  checkpoint?: CoderCheckpoint;
+  /**
+   * Persisted after every completed tool batch while a deadline is set, so
+   * even a platform kill mid-slice leaves the latest progress durable (the
+   * caller stores it in the running-process ledger; best-effort).
+   */
+  onCheckpoint?: (checkpoint: CoderCheckpoint) => Promise<void> | void;
+  /**
+   * Write-through hook forwarded to the tool executor: called with
+   * (path, content) after each write_file lands in the sandbox, so the
+   * caller can persist the same bytes to the durable store immediately.
+   */
+  onFileWrite?: (path: string, content: string) => Promise<void> | void;
   /** Live progress notes for the user-facing activity panel. */
   onProgress?: (note: string) => void;
   /**
@@ -126,6 +242,13 @@ export type CoderOutcome =
       commandsRun: number;
       rounds: number;
       model: string;
+      /**
+       * True when this slice ended at its deadline before the task finished:
+       * `checkpoint` carries the resumable state and the caller must keep the
+       * task's durable row open for the next slice instead of completing it.
+       */
+      incomplete?: boolean;
+      checkpoint?: CoderCheckpoint;
     }
   | { kind: "single"; code: string; model: string };
 
@@ -143,30 +266,122 @@ export async function runAutonomousCoderTask(
   const trimmedTask = options.task.trim();
   if (!trimmedTask) throw new Error("A coding task is required.");
 
-  const workspaceListing = await listWorkspaceFiles(options.sandbox);
-  const intro: string[] = [];
-  if (options.language?.trim())
-    intro.push(`Target language/framework: ${options.language.trim()}`);
-  intro.push(`Coding task:\n\n${trimmedTask}`);
-  if (options.context?.trim())
+  // Slice bookkeeping: a deadline bounds this invocation only. Before every
+  // model round and tool call the loop checks the slice budget and, when it
+  // is spent, returns a checkpointed incomplete outcome - the caller stores
+  // the checkpoint durably and a fresh slice resumes the same conversation.
+  // Without a deadline (local dev, tests) the loop is unbounded as before.
+  const sliceDeadlineAtMs = options.deadlineAtMs;
+  const remainingSliceMs = (): number =>
+    sliceDeadlineAtMs === undefined
+      ? Number.POSITIVE_INFINITY
+      : sliceDeadlineAtMs - Date.now();
+  const sliceEnded = (reserveMs: number) => remainingSliceMs() <= reserveMs;
+  const buildCheckpoint = (): CoderCheckpoint => {
+    // Compact before storing so the durable payload stays small; the recent
+    // exchange the next slice actually needs is preserved by compaction.
+    compactContext(messages, { aggressive: true });
+    return {
+      messages: JSON.parse(JSON.stringify(messages)) as NimAgentMessage[],
+      writtenPaths: Array.from(writtenPaths).sort(),
+      commandsRun,
+      roundsRun,
+      sliceCount: (options.checkpoint?.sliceCount ?? 0) + 1,
+    };
+  };
+  const persistCheckpoint = async () => {
+    if (!options.onCheckpoint || sliceDeadlineAtMs === undefined) return;
+    try {
+      await options.onCheckpoint(buildCheckpoint());
+    } catch {
+      // Best-effort: the slice-end checkpoint is the guaranteed one.
+    }
+  };
+  const incompleteOutcome = (reason: string): CoderOutcome => {
+    const checkpoint = buildCheckpoint();
+    return {
+      kind: "autonomous",
+      incomplete: true,
+      checkpoint,
+      summary:
+        `The coding specialist paused (${reason}) after ${checkpoint.roundsRun} round(s): ` +
+        `it wrote ${writtenPaths.size} file(s) and ran ${commandsRun} command(s). ` +
+        `The task is not finished - it resumes automatically from where it stopped.`,
+      writtenPaths: Array.from(writtenPaths).sort(),
+      commandsRun,
+      rounds: roundsRun,
+      model: ENV.nimCoderModel,
+    };
+  };
+
+  let messages: NimAgentMessage[];
+  const writtenPaths = new Set<string>(options.checkpoint?.writtenPaths ?? []);
+  let commandsRun = options.checkpoint?.commandsRun ?? 0;
+  let roundsRun = options.checkpoint?.roundsRun ?? 0;
+  if (options.checkpoint && options.checkpoint.messages.length > 0) {
+    // Resume: replay the stored conversation exactly, then tell the model
+    // it is continuing (its last exchange may be a tool batch awaiting a
+    // reply, or the original task).
+    messages = JSON.parse(
+      JSON.stringify(options.checkpoint.messages)
+    ) as NimAgentMessage[];
+    messages.push({
+      role: "user",
+      content:
+        `[Resuming after a time-slice pause] Continue the coding task from where you left off. ` +
+        `Files you already wrote: ${writtenPaths.size > 0 ? Array.from(writtenPaths).sort().join(", ") : "(none yet)"}. ` +
+        `Verify your work with run_command before finishing, as instructed.`,
+    });
+  } else {
+    const workspaceListing = await listWorkspaceFiles(options.sandbox);
+    const intro: string[] = [];
+    if (options.language?.trim())
+      intro.push(`Target language/framework: ${options.language.trim()}`);
+    intro.push(`Coding task:\n\n${trimmedTask}`);
+    if (options.context?.trim())
+      intro.push(
+        `Existing code, errors, and other context:\n\n${options.context.trim()}`
+      );
     intro.push(
-      `Existing code, errors, and other context:\n\n${options.context.trim()}`
+      `The workspace currently holds these files (paths relative to ${E2B_WORKSPACE_DIR}):\n\n${workspaceListing.result}`
     );
-  intro.push(
-    `The workspace currently holds these files (paths relative to ${E2B_WORKSPACE_DIR}):\n\n${workspaceListing.result}`
-  );
+    messages = [
+      { role: "system", content: AUTONOMOUS_SYSTEM_PROMPT },
+      { role: "user", content: intro.join("\n\n") },
+    ];
+  }
 
-  const messages: NimAgentMessage[] = [
-    { role: "system", content: AUTONOMOUS_SYSTEM_PROMPT },
-    { role: "user", content: intro.join("\n\n") },
-  ];
-  const writtenPaths = new Set<string>();
-  let commandsRun = 0;
-  // No time cap of any kind: the specialist runs until the final summary,
-  // however long that takes.
-  let roundsRun = 0;
-
+  const initialRoundsRun = roundsRun;
+  // A resumed task that has already spent its slice budget dead-letters
+  // immediately instead of running one more slice only to be discarded by
+  // the ledger's own cap check.
+  if (
+    options.checkpoint &&
+    options.checkpoint.sliceCount >= MAX_CODER_SLICES
+  ) {
+    const checkpoint = buildCheckpoint();
+    return {
+      kind: "autonomous",
+      incomplete: true,
+      checkpoint,
+      summary:
+        `The coding specialist stopped: the task has already run too many time slices ` +
+        `(${MAX_CODER_SLICES}) without finishing, so it will not resume again. ` +
+        `It wrote ${writtenPaths.size} file(s) and ran ${commandsRun} command(s). ` +
+        `Verify the changed files and present the result honestly.`,
+      writtenPaths: Array.from(writtenPaths).sort(),
+      commandsRun,
+      rounds: roundsRun,
+      model: ENV.nimCoderModel,
+    };
+  }
   while (true) {
+    // Never start a model round the slice cannot plausibly finish: the
+    // round would be aborted at the deadline (or the platform would kill
+    // the invocation) and its reply lost. Pause with a checkpoint instead.
+    if (sliceEnded(CODER_ROUND_MIN_REMAINING_MS)) {
+      return incompleteOutcome("its time slice ended before the next step could start");
+    }
     const round = roundsRun;
     roundsRun += 1;
     // Keep the request inside the model's window before it is refused: once
@@ -177,6 +392,7 @@ export async function runAutonomousCoderTask(
     }
     let reply;
     try {
+      const remaining = remainingSliceMs();
       reply = await runNimAgentChat({
         messages,
         tools: CODER_TOOLS,
@@ -184,11 +400,31 @@ export async function runAutonomousCoderTask(
         apiUrl: ENV.nimCoderApiUrl,
         apiKey: ENV.nimCoderApiKey,
         maxTokens: SUBAGENT_MAX_TOKENS,
-        // Unbounded: the specialist is never on a clock - a request runs
-        // until the model answers, however long that takes.
-        timeoutMs: Number.POSITIVE_INFINITY,
+        // With a slice deadline the request is clamped to the slice (the
+        // deadlineAbort inside the NIM client enforces it); without one the
+        // request is unbounded, as before.
+        timeoutMs:
+          sliceDeadlineAtMs === undefined
+            ? Number.POSITIVE_INFINITY
+            : Math.max(1, remaining),
+        ...(sliceDeadlineAtMs !== undefined
+          ? { deadlineAtMs: sliceDeadlineAtMs }
+          : {}),
       });
     } catch (error) {
+      // The slice deadline landed during the model request (the NIM client
+      // aborted at the deadline): pause with the conversation intact rather
+      // than reporting a failure. The failed round produced no reply, so
+      // the checkpointed messages are exactly the pre-round state.
+      if (
+        sliceDeadlineAtMs !== undefined &&
+        (sliceEnded(0) ||
+          (error instanceof Error &&
+            (error.name === "TimeoutError" ||
+              error.message.includes("ran out of time"))))
+      ) {
+        return incompleteOutcome("its time slice ended during a model request");
+      }
       // The history outgrew the model's context window. Compact it hard and
       // retry the same round - the specialist keeps its place and the files
       // it already wrote - instead of ending the task on a limit that is
@@ -216,7 +452,10 @@ export async function runAutonomousCoderTask(
       // Some NIM-served models do not implement function calling: the
       // first request is rejected, and the task degrades to the classic
       // single-shot reply instead of failing the whole run.
-      if (error instanceof NimToolsUnsupportedError && round === 0) {
+      if (
+        error instanceof NimToolsUnsupportedError &&
+        round === initialRoundsRun
+      ) {
         const single = await runCoderTask(
           trimmedTask,
           options.context,
@@ -271,12 +510,29 @@ export async function runAutonomousCoderTask(
         function: { name: call.name, arguments: call.arguments },
       })),
     });
+    let sliceEndedDuringTools = false;
     for (const call of reply.toolCalls) {
       // Stream the call as a first-class activity: running now, settled with
       // its real outcome below. Failed calls (non-zero exit, unsafe path,
       // rejected command) show up failed, exactly like the parent agent's
       // own tool rows. An emit failure must never break the specialist.
       const args = subagentToolArgs(call.name, call.arguments);
+      // A call that cannot start inside the slice is stubbed, not executed:
+      // every tool_call still gets its tool result (the conversation stays
+      // valid), and the slice pauses right after this batch. The stubbed
+      // calls run when the next slice resumes.
+      if (!sliceEndedDuringTools && sliceEnded(CODER_TOOL_MIN_REMAINING_MS)) {
+        sliceEndedDuringTools = true;
+      }
+      if (sliceEndedDuringTools) {
+        messages.push({
+          role: "tool",
+          tool_call_id: call.id,
+          content:
+            "Not executed: the coding specialist's time slice ended before this call could start. It will run when the task resumes - do not assume its result.",
+        });
+        continue;
+      }
       const emitActivity = async (
         state: CoderToolActivity["state"],
         summary?: string
@@ -297,12 +553,19 @@ export async function runAutonomousCoderTask(
       try {
         // The per-command default in executeSubagentToolCall (not a budget)
         // bounds one command, so a hung install or build cannot wedge the
-        // specialist forever.
+        // specialist forever. With a slice deadline the command is also
+        // clamped to the slice so it cannot outlive the invocation.
+        const toolRemainingMs =
+          sliceDeadlineAtMs === undefined
+            ? undefined
+            : Math.max(0, remainingSliceMs() - CODER_TOOL_MIN_REMAINING_MS);
         execution = await executeSubagentToolCall(
           options.sandbox,
           call.name,
           call.arguments,
-          writtenPaths
+          writtenPaths,
+          toolRemainingMs,
+          options.onFileWrite
         );
       } catch (error) {
         execution = {
@@ -320,6 +583,15 @@ export async function runAutonomousCoderTask(
         tool_call_id: call.id,
         content: execution.result,
       });
+    }
+    // Durable progress after every tool batch: if the platform kills this
+    // invocation mid-next-round, the stored checkpoint already holds every
+    // completed tool result, so the resume continues instead of restarting.
+    await persistCheckpoint();
+    if (sliceEndedDuringTools) {
+      return incompleteOutcome(
+        "its time slice ended before all requested steps could run"
+      );
     }
   }
 

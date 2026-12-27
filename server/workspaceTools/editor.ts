@@ -9,11 +9,13 @@ import { sleep } from "@shared/timing";
 import {
   runAutonomousCoderTask,
   runCoderTask,
+  type CoderCheckpoint,
   type CoderOutcome,
   type CoderToolActivity,
 } from "../coder";
 import { NimConfigError } from "../nim";
 import { syncAgentSandbox } from "../sandboxWorkspace";
+import { persistWorkspaceTextFile } from "../workspace/workspaceSync";
 import { trackRunningProcess } from "../runningProcesses";
 import { recordSpecialistAcceptance } from "../workspace/workspaceAgentTypes";
 import { createProgressNudge } from "./progress";
@@ -73,6 +75,16 @@ export async function toolAcceptOwnCoding(
   };
 }
 
+/**
+ * Reserve at the end of the parent segment for checkpointing the editor
+ * slice, syncing its files back, and persisting the segment's closing
+ * reply. The editor slice stops itself this much before the segment
+ * deadline (its own checks), so the parent's deadline race is a backstop
+ * that should never fire - and even if sync overruns, the checkpoint is
+ * already durable before the sync starts.
+ */
+const EDITOR_SLICE_CLOSE_RESERVE_MS = 30_000;
+
 export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
   const {
     args,
@@ -84,6 +96,7 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
     sandbox,
     onProgress,
     onSubToolActivity,
+    deadlineAtMs,
   } = ctx;
   const task = str(args.task).trim();
   if (!task) return { ok: false, result: "A coding task is required." };
@@ -105,6 +118,16 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
         }).catch(() => undefined)
       : undefined;
   let processStatus: "completed" | "failed" = "completed";
+  // True when the specialist paused at its slice deadline with work
+  // remaining: the durable row stays open (detached, not finished) so the
+  // sweep resumes the next slice from the stored checkpoint.
+  let keepProcessOpen = false;
+  // This slice's deadline: the parent segment's deadline minus the close
+  // reserve. Undefined when the run carries no deadline (tests/direct calls).
+  const sliceDeadlineAtMs =
+    deadlineAtMs !== undefined
+      ? deadlineAtMs - EDITOR_SLICE_CLOSE_RESERVE_MS
+      : undefined;
   // One coding task, two possible shapes: with a live sandbox the
   // specialist works autonomously (it lists, reads and writes workspace
   // files and runs commands itself, and its writes sync back into the
@@ -140,6 +163,27 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
           context,
           language,
           sandbox,
+          ...(sliceDeadlineAtMs !== undefined
+            ? { deadlineAtMs: sliceDeadlineAtMs }
+            : {}),
+          // Every completed tool batch checkpoints durably, so even a
+          // platform kill mid-slice resumes from the last batch instead of
+          // restarting the task.
+          ...(process
+            ? {
+                onCheckpoint: (checkpoint: CoderCheckpoint) =>
+                  process.checkpoint(
+                    { editorCheckpoint: checkpoint },
+                    { resetAttempts: true }
+                  ),
+              }
+            : {}),
+          // Write-through: each specialist write lands in the durable store
+          // as it happens, so the main agent (which reads that store) sees
+          // the editor's files immediately - not only after the batch sync.
+          onFileWrite: async (path, content) => {
+            await persistWorkspaceTextFile(ownerId, path, content);
+          },
           onProgress: note,
           // The specialist's own tool calls stream out as real activity
           // rows, namespaced under this editor call's id so they can
@@ -165,6 +209,31 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
           ...result,
         }));
   try {
+    // No slice time left in this segment: register-only pause. The durable
+    // row above already holds the task; the sweep starts the first slice
+    // in a fresh invocation with a full budget. (This replaces the old
+    // behaviour of skipping the editor entirely when it was called late.)
+    if (
+      sandbox &&
+      sliceDeadlineAtMs !== undefined &&
+      sliceDeadlineAtMs <= Date.now()
+    ) {
+      keepProcessOpen = true;
+      return {
+        ok: true,
+        editorIncomplete: true,
+        result:
+          `The coding specialist has not started yet: this segment's time ran out before its slice could begin. ` +
+          `The task "${task.slice(0, 200)}" is recorded and the specialist will start automatically in a fresh slice - ` +
+          `do not claim the coding work is done and do not write the code yourself.`,
+        detail: "Queued for the coding specialist's next slice.",
+        action: {
+          kind: "tool",
+          name: `editor: ${task.slice(0, 45)}`,
+          operation: "completed",
+        },
+      };
+    }
     let outcome: CoderOutcome;
     try {
       outcome = await runSpecialist();
@@ -190,6 +259,41 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
         ok: true,
         result: outcome.code,
         detail: outcome.code.slice(0, 16000),
+        action: {
+          kind: "tool",
+          name: `editor: ${task.slice(0, 45)}`,
+          operation: "completed",
+        },
+      };
+    }
+    if (outcome.kind === "autonomous" && outcome.incomplete) {
+      // Slice paused with work remaining. Checkpoint FIRST (durable before
+      // anything else can overrun), then sync the sandbox backstop, and
+      // keep the process row open for the next slice. The parent segment
+      // closes out-of-budget on this result (see editorIncomplete in the
+      // run loop) and its continuation defers to this editor row.
+      keepProcessOpen = true;
+      if (outcome.checkpoint) {
+        await process
+          ?.checkpoint(
+            { editorCheckpoint: outcome.checkpoint },
+            { resetAttempts: true }
+          )
+          .catch(() => {});
+      }
+      await syncAgentSandbox(ownerId, computer.workspace.id, sandbox);
+      const pausedFileList =
+        outcome.writtenPaths.length > 0
+          ? outcome.writtenPaths.join(", ")
+          : "(none yet)";
+      return {
+        ok: true,
+        editorIncomplete: true,
+        result:
+          `The coding specialist paused at its time slice before finishing. ${outcome.summary}\n\n` +
+          `Files written so far: ${pausedFileList}. The task continues automatically in the next slice from the checkpointed conversation - ` +
+          `do NOT present this as completed work and do not write the remaining code yourself.`,
+        detail: `${outcome.summary}\n\nFiles written so far: ${pausedFileList}`,
         action: {
           kind: "tool",
           name: `editor: ${task.slice(0, 45)}`,
@@ -250,8 +354,14 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
     };
   } finally {
     nudge.stop();
-    // Close the durable row for this task; a killed invocation never reaches this line, which is exactly how its
-    // row becomes resumable.
-    await process?.finish(processStatus);
+    if (keepProcessOpen) {
+      // Paused slice: stop the beacon but leave the row running with its
+      // checkpoint - the sweep resumes the next slice in a fresh invocation.
+      process?.detach();
+    } else {
+      // Close the durable row for this task; a killed invocation never reaches this line, which is exactly how its
+      // row becomes resumable.
+      await process?.finish(processStatus);
+    }
   }
 }

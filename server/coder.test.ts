@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { runAutonomousCoderTask, runCoderTask } from "./coder";
+import {
+  parseCoderCheckpoint,
+  runAutonomousCoderTask,
+  runCoderTask,
+} from "./coder";
 
 const state = vi.hoisted(() => ({
   nimModel: "openai/gpt-6-luna",
@@ -629,5 +633,208 @@ describe("runAutonomousCoderTask", () => {
     );
     expect(firstAssistant.tool_calls[0].function.arguments).toBe("{}");
     expect(JSON.stringify(retryMessages)).not.toContain(big);
+  });
+
+  it("pauses before the first round when the slice is nearly spent, without calling the model", async () => {
+    const sandbox = fakeSandbox();
+    runNimAgentChatMock.mockResolvedValue(
+      toolCall("w1", "write_file", { path: "index.html", content: "v1" })
+    );
+
+    const outcome = await runAutonomousCoderTask({
+      task: "build the site",
+      sandbox: sandbox as never,
+      // 5s left is inside the 10s round reserve: no round may start.
+      deadlineAtMs: Date.now() + 5_000,
+    });
+
+    if (outcome.kind !== "autonomous")
+      throw new Error("expected autonomous outcome");
+    expect(outcome.incomplete).toBe(true);
+    expect(outcome.checkpoint?.sliceCount).toBe(1);
+    expect(outcome.checkpoint?.writtenPaths).toEqual([]);
+    expect(outcome.checkpoint?.roundsRun).toBe(0);
+    expect(runNimAgentChatMock).not.toHaveBeenCalled();
+    expect(sandbox.writes).toEqual([]);
+  });
+
+  it("runs a round, checkpoints the write durably, then pauses at the slice deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const start = Date.now();
+      vi.setSystemTime(start);
+      const sandbox = fakeSandbox();
+      runNimAgentChatMock.mockImplementation(async () => {
+        // The model "took" 24s of the 30s slice: the write still fits the
+        // 5s tool reserve, but no further round fits the 10s round reserve.
+        vi.setSystemTime(start + 24_000);
+        return toolCall("w1", "write_file", {
+          path: "index.html",
+          content: "v1",
+        });
+      });
+
+      const checkpoints: Array<{ writtenPaths: string[] }> = [];
+      const outcome = await runAutonomousCoderTask({
+        task: "build the site",
+        sandbox: sandbox as never,
+        deadlineAtMs: start + 30_000,
+        onCheckpoint: checkpoint => {
+          checkpoints.push(checkpoint);
+        },
+      });
+
+      if (outcome.kind !== "autonomous")
+        throw new Error("expected autonomous outcome");
+      expect(outcome.incomplete).toBe(true);
+      expect(outcome.checkpoint?.sliceCount).toBe(1);
+      expect(outcome.checkpoint?.writtenPaths).toEqual(["index.html"]);
+      expect(outcome.checkpoint?.roundsRun).toBe(1);
+      // The write landed (the sandbox records the absolute workspace path),
+      // and a checkpoint holding the relative path was persisted after the
+      // completed tool batch - before the pause even happened.
+      expect(sandbox.writes.map(w => w.path.endsWith("/index.html"))).toEqual([
+        true,
+      ]);
+      expect(checkpoints.length).toBeGreaterThan(0);
+      expect(checkpoints[checkpoints.length - 1].writtenPaths).toEqual([
+        "index.html",
+      ]);
+      // The NEXT round never started: the model was called exactly once,
+      // clamped to the slice (deadline + remaining-time timeout).
+      expect(runNimAgentChatMock).toHaveBeenCalledTimes(1);
+      const options = runNimAgentChatMock.mock.calls[0][0];
+      expect(options.deadlineAtMs).toBe(start + 30_000);
+      expect(options.timeoutMs).toBe(30_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("converts a model timeout thrown at the slice deadline into an incomplete pause, not a failure", async () => {
+    runNimAgentChatMock.mockRejectedValueOnce(
+      new Error("The coding service ran out of time.")
+    );
+    const outcome = await runAutonomousCoderTask({
+      task: "build the site",
+      sandbox: fakeSandbox() as never,
+      deadlineAtMs: Date.now() + 30_000,
+    });
+    if (outcome.kind !== "autonomous")
+      throw new Error("expected autonomous outcome");
+    expect(outcome.incomplete).toBe(true);
+    expect(outcome.checkpoint?.sliceCount).toBe(1);
+  });
+
+  it("resumes from a checkpoint: replays the conversation and continues the task", async () => {
+    runNimAgentChatMock.mockResolvedValueOnce(textReply("Finished it."));
+    const checkpoint = {
+      messages: [
+        { role: "user", content: "Build the site" },
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            {
+              id: "c1",
+              type: "function",
+              function: { name: "write_file", arguments: "{}" },
+            },
+          ],
+        },
+        { role: "tool", tool_call_id: "c1", content: "Wrote index.html" },
+      ],
+      writtenPaths: ["index.html"],
+      commandsRun: 1,
+      roundsRun: 4,
+      sliceCount: 2,
+    };
+
+    const outcome = await runAutonomousCoderTask({
+      task: "build the site",
+      sandbox: fakeSandbox() as never,
+      checkpoint,
+      deadlineAtMs: Date.now() + 120_000,
+    });
+
+    if (outcome.kind !== "autonomous")
+      throw new Error("expected autonomous outcome");
+    expect(outcome.incomplete).toBeUndefined();
+    expect(outcome.summary).toBe("Finished it.");
+    expect(outcome.rounds).toBe(5);
+    const messages = runNimAgentChatMock.mock.calls[0][0].messages;
+    // The stored conversation is replayed, plus the resume prompt.
+    expect(messages[0].content).toBe("Build the site");
+    const last = messages[messages.length - 1];
+    expect(last.role).toBe("user");
+    expect(last.content).toContain("Resuming after a time-slice pause");
+    expect(last.content).toContain("index.html");
+  });
+
+  it("dead-letters instead of slicing forever once the slice cap is reached", async () => {
+    const outcome = await runAutonomousCoderTask({
+      task: "loop forever",
+      sandbox: fakeSandbox() as never,
+      checkpoint: {
+        messages: [{ role: "user", content: "loop forever" }],
+        writtenPaths: [],
+        commandsRun: 0,
+        roundsRun: 40,
+        sliceCount: 20,
+      },
+      deadlineAtMs: Date.now() + 120_000,
+    });
+    expect(runNimAgentChatMock).not.toHaveBeenCalled();
+    expect(JSON.stringify(outcome)).toContain("too many time slices");
+  });
+
+  it("validates stored checkpoints: strict messages, tolerant scalars", () => {
+    const valid = parseCoderCheckpoint({
+      messages: [{ role: "user", content: "x" }],
+      writtenPaths: ["a.txt"],
+      commandsRun: 1,
+      roundsRun: 2,
+      sliceCount: 1,
+    });
+    expect(valid?.writtenPaths).toEqual(["a.txt"]);
+    expect(valid?.roundsRun).toBe(2);
+
+    // A damaged conversation cannot be replayed - the whole checkpoint is
+    // rejected and the task restarts fresh.
+    expect(parseCoderCheckpoint(undefined)).toBeUndefined();
+    expect(parseCoderCheckpoint(null)).toBeUndefined();
+    expect(parseCoderCheckpoint("nope")).toBeUndefined();
+    expect(parseCoderCheckpoint({ messages: "nope" })).toBeUndefined();
+    expect(parseCoderCheckpoint({ messages: [] })).toBeUndefined();
+    expect(
+      parseCoderCheckpoint({ messages: [{ role: "user" }] })
+    ).toBeUndefined();
+    expect(
+      parseCoderCheckpoint({ messages: [{ role: "tool", content: "x" }] })
+    ).toBeUndefined();
+    expect(
+      parseCoderCheckpoint({
+        messages: [{ role: "mystery", content: "x" }],
+      })
+    ).toBeUndefined();
+
+    // Scalar bookkeeping is sanitized field-by-field: a slightly damaged
+    // counter must not throw away an otherwise resumable conversation.
+    const tolerant = parseCoderCheckpoint({
+      messages: [{ role: "user", content: "x" }],
+      writtenPaths: "a.txt",
+      commandsRun: -3,
+      roundsRun: 2.9,
+      sliceCount: Number.NaN,
+    });
+    expect(tolerant?.writtenPaths).toEqual([]);
+    expect(tolerant?.commandsRun).toBe(0);
+    expect(tolerant?.roundsRun).toBe(2);
+    expect(tolerant?.sliceCount).toBe(0);
+    const mixed = parseCoderCheckpoint({
+      messages: [{ role: "user", content: "x" }],
+      writtenPaths: ["a.txt", 42, null],
+    });
+    expect(mixed?.writtenPaths).toEqual(["a.txt"]);
   });
 });

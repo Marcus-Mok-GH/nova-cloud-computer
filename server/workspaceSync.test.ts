@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { persistE2BWorkspace } from "./workspace/workspaceSync";
+import {
+  MAX_SYNC_FILE_BYTES,
+  persistE2BWorkspace,
+  persistWorkspaceTextFile,
+} from "./workspace/workspaceSync";
 import { E2B_WORKSPACE_DIR } from "./e2b";
 
 const state = vi.hoisted(() => ({
@@ -56,7 +60,6 @@ beforeEach(() => {
 describe("persistE2BWorkspace", () => {
   it("imports website files while skipping git internals and non-UTF-8 content", async () => {
     const imported = await persistE2BWorkspace(8, sandbox);
-    console.log('DEBUG folders', JSON.stringify(state.folders), 'files', JSON.stringify(state.files));
     expect(imported).toBe(1);
     expect(state.files).toHaveLength(1);
     expect(state.files[0].name).toBe("index.html");
@@ -73,5 +76,72 @@ describe("persistE2BWorkspace", () => {
     const imported = await persistE2BWorkspace(8, sandbox);
     expect(imported).toBe(1);
     expect(state.files.map(f => f.name)).toEqual(["index.html"]);
+  });
+
+  it("syncs dotfiles the workspace legitimately owns but still excludes internal trees", async () => {
+    const envSandbox = {
+      files: {
+        list: vi.fn(async () => [
+          { path: `${E2B_WORKSPACE_DIR}/index.html`, type: "file" },
+          { path: `${E2B_WORKSPACE_DIR}/.env`, type: "file" },
+          { path: `${E2B_WORKSPACE_DIR}/.gitignore`, type: "file" },
+          { path: `${E2B_WORKSPACE_DIR}/.git/config`, type: "file" },
+          { path: `${E2B_WORKSPACE_DIR}/node_modules/pkg/index.js`, type: "file" },
+        ]),
+        read: vi.fn(async (path: string) =>
+          new TextEncoder().encode(`content of ${path.split("/").pop()}`)
+        ),
+      },
+    } as never;
+    const imported = await persistE2BWorkspace(8, envSandbox);
+    expect(imported).toBe(3);
+    expect(state.files.map(f => f.name)).toEqual([
+      "index.html",
+      ".env",
+      ".gitignore",
+    ]);
+  });
+
+  it("skips files over the size cap without losing the rest", async () => {
+    const bigSandbox = {
+      files: {
+        list: vi.fn(async () => [
+          { path: `${E2B_WORKSPACE_DIR}/huge.txt`, type: "file" },
+          { path: `${E2B_WORKSPACE_DIR}/small.txt`, type: "file" },
+        ]),
+        read: vi.fn(async (path: string) => {
+          if (path.endsWith("huge.txt"))
+            return new Uint8Array(MAX_SYNC_FILE_BYTES + 1).fill(97);
+          return new TextEncoder().encode("small");
+        }),
+      },
+    } as never;
+    const imported = await persistE2BWorkspace(8, bigSandbox);
+    expect(imported).toBe(1);
+    expect(state.files.map(f => f.name)).toEqual(["small.txt"]);
+  });
+});
+
+describe("persistWorkspaceTextFile", () => {
+  it("writes a new file through to the durable store so main-agent reads see it immediately", async () => {
+    const ok = await persistWorkspaceTextFile(8, "site/app.js", "console.log(1)");
+    expect(ok).toBe(true);
+    expect(state.files.map(f => f.name)).toEqual(["app.js"]);
+    expect(state.folders.map(f => f.name)).toEqual(["site"]);
+  });
+
+  it("updates the existing file in place and refuses internal or unsafe paths", async () => {
+    state.files.push({
+      id: 42,
+      name: "app.js",
+      folderId: null,
+      content: "old",
+      mimeType: "text/javascript",
+    });
+    expect(await persistWorkspaceTextFile(8, "app.js", "new")).toBe(true);
+    expect(state.files[0].content).toBe("new");
+    expect(await persistWorkspaceTextFile(8, ".git/index", "x")).toBe(false);
+    expect(await persistWorkspaceTextFile(8, "../escape.txt", "x")).toBe(false);
+    expect(state.files).toHaveLength(1);
   });
 });

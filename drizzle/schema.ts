@@ -584,11 +584,29 @@ export const agentEmails = pgTable("agent_emails", {
 ]);
 export type AgentEmailRow = typeof agentEmails.$inferSelect;
 
+/**
+ * editor: the coding specialist's resumable slice state. The autonomous loop
+ * runs in bounded time slices (one serverless invocation each); when a slice
+ * ends before the task is finished, its conversation and progress are stored
+ * here so the next slice resumes exactly where this one stopped instead of
+ * restarting the task from a bare prompt. Messages are stored untyped
+ * (JSONB) and validated by the coder loop on resume.
+ */
+export type EditorCheckpointPayload = {
+  messages: Array<Record<string, unknown>>;
+  writtenPaths: string[];
+  commandsRun: number;
+  roundsRun: number;
+  sliceCount: number;
+};
+
 export type RunningProcessPayload = {
   /** editor: the coding task, its supporting context, and the target language. */
   task?: string;
   context?: string;
   language?: string;
+  /** editor: resumable slice state (conversation + progress) between slices. */
+  editorCheckpoint?: EditorCheckpointPayload;
   /** agent_run: the segmented-run ledger row this segment belongs to, and the segment it was executing. */
   runId?: number;
   segment?: number;

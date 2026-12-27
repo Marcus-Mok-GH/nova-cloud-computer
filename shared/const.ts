@@ -58,6 +58,13 @@ export const PLAN_APPROVAL_STATE_MESSAGE_PREFIX = "__nova_plan_approval_v1__:";
 export const SCHEDULE_CLARIFICATION_MESSAGE_PREFIX = "__nova_schedule_clarification_v1__:";
 /** One turn's tappable follow-up suggestions, rendered as chips. */
 export const FOLLOW_UP_MESSAGE_PREFIX = "__nova_follow_ups__:";
+/**
+ * One turn's web sources - the report sources of a `research_web` call and
+ * the pages `browse` opened - rendered as a collapsible list under the reply
+ * that gathered them. Versioned so a future shape can land without old rows
+ * being read as the new one.
+ */
+export const CITATIONS_MESSAGE_PREFIX = "__nova_citations_v1__:";
 
 /**
  * Every internal-row marker, for the code that has to tell a row the server
@@ -74,6 +81,7 @@ export const INTERNAL_MESSAGE_PREFIXES: readonly string[] = [
   PLAN_APPROVAL_STATE_MESSAGE_PREFIX,
   SCHEDULE_CLARIFICATION_MESSAGE_PREFIX,
   FOLLOW_UP_MESSAGE_PREFIX,
+  CITATIONS_MESSAGE_PREFIX,
 ];
 
 /**

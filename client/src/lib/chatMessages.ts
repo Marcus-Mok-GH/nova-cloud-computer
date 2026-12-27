@@ -7,10 +7,15 @@ import {
   AGENT_MODE_MESSAGE_PREFIX,
   FOLLOW_UP_MESSAGE_PREFIX,
   GOAL_MESSAGE_PREFIX,
+  CITATIONS_MESSAGE_PREFIX,
   INTERNAL_MESSAGE_PREFIXES,
 } from "@shared/const";
 import { normalizeFollowUps } from "@shared/followUps";
 import { latestAgentModeMarker } from "@shared/agentMode";
+import {
+  parseCitationsMessage,
+  type MessageCitation,
+} from "@shared/citations";
 
 export {
   CONTINUATION_PROMPT,
@@ -19,10 +24,23 @@ export {
   AGENT_MODE_MESSAGE_PREFIX,
   FOLLOW_UP_MESSAGE_PREFIX,
   GOAL_MESSAGE_PREFIX,
+  CITATIONS_MESSAGE_PREFIX,
 };
 
-/** True for internal rows the UI must never show as chat bubbles. */
-export const isInternalChatMessage = (content: string): boolean =>
+export type { MessageCitation };
+
+/**
+ * True for internal rows the UI must never show as chat bubbles. Role-aware:
+ * the server writes these rows as assistant rows, so a *user* message that
+ * merely opens with a marker is still the user's own text - it stays visible
+ * and keeps its place in the conversation instead of being silently treated
+ * as bookkeeping the server recorded.
+ */
+export const isInternalChatMessage = (
+  content: string,
+  role?: ChatRole
+): boolean =>
+  role !== "user" &&
   INTERNAL_MESSAGE_PREFIXES.some(prefix => content.startsWith(prefix));
 
 /**
@@ -164,6 +182,28 @@ export function latestFollowUpSuggestions(
     if (followUps) return followUps;
   }
   return [];
+}
+
+/**
+ * The web sources each reply gathered, keyed by that reply's ledger id. Each
+ * citations row names the reply it belongs to, so attachment follows that id
+ * wherever the row landed - a user message written between the reply and its
+ * row cannot steal the list or make it vanish. Only assistant rows are read
+ * as citation records: user text that happens to open with the marker stays
+ * the user's message and never fabricates sources for an earlier reply.
+ * Every reply keeps its own list, so an older answer does not borrow the
+ * newest turn's sources.
+ */
+export function citationsByReplyId(
+  messages: PersistedChatMessage[]
+): Map<number, MessageCitation[]> {
+  const byReply = new Map<number, MessageCitation[]>();
+  for (const message of messages) {
+    if (message.role !== "assistant") continue;
+    const record = parseCitationsMessage(message.content);
+    if (record) byReply.set(record.replyId, record.citations);
+  }
+  return byReply;
 }
 
 /** Who made a tool call: Nova itself, or the sub-agent it delegated to. */
@@ -614,7 +654,7 @@ export function reconcileChatMessages(
       submitted.some(
         message =>
           message.role === "assistant" &&
-          !isInternalChatMessage(message.content)
+          !isInternalChatMessage(message.content, message.role)
       )
   );
   const persistedToolIds = new Set<string>();
@@ -685,6 +725,12 @@ export type TurnRenderItem =
       content: string;
       live: boolean;
       createdAt?: string | Date | null;
+      /**
+       * The web sources this reply gathered, read from the citations row that
+       * names this reply. Attached after the rows are built (see
+       * `citationsByReplyId`), so only settled replies carry it.
+       */
+      citations?: MessageCitation[];
     }
   | {
       kind: "toolRun";

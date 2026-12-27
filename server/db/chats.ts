@@ -98,7 +98,12 @@ export async function listChatMessagesForUser(ownerId: number, chatId: string, a
         ? eq(chatMessages.chatId, chat.id)
         : and(eq(chatMessages.chatId, chat.id), gt(chatMessages.id, afterId))
     )
-    .orderBy(asc(chatMessages.createdAt));
+    // `id` breaks `createdAt` ties: internal rows (follow-ups, the citations
+    // ledger) are written in the same burst as the reply they belong to and can
+    // land on the same millisecond, and their order against that reply is what
+    // tells the client which turn they attach to. It also makes a full read
+    // agree with the `afterId` form, which walks ids.
+    .orderBy(asc(chatMessages.createdAt), asc(chatMessages.id));
 }
 
 

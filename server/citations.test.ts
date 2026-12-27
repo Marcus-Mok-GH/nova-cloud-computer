@@ -155,6 +155,30 @@ describe("RunCitations", () => {
     expect(block).not.toContain("https://a.example");
   });
 
+  it("lists every source it collected for the chat's collapsible", () => {
+    const citations = new RunCitations();
+    citations.record("research_web", researchArgs, {
+      ok: true,
+      citations: [
+        { url: "https://a.example", title: "A" },
+        { url: "https://b.example", title: "B" },
+      ],
+    });
+    citations.record("browse", browseArgs("open https://c.example/docs"), {
+      ok: true,
+      result: "Page text",
+    });
+
+    // Unlike the inline block, the collapsible is the turn's complete record:
+    // a source the reply links inline is still listed, since the list only
+    // appears when the reader opens it.
+    expect(citations.list()).toEqual([
+      { url: "https://a.example", title: "A" },
+      { url: "https://b.example", title: "B" },
+      { url: "https://c.example/docs", title: "c.example" },
+    ]);
+  });
+
   it("returns no block at all once every source is already linked", () => {
     const citations = new RunCitations();
     citations.record("research_web", researchArgs, {

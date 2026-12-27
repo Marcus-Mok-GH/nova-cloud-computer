@@ -1265,6 +1265,21 @@ html.reveals-ready .is-revealed {
   }
 }
 
+/* One source in a reply's citations list. The global `a` reset above zeroes
+   link colour and underline, and an unlayered rule beats Tailwind's utilities -
+   so the link states its own affordance here, where `text-primary underline`
+   would silently do nothing. */
+.citation-link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklch, var(--primary) 35%, transparent);
+  text-underline-offset: 2px;
+  transition: text-decoration-color 150ms ease;
+}
+.citation-link:hover {
+  text-decoration-color: var(--primary);
+}
+
 /* ---------------- Editorial chat workbench ---------------- */
 .chat-editorial-shell {
   isolation: isolate;

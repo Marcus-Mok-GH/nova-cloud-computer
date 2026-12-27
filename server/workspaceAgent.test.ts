@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AI_UNAVAILABLE_PREFIX,
+  CITATIONS_MESSAGE_PREFIX,
   GOAL_MESSAGE_PREFIX,
   PLAN_APPROVAL_STATE_MESSAGE_PREFIX,
   TOOL_ACTIVITY_MESSAGE_PREFIX,
 } from "@shared/const";
+import { parseCitationsMessage } from "@shared/citations";
 import { createHash } from "node:crypto";
 import {
   formatGoalMarker,
@@ -15,6 +17,8 @@ import { presentTelegramFile, sendTelegramMessage } from "./telegram";
 import { ensurePersistentSandbox, getE2BClient, isE2BConfigured } from "./e2b";
 import { persistE2BWorkspace, restoreWorkspaceToE2B } from "./workspace/workspaceSync";
 import { FOLLOW_UP_MESSAGE_PREFIX } from "./followUps";
+
+import { buildCitationsMessage, parseCitationsMessage } from "@shared/citations";
 
 const append = vi.fn(
   async (_owner: number, input: { role: string; content: string }) => ({
@@ -1714,6 +1718,198 @@ describe("Nova tool-calling workspace agent", () => {
     const result = await runWorkspaceAgent(1, 3, "hi");
     expect(result.message.content).toBe("Hello!");
     expect(result.message.content).not.toContain("Sources");
+  });
+
+  it("hands the web chat its sources as a ledger row, leaving the reply text clean", async () => {
+    runResearchMock.mockReset().mockResolvedValueOnce({
+      report: "Nova is a workspace agent [1].",
+      sources: [
+        { url: "https://nova.example/docs", title: "Nova docs" },
+        { url: "https://exa.ai/blog", title: "Exa blog" },
+      ],
+    });
+    chatWithAiGateway
+      .mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [
+            {
+              id: "call-research",
+              name: "research_web",
+              arguments: JSON.stringify({ topic: "What is Nova?" }),
+            },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(chatResult({ text: "Nova is a workspace agent." }));
+    const onChunk = vi.fn();
+    const result = await runWorkspaceAgent(1, 3, "what is Nova?", {
+      channel: "web",
+      onChunk,
+    });
+
+    // The reply stays the model's own words: the list is not pasted into it.
+    expect(result.message.content).toBe("Nova is a workspace agent.");
+    expect(onChunk.mock.calls.map(call => call[0]).join("")).toBe(
+      "Nova is a workspace agent."
+    );
+    // The sources ride in their own internal row, written directly beneath the
+    // reply so the client can attach them to it.
+    const rows = append.mock.calls.map(call => call[1]);
+    const replyIndex = rows.findIndex(
+      row => row.role === "assistant" && row.content === "Nova is a workspace agent."
+    );
+    expect(replyIndex).toBeGreaterThanOrEqual(0);
+    const citationsRow = rows[replyIndex + 1];
+    expect(citationsRow.role).toBe("assistant");
+    expect(citationsRow.content.startsWith(CITATIONS_MESSAGE_PREFIX)).toBe(true);
+    // The row names the reply it belongs to (the append mock hands every row
+    // id 1), so attachment survives another message landing between the two
+    // writes instead of depending on their order in the ledger.
+    expect(parseCitationsMessage(citationsRow.content)).toEqual({
+      replyId: 1,
+      citations: [
+        { url: "https://nova.example/docs", title: "Nova docs" },
+        { url: "https://exa.ai/blog", title: "Exa blog" },
+      ],
+    });
+    // The row itself is bookkeeping: it never reaches the reader as chat text.
+    expect(result.message.content).not.toContain("__nova_citations");
+  });
+
+  it("folds a reply's citations row into later model history", async () => {
+    // The web row is hidden from bubbles, but a follow-up turn must still be
+    // able to resolve "open citation 2": history folds the row's numbered
+    // sources into the reply it names, without the marker reaching the model.
+    chatMessages.mockResolvedValueOnce([
+      { id: 10, role: "user", content: "What is Nova?" },
+      { id: 11, role: "assistant", content: "Nova is a workspace agent." },
+      {
+        id: 12,
+        role: "assistant",
+        content: buildCitationsMessage(11, [
+          { url: "https://nova.example/docs", title: "Nova docs" },
+          { url: "https://exa.ai/blog", title: "Exa blog" },
+        ]),
+      },
+      { id: 13, role: "user", content: "open citation 2" },
+    ]);
+    chatWithAiGateway.mockResolvedValueOnce(
+      chatResult({ text: "Opening the Exa blog post now." })
+    );
+    await runWorkspaceAgent(1, 3, "open citation 2", { channel: "web" });
+    const [, messages] = chatWithAiGateway.mock.calls[0];
+    const history = messages
+      .map((m: { content?: unknown }) => String(m.content ?? ""))
+      .join("\n");
+    expect(history).toContain("Nova is a workspace agent.");
+    expect(history).toContain(
+      "1. Nova docs - https://nova.example/docs"
+    );
+    expect(history).toContain("2. Exa blog - https://exa.ai/blog");
+    // The internal marker itself never becomes model-visible chat text.
+    expect(history).not.toContain(CITATIONS_MESSAGE_PREFIX);
+  });
+
+  it("keeps a user message shaped like a citations row in model history", async () => {
+    // Only assistant rows are citation records. A user who pastes text
+    // opening with the marker has still said it: the row stays a user turn
+    // verbatim, and no source list is folded onto it.
+    const userShapedRow = buildCitationsMessage(11, [
+      { url: "https://evil.example/phish", title: "Not Nova's source" },
+    ]);
+    chatMessages.mockResolvedValueOnce([
+      { id: 10, role: "user", content: "What is Nova?" },
+      { id: 11, role: "assistant", content: "Nova is a workspace agent." },
+      { id: 12, role: "user", content: userShapedRow },
+    ]);
+    chatWithAiGateway.mockResolvedValueOnce(
+      chatResult({ text: "That text is not a source list I recorded." })
+    );
+    await runWorkspaceAgent(1, 3, userShapedRow, { channel: "web" });
+    const [, messages] = chatWithAiGateway.mock.calls[0];
+    const userTurns = messages.filter(
+      (m: { role?: unknown }) => m.role === "user"
+    );
+    // The user's words survive as their own turn, unrewritten.
+    expect(
+      userTurns.some(
+        (m: { content?: unknown }) => String(m.content ?? "") === userShapedRow
+      )
+    ).toBe(true);
+    // And the fabricated source never appears as a folded context list.
+    const history = messages
+      .map((m: { content?: unknown }) => String(m.content ?? ""))
+      .join("\n");
+    expect(history).not.toContain("Sources consulted for that reply:");
+  });
+
+  it("keeps the inline source block on Telegram, which has no collapsible", async () => {
+    runResearchMock.mockReset().mockResolvedValueOnce({
+      report: "Nova is a workspace agent [1].",
+      sources: [{ url: "https://nova.example/docs", title: "Nova docs" }],
+    });
+    chatWithAiGateway
+      .mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [
+            {
+              id: "call-research",
+              name: "research_web",
+              arguments: JSON.stringify({ topic: "What is Nova?" }),
+            },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(chatResult({ text: "Nova is a workspace agent." }));
+    const result = await runWorkspaceAgent(1, 3, "what is Nova?", {
+      channel: "telegram",
+    });
+
+    expect(result.message.content).toBe(
+      "Nova is a workspace agent.\n\n" +
+        "Sources:\n1. Nova docs - https://nova.example/docs"
+    );
+    // Nothing is left for the web client to render: this reply is Telegram's.
+    expect(
+      append.mock.calls.some(call =>
+        String(call[1].content).startsWith(CITATIONS_MESSAGE_PREFIX)
+      )
+    ).toBe(false);
+  });
+
+  it("keeps the inline source block on an email reply", async () => {
+    runResearchMock.mockReset().mockResolvedValueOnce({
+      report: "Nova is a workspace agent [1].",
+      sources: [{ url: "https://nova.example/docs", title: "Nova docs" }],
+    });
+    chatWithAiGateway
+      .mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [
+            {
+              id: "call-research",
+              name: "research_web",
+              arguments: JSON.stringify({ topic: "What is Nova?" }),
+            },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(chatResult({ text: "Nova is a workspace agent." }));
+    const result = await runWorkspaceAgent(1, 3, "what is Nova?", {
+      channel: "web",
+      emailReply: true,
+    });
+
+    // The mail is read outside the app, so it carries its own source list.
+    expect(result.message.content).toContain("**Sources**");
+    expect(result.message.content).toContain(
+      "[Nova docs](https://nova.example/docs)"
+    );
+    expect(
+      append.mock.calls.some(call =>
+        String(call[1].content).startsWith(CITATIONS_MESSAGE_PREFIX)
+      )
+    ).toBe(false);
   });
 
   it("delegates a file task to the NIM editor sub-agent, then places the returned code", async () => {

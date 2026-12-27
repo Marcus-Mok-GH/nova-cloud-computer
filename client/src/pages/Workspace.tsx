@@ -15,6 +15,7 @@ import { MarkdownText } from "@/lib/markdown";
 import { LiveActivityCard, ToolRunGroup } from "@/lib/toolActivityLine";
 import { WorkingAnimation } from "@/components/WorkingAnimation";
 import {
+  citationsByReplyId,
   buildTurnItems,
   hideRecoveredFailures,
   chatWorkflowMode,
@@ -72,6 +73,7 @@ import {
   AttachmentTray,
   CopyMessageButton,
   EnvVarRequestComposer,
+  MessageCitations,
   RegenerateMessageButton,
   SpeakMessageButton,
   TurnTimestamp,
@@ -411,6 +413,9 @@ export default function Workspace() {
     const followUpSuggestions = agentIsWorking
       ? []
       : latestFollowUpSuggestions(persisted);
+    // The web sources each reply gathered, read from the internal rows that
+    // name their reply, so a reload shows the same list under the same reply.
+    const citationsByReply = citationsByReplyId(persisted);
     // The autonomous goal this conversation is chasing (from the same ledger
     // rows the server reads), shown as a header badge. Null for a chat that
     // never had one, or whose goal the user cleared.
@@ -422,7 +427,7 @@ export default function Workspace() {
       persisted.filter(
         message =>
           parsePersistedToolActivity(message.content) ||
-          !isInternalChatMessage(message.content)
+          !isInternalChatMessage(message.content, message.role)
       )
     );
     const liveTextContent = liveEvents.reduce(
@@ -487,7 +492,13 @@ export default function Workspace() {
       })
     );
     // Recovered failures drop out per user turn, across history and this turn.
-    const rows = hideRecoveredFailures(unfilteredRows);
+    // Every settled reply then carries its own sources into the renderer,
+    // which folds them into a collapsible under that reply.
+    const rows = hideRecoveredFailures(unfilteredRows).map(row =>
+      row.kind === "reply" && row.messageId > 0
+        ? { ...row, citations: citationsByReply.get(row.messageId) }
+        : row
+    );
     // "Nova" labels the first thing it says in a turn, exactly once.
     const novaLeadsRow = (index: number) =>
       index === 0 || rows[index - 1].kind === "user";
@@ -815,6 +826,10 @@ export default function Workspace() {
                                 </div>
                               </div>
                             )}
+                            {/* The web sources this reply gathered, folded
+                                into a collapsible so the answer still reads
+                                as an answer. */}
+                            <MessageCitations citations={row.citations} />
                             {/* The sanitized error block never offers a copy:
                                 its raw detail stays out of the DOM. */}
                             {!unavailable && (

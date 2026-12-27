@@ -1,5 +1,6 @@
 import {
   AI_UNAVAILABLE_PREFIX,
+  CITATIONS_MESSAGE_PREFIX,
   GOAL_MESSAGE_PREFIX,
   INTERNAL_MESSAGE_PREFIXES,
   PLAN_APPROVAL_STATE_MESSAGE_PREFIX,
@@ -79,6 +80,12 @@ import {
   buildFollowUpMessage,
   normalizeFollowUps,
 } from "../followUps";
+import {
+  buildCitationsMessage,
+  citationsContextText,
+  normalizeCitations,
+  parseCitationsMessage,
+} from "@shared/citations";
 import { WORKSPACE_TOOLS } from "./workspaceToolSchemas";
 import {
   buildUltraplanInstruction,
@@ -296,7 +303,8 @@ export async function autoTitleChatForUser(
         !m.content.startsWith(AGENT_MODE_MESSAGE_PREFIX) &&
         !m.content.startsWith(FOLLOW_UP_MESSAGE_PREFIX) &&
         !m.content.startsWith(GOAL_MESSAGE_PREFIX) &&
-        !m.content.startsWith(SCHEDULE_CLARIFICATION_MESSAGE_PREFIX)
+        !m.content.startsWith(SCHEDULE_CLARIFICATION_MESSAGE_PREFIX) &&
+        !m.content.startsWith(CITATIONS_MESSAGE_PREFIX)
     );
     if (!firstUser || !lastAssistant) return;
     const prompt = [
@@ -1094,6 +1102,19 @@ ${
     // the reply). Merge consecutive same-role rows back into one turn: the
     // gateway validates role alternation and rejects two assistant messages
     // back to back, and joined they read as the single reply they were.
+    // A citations row is bookkeeping the reader must not see as a bubble, but
+    // its sources still belong to the model's context: on the web channel
+    // they live only in that row, so a follow-up like "open citation 2" would
+    // have no number-to-URL mapping to resolve. Fold each row's list into the
+    // reply it names (as plain numbered text, never the marker itself), the
+    // way the inline block used to travel inside the reply. Only assistant
+    // rows count - user text opening with the marker is the user's words.
+    const citationsByReply = new Map<number, string>();
+    for (const message of priorMessages) {
+      if (message.role !== "assistant") continue;
+      const record = parseCitationsMessage(message.content);
+      if (record) citationsByReply.set(record.replyId, citationsContextText(record.citations));
+    }
     const historyTurns: GatewayChatMessage[] = [];
     for (const message of priorMessages
       .filter(
@@ -1104,13 +1125,23 @@ ${
           !m.content.startsWith(PLAN_APPROVAL_STATE_MESSAGE_PREFIX) &&
           !m.content.startsWith(FOLLOW_UP_MESSAGE_PREFIX) &&
           !m.content.startsWith(GOAL_MESSAGE_PREFIX) &&
-          !m.content.startsWith(SCHEDULE_CLARIFICATION_MESSAGE_PREFIX)
+          !m.content.startsWith(SCHEDULE_CLARIFICATION_MESSAGE_PREFIX) &&
+          // Citations rows are assistant bookkeeping; a user message that
+          // merely opens with the marker is the user's words and stays in
+          // history, matching how the client renders it.
+          !(m.role === "assistant" && m.content.startsWith(CITATIONS_MESSAGE_PREFIX))
       )
       .slice(-MAX_HISTORY_MESSAGES)) {
       const turn: GatewayChatMessage = {
         role: message.role as "user" | "assistant",
         content: message.content,
       };
+      // Attach this reply's sources to its own turn before same-role merging
+      // can blend it with neighbouring narration rows.
+      if (message.role === "assistant") {
+        const sources = citationsByReply.get(message.id);
+        if (sources) turn.content = `${turn.content}\n\n${sources}`;
+      }
       const previous = historyTurns[historyTurns.length - 1];
       if (previous && previous.role === turn.role)
         previous.content = `${previous.content}\n\n${turn.content}`;
@@ -2163,14 +2194,21 @@ ${
       ? `\n\nNote: ${planWriteFailure}. The plan on file does not include that change - ask me to save it again and the revised plan will be ready to approve.`
       : "";
     if (failedPlanSave) reply += failedPlanSave;
-    // Citations sit at the bottom of the message the reader gets: every web
-    // source this run consulted that the reply does not already link. It is
-    // appended here - after the run has settled - so every way a run can end
+    // Where this run's web sources go depends on who renders the reply. The
+    // web chat draws them itself - a collapsible list under the reply, read
+    // back from the internal row written below - so its text stays the model's
+    // own words and the list survives a reload. Telegram and email have no
+    // such surface: they get the block appended to the text, listing every
+    // source the reply does not already link.
+    const inlineCitations =
+      options.channel !== "web" || Boolean(options.emailReply);
+    // Appended here - after the run has settled - so every way a run can end
     // (end_turn, a deadline close) delivers the same list, and a reply with
     // nothing cited stays exactly as the model wrote it.
-    const citationBlock = reply.trim()
-      ? citations.block(reply, citationStyleFor(options.channel))
-      : "";
+    const citationBlock =
+      reply.trim() && inlineCitations
+        ? citations.block(reply, citationStyleFor(options.channel))
+        : "";
     if (citationBlock) reply += citationBlock;
     // A run that closes with no visible reply text no longer gets the canned
     // "I could not complete that request" notice. It repeated on every
@@ -2192,6 +2230,26 @@ ${
       if (failedPlanSave) await options.onChunk?.(failedPlanSave);
     }
     const message = hasReply ? await persistAssistant(reply) : undefined;
+    // The web chat's collapsible: one internal row written directly beneath
+    // the reply holds every source this turn gathered, naming the reply's
+    // ledger id so the client attaches it to that reply even if another
+    // message lands between the two writes. Skipped when the reply itself is
+    // not there - a textless close cites nothing. A persistence failure must
+    // not break the run: the reply is already saved and the list is an extra.
+    if (message && !inlineCitations) {
+      const cited = normalizeCitations(citations.list());
+      if (cited.length > 0) {
+        try {
+          await appendChatMessageForUser(ownerId, {
+            chatId,
+            role: "assistant",
+            content: buildCitationsMessage(message.id, cited),
+          });
+        } catch (error) {
+          console.error("[Chat] failed to persist citations", error);
+        }
+      }
+    }
     // A settled planning turn offers its plan for approval whenever the plan
     // document is there to approve - written this run, or already sitting at
     // the revision an earlier turn marked ready. A step that failed along the

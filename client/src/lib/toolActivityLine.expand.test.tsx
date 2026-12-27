@@ -107,3 +107,45 @@ describe("tool expanders default to open", () => {
     expect(container!.textContent).toContain("Show fewer");
   });
 });
+
+describe("shell steps collapse once they finish", () => {
+  const shell = (
+    state: ToolActivity["state"],
+    detail?: string
+  ): ToolActivity => ({
+    id: "sh-1",
+    name: "run_bash",
+    state,
+    args: { arguments: '{"command":"npm test"}' },
+    detail,
+  });
+
+  it("stays open while running and collapses when the result lands", () => {
+    mount(<ToolRunGroup activities={[shell("running", "building")]} />);
+    const panel = () =>
+      container!.querySelector('[data-testid="plain-tool-detail"]');
+    expect(panel()).not.toBeNull();
+    expect(container!.textContent).toContain("npm test");
+
+    act(() => {
+      root?.render(
+        <ToolRunGroup activities={[shell("completed", "all tests passed")]} />
+      );
+    });
+    // The enclosing run group is still open; only the shell step folded.
+    expect(panel()).toBeNull();
+    const stepToggle = container!.querySelector(
+      '[data-testid="plain-tool-activity"] button'
+    );
+    expect(stepToggle?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("starts collapsed when a finished shell step is loaded", () => {
+    mount(
+      <ToolRunGroup activities={[shell("completed", "all tests passed")]} />
+    );
+    expect(
+      container!.querySelector('[data-testid="plain-tool-detail"]')
+    ).toBeNull();
+  });
+});

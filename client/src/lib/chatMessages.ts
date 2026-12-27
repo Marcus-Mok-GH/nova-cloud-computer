@@ -912,7 +912,52 @@ export function buildTurnItems({
     positioned.push(entry);
   }
 
-  return positioned.concat(tail);
+  return hideRecoveredFailures(positioned.concat(tail));
+}
+
+/**
+ * Drops a failed tool call the agent recovered from. When the same call (same
+ * tool, same arguments) runs again later in the turn and that attempt did not
+ * fail, the earlier failure was just a retry on the way to success, so it is
+ * not announced. A failure with no successful retry after it stays visible.
+ * Runs over the whole turn, so a retry separated from its failure by narration
+ * still counts. Emptied runs are dropped; the remaining rows keep their keys.
+ */
+export function hideRecoveredFailures(items: TurnRenderItem[]): TurnRenderItem[] {
+  const ordered = items.flatMap(item =>
+    item.kind === "toolRun" ? item.activities : []
+  );
+  const callKey = (activity: ToolActivity) =>
+    `${activity.name}\u0000${
+      typeof activity.args?.arguments === "string"
+        ? activity.args.arguments
+        : JSON.stringify(activity.args ?? {})
+    }`;
+  // Walk newest-first so each failure sees every later attempt.
+  const laterSucceeded = new Set<string>();
+  const recovered = new Set<ToolActivity>();
+  for (let index = ordered.length - 1; index >= 0; index -= 1) {
+    const activity = ordered[index];
+    const key = callKey(activity);
+    if (activity.state === "failed") {
+      if (laterSucceeded.has(key)) recovered.add(activity);
+    } else {
+      laterSucceeded.add(key);
+    }
+  }
+  if (recovered.size === 0) return items;
+  const result: TurnRenderItem[] = [];
+  for (const item of items) {
+    if (item.kind !== "toolRun") {
+      result.push(item);
+      continue;
+    }
+    const activities = item.activities.filter(
+      activity => !recovered.has(activity)
+    );
+    if (activities.length > 0) result.push({ ...item, activities });
+  }
+  return result;
 }
 
 /**

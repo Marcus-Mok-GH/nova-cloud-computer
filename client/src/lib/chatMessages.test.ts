@@ -21,6 +21,7 @@ import {
   type PersistedChatMessage,
   type ToolActivity,
   groupPersistedChatItems,
+  hideRecoveredFailures,
 } from "./chatMessages";
 
 const toolActivity: ToolActivity = {
@@ -1174,3 +1175,52 @@ describe("isContinuationPrompt", () => {
     expect(isContinuationPrompt("Build my site")).toBe(false);
   });
 });
+
+describe("hideRecoveredFailures", () => {
+  const call = (
+    id: string,
+    state: ToolActivity["state"],
+    command = "npm test"
+  ): ToolActivity => ({
+    id,
+    name: "run_bash",
+    state,
+    args: { arguments: JSON.stringify({ command }) },
+  });
+  const run = (...activities: ToolActivity[]) => ({
+    kind: "toolRun" as const,
+    key: `run-${activities[0]!.id}`,
+    activities,
+    live: false,
+  });
+  const ids = (items: ReturnType<typeof hideRecoveredFailures>) =>
+    items.flatMap(item => (item.kind === "toolRun" ? item.activities : [])).map(a => a.id);
+
+  it("hides a failure the same call recovered from, even across narration", () => {
+    const items = [
+      run(call("a", "failed")),
+      { kind: "reply" as const, key: "r", messageId: 1, content: "retrying", live: false },
+      run(call("b", "completed")),
+    ];
+    expect(ids(hideRecoveredFailures(items))).toEqual(["b"]);
+  });
+
+  it("keeps a failure with no successful retry", () => {
+    const items = [run(call("a", "failed")), run(call("b", "failed"))];
+    expect(ids(hideRecoveredFailures(items))).toEqual(["a", "b"]);
+  });
+
+  it("keeps a failure whose later attempt used different arguments", () => {
+    const items = [
+      run(call("a", "failed", "npm test")),
+      run(call("b", "completed", "npm run lint")),
+    ];
+    expect(ids(hideRecoveredFailures(items))).toEqual(["a", "b"]);
+  });
+
+  it("returns the same items when nothing recovered", () => {
+    const items = [run(call("a", "completed"))];
+    expect(hideRecoveredFailures(items)).toBe(items);
+  });
+});
+

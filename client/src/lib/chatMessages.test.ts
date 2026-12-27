@@ -1218,6 +1218,38 @@ describe("hideRecoveredFailures", () => {
     expect(ids(hideRecoveredFailures(items))).toEqual(["a", "b"]);
   });
 
+  it("never matches arguments that may be truncated in the preview", () => {
+    const long = "x".repeat(500);
+    const withArgs = (id: string, state: ToolActivity["state"], tail: string): ToolActivity => ({
+      id,
+      name: "create_file",
+      state,
+      args: { arguments: long + tail },
+    });
+    const items = [
+      run(withArgs("a", "failed", "A")),
+      run(withArgs("b", "completed", "B")),
+    ];
+    expect(ids(hideRecoveredFailures(items))).toEqual(["a", "b"]);
+  });
+
+  it("resets recovery state at each user turn", () => {
+    const user = (id: number) => ({
+      kind: "user" as const,
+      key: `user-${id}`,
+      messageId: id,
+      content: "go",
+      pending: false,
+    });
+    const items = [
+      user(1),
+      run(call("a", "failed")),
+      user(2),
+      run(call("b", "completed")),
+    ];
+    expect(ids(hideRecoveredFailures(items))).toEqual(["a", "b"]);
+  });
+
   it("returns the same items when nothing recovered", () => {
     const items = [run(call("a", "completed"))];
     expect(hideRecoveredFailures(items)).toBe(items);

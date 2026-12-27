@@ -912,33 +912,67 @@ export function buildTurnItems({
     positioned.push(entry);
   }
 
-  return hideRecoveredFailures(positioned.concat(tail));
+  return positioned.concat(tail);
 }
 
 /**
- * Drops a failed tool call the agent recovered from. When the same call (same
- * tool, same arguments) runs again later in the turn and that attempt did not
- * fail, the earlier failure was just a retry on the way to success, so it is
- * not announced. A failure with no successful retry after it stays visible.
- * Runs over the whole turn, so a retry separated from its failure by narration
- * still counts. Emptied runs are dropped; the remaining rows keep their keys.
+ * The longest argument preview the server emits for a tool step. Anything at
+ * or past this length may be cut short, so two such previews cannot prove two
+ * calls are the same call.
  */
-export function hideRecoveredFailures(items: TurnRenderItem[]): TurnRenderItem[] {
+export const TOOL_ARGS_PREVIEW_LIMIT = 500;
+
+/**
+ * Drops a failed tool call the agent recovered from, one user turn at a time.
+ * When the same call (same tool, same arguments) runs again later in that turn
+ * and that attempt did not fail, the earlier failure was just a retry on the
+ * way to success, so it is not announced. A failure with no successful retry
+ * stays visible, and a call whose arguments may be truncated is never matched.
+ * Recovery state resets at each user row, so an earlier turn's failure cannot
+ * be cleared by a later turn's call. Emptied runs are dropped; the remaining
+ * rows keep their keys.
+ */
+export function hideRecoveredFailures(rows: TurnRenderItem[]): TurnRenderItem[] {
+  const result: TurnRenderItem[] = [];
+  let turn: TurnRenderItem[] = [];
+  let changed = false;
+  const flush = () => {
+    const filtered = hideRecoveredFailuresInTurn(turn);
+    if (filtered !== turn) changed = true;
+    result.push(...filtered);
+    turn = [];
+  };
+  for (const row of rows) {
+    if (row.kind === "user") {
+      flush();
+      result.push(row);
+    } else {
+      turn.push(row);
+    }
+  }
+  flush();
+  return changed ? result : rows;
+}
+
+function hideRecoveredFailuresInTurn(items: TurnRenderItem[]): TurnRenderItem[] {
   const ordered = items.flatMap(item =>
     item.kind === "toolRun" ? item.activities : []
   );
-  const callKey = (activity: ToolActivity) =>
-    `${activity.name}\u0000${
-      typeof activity.args?.arguments === "string"
-        ? activity.args.arguments
-        : JSON.stringify(activity.args ?? {})
-    }`;
+  const callKey = (activity: ToolActivity): string | null => {
+    const args = activity.args?.arguments;
+    if (typeof args === "string") {
+      if (args.length >= TOOL_ARGS_PREVIEW_LIMIT) return null;
+      return `${activity.name}\u0000${args}`;
+    }
+    return `${activity.name}\u0000${JSON.stringify(activity.args ?? {})}`;
+  };
   // Walk newest-first so each failure sees every later attempt.
   const laterSucceeded = new Set<string>();
   const recovered = new Set<ToolActivity>();
   for (let index = ordered.length - 1; index >= 0; index -= 1) {
     const activity = ordered[index];
     const key = callKey(activity);
+    if (key === null) continue;
     if (activity.state === "failed") {
       if (laterSucceeded.has(key)) recovered.add(activity);
     } else {

@@ -223,6 +223,15 @@ export type AutonomousCoderOptions = {
    * caller can persist the same bytes to the durable store immediately.
    */
   onFileWrite?: (path: string, content: string) => Promise<void> | void;
+  /**
+   * Called after a tool batch that executed run_command, BEFORE the batch's
+   * checkpoint is persisted. Commands can create/modify files in the sandbox
+   * without any write_file write-through, so the caller syncs the sandbox to
+   * the durable store here; if this throws, the checkpoint does not advance
+   * past the command batch (it must never claim effects a later restore
+   * would not reproduce).
+   */
+  onCommandsSettled?: () => Promise<void> | void;
   /** Live progress notes for the user-facing activity panel. */
   onProgress?: (note: string) => void;
   /**
@@ -277,12 +286,28 @@ export async function runAutonomousCoderTask(
       ? Number.POSITIVE_INFINITY
       : sliceDeadlineAtMs - Date.now();
   const sliceEnded = (reserveMs: number) => remainingSliceMs() <= reserveMs;
+  // True when a model request (including the single-shot fallback) was cut
+  // short by THIS slice's deadline rather than failing on its own merits:
+  // either the deadline has now passed, or the client aborted with its
+  // timeout error. Such errors pause the slice; they are not task failures.
+  const isSliceDeadlineAbort = (error: unknown): boolean =>
+    sliceDeadlineAtMs !== undefined &&
+    (sliceEnded(0) ||
+      (error instanceof Error &&
+        (error.name === "TimeoutError" ||
+          error.message.includes("ran out of time"))));
   const buildCheckpoint = (): CoderCheckpoint => {
-    // Compact before storing so the durable payload stays small; the recent
-    // exchange the next slice actually needs is preserved by compaction.
-    compactContext(messages, { aggressive: true });
+    // Compact a COPY before storing so the durable payload stays small. The
+    // live conversation is left untouched: aggressive compaction truncates
+    // recent tool results and stubs older ones, and the model must still
+    // receive this batch's full results on its next request — only the
+    // stored resume copy pays that price.
+    const stored = JSON.parse(
+      JSON.stringify(messages)
+    ) as NimAgentMessage[];
+    compactContext(stored, { aggressive: true });
     return {
-      messages: JSON.parse(JSON.stringify(messages)) as NimAgentMessage[],
+      messages: stored,
       writtenPaths: Array.from(writtenPaths).sort(),
       commandsRun,
       roundsRun,
@@ -416,13 +441,7 @@ export async function runAutonomousCoderTask(
       // aborted at the deadline): pause with the conversation intact rather
       // than reporting a failure. The failed round produced no reply, so
       // the checkpointed messages are exactly the pre-round state.
-      if (
-        sliceDeadlineAtMs !== undefined &&
-        (sliceEnded(0) ||
-          (error instanceof Error &&
-            (error.name === "TimeoutError" ||
-              error.message.includes("ran out of time"))))
-      ) {
+      if (isSliceDeadlineAbort(error)) {
         return incompleteOutcome("its time slice ended during a model request");
       }
       // The history outgrew the model's context window. Compact it hard and
@@ -456,11 +475,28 @@ export async function runAutonomousCoderTask(
         error instanceof NimToolsUnsupportedError &&
         round === initialRoundsRun
       ) {
-        const single = await runCoderTask(
-          trimmedTask,
-          options.context,
-          options.language
-        );
+        // The fallback inherits this slice's deadline: a pending single-shot
+        // request must not outlive the slice (it would bypass every slice
+        // check above). Deadline expiry degrades to a checkpointed pause —
+        // the next slice retries the same fallback from the same state.
+        let single: CoderResult;
+        try {
+          single = await runCoderTask(
+            trimmedTask,
+            options.context,
+            options.language,
+            sliceDeadlineAtMs !== undefined
+              ? { deadlineAtMs: sliceDeadlineAtMs }
+              : undefined
+          );
+        } catch (fallbackError) {
+          if (isSliceDeadlineAbort(fallbackError)) {
+            return incompleteOutcome(
+              "its time slice ended during a model request"
+            );
+          }
+          throw fallbackError;
+        }
         return { kind: "single", ...single };
       }
       // Once the specialist has touched the workspace, a retry would
@@ -511,6 +547,7 @@ export async function runAutonomousCoderTask(
       })),
     });
     let sliceEndedDuringTools = false;
+    let batchRanCommand = false;
     for (const call of reply.toolCalls) {
       // Stream the call as a first-class activity: running now, settled with
       // its real outcome below. Failed calls (non-zero exit, unsafe path,
@@ -573,7 +610,10 @@ export async function runAutonomousCoderTask(
           result: `The tool call failed: ${errorMessage(error, "unknown error")}`,
         };
       }
-      if (call.name === "run_command") commandsRun += 1;
+      if (call.name === "run_command") {
+        commandsRun += 1;
+        batchRanCommand = true;
+      }
       await emitActivity(
         execution.ok ? "completed" : "failed",
         subagentToolSummary(call.name, args, execution.ok)
@@ -584,10 +624,27 @@ export async function runAutonomousCoderTask(
         content: execution.result,
       });
     }
+    // Command effects (files a command created or modified) live only in
+    // the sandbox until synced. Settle them BEFORE the checkpoint records
+    // this batch as done: if the sync fails, the checkpoint does not
+    // advance past the command batch, so a later restore can never replay
+    // a conversation claiming sandbox state the durable store lacks.
+    let effectsSettled = true;
+    if (batchRanCommand && options.onCommandsSettled) {
+      try {
+        await options.onCommandsSettled();
+      } catch (error) {
+        effectsSettled = false;
+        console.error(
+          "[Coder] could not persist command effects before checkpointing:",
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
     // Durable progress after every tool batch: if the platform kills this
     // invocation mid-next-round, the stored checkpoint already holds every
     // completed tool result, so the resume continues instead of restarting.
-    await persistCheckpoint();
+    if (effectsSettled) await persistCheckpoint();
     if (sliceEndedDuringTools) {
       return incompleteOutcome(
         "its time slice ended before all requested steps could run"
@@ -613,7 +670,8 @@ export async function runAutonomousCoderTask(
 export async function runCoderTask(
   task: string,
   context?: string,
-  language?: string
+  language?: string,
+  options?: { deadlineAtMs?: number }
 ): Promise<CoderResult> {
   const trimmedTask = task.trim();
   if (!trimmedTask) throw new Error("A coding task is required.");
@@ -633,8 +691,16 @@ export async function runCoderTask(
     apiUrl: ENV.nimCoderApiUrl,
     apiKey: ENV.nimCoderApiKey,
     maxTokens: SUBAGENT_MAX_TOKENS,
-    // Unbounded: the specialist is never on a clock.
-    timeoutMs: Number.POSITIVE_INFINITY,
+    // Unbounded unless the caller bounds this slice: with a deadline the
+    // request is clamped to it (the NIM client aborts at the deadline), so
+    // a fallback single-shot can never outlive its slice/segment.
+    timeoutMs:
+      options?.deadlineAtMs === undefined
+        ? Number.POSITIVE_INFINITY
+        : Math.max(1, options.deadlineAtMs - Date.now()),
+    ...(options?.deadlineAtMs !== undefined
+      ? { deadlineAtMs: options.deadlineAtMs }
+      : {}),
   });
   return { code: code.trim(), model: ENV.nimCoderModel };
 }

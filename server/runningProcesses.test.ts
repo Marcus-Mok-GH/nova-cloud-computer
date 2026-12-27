@@ -21,7 +21,7 @@ const hoisted = vi.hoisted(() => ({
   holdAgentRunForContinue: vi.fn(async () => undefined as unknown),
   appendChatMessageForUser: vi.fn(async () => ({})),
   getChatForUser: vi.fn(async () => undefined as unknown),
-  scheduleContinuation: vi.fn(async () => true),
+  scheduleContinuation: vi.fn(async () => "scheduled" as const),
   runAutonomousCoderTask: vi.fn(async () => ({
     kind: "autonomous" as const,
     summary: "Built the site.",
@@ -33,6 +33,7 @@ const hoisted = vi.hoisted(() => ({
   syncAgentSandbox: vi.fn(async () => 3),
   prepareAgentSandbox: vi.fn(async () => ({ sandboxId: "sbx-1" }) as unknown),
   checkpointRunningProcess: vi.fn(async () => undefined as unknown),
+  pauseRunningProcess: vi.fn(async () => undefined as unknown),
   ensurePersistentSandbox: vi.fn(async () => ({ sandboxId: "sbx-1" })),
   getE2BClient: vi.fn(() => ({}) as unknown),
   backgroundWork: [] as Array<Promise<unknown>>,
@@ -53,6 +54,7 @@ vi.mock("./db", () => ({
   claimRunningProcess: hoisted.claimRunningProcess,
   failRunningProcess: hoisted.failRunningProcess,
   checkpointRunningProcess: hoisted.checkpointRunningProcess,
+  pauseRunningProcess: hoisted.pauseRunningProcess,
   hasLiveRunningProcessForChat: hoisted.hasLiveRunningProcessForChat,
   hasOpenEditorProcessForChat: hoisted.hasOpenEditorProcessForChat,
   getAgentRunById: hoisted.getAgentRunById,
@@ -149,6 +151,7 @@ describe("Running-process recovery", () => {
     hoisted.ensurePersistentSandbox.mockResolvedValue({ sandboxId: "sbx-1" });
     hoisted.prepareAgentSandbox.mockResolvedValue({ sandboxId: "sbx-1" });
     hoisted.checkpointRunningProcess.mockResolvedValue(undefined);
+    hoisted.pauseRunningProcess.mockResolvedValue(undefined);
     hoisted.runAutonomousCoderTask.mockResolvedValue({
       kind: "autonomous",
       summary: "Built the site.",
@@ -170,7 +173,7 @@ describe("Running-process recovery", () => {
     hoisted.hasLiveRunningProcessForChat.mockResolvedValue(false);
     hoisted.hasOpenEditorProcessForChat.mockResolvedValue(false);
     hoisted.holdAgentRunForContinue.mockResolvedValue(undefined);
-    hoisted.scheduleContinuation.mockResolvedValue(true);
+    hoisted.scheduleContinuation.mockResolvedValue("scheduled");
     hoisted.claimRunningProcess.mockResolvedValue(undefined);
     hoisted.listStaleRunningProcesses.mockResolvedValue([]);
     hoisted.registerRunningProcess.mockImplementation(
@@ -235,6 +238,33 @@ describe("Running-process recovery", () => {
         payload: { task: "x" },
       });
       expect(handle).toBeUndefined();
+    });
+
+    it("detach stops the beacon, backdates the row for immediate reclaim, and never finishes it", async () => {
+      const handle = await trackRunningProcess({
+        workspaceId: 51,
+        chatId: "chat-abc",
+        kind: "editor",
+        payload: { task: "Build the landing page" },
+      });
+      expect(handle).toBeDefined();
+      handle!.detach();
+      await flushBackgroundWork();
+      // Planned pause: the row stays running for the next slice and is made
+      // immediately claimable (heartbeat backdated past the stale window),
+      // so resumption does not depend on later request traffic kicking a
+      // sweep. It is NOT finished.
+      expect(hoisted.pauseRunningProcess).toHaveBeenCalledWith(
+        handle!.id,
+        expect.any(Date)
+      );
+      const pausedAt = hoisted.pauseRunningProcess.mock.calls[0][1] as Date;
+      expect(Date.now() - pausedAt.getTime()).toBeGreaterThanOrEqual(60_000);
+      expect(hoisted.finishRunningProcess).not.toHaveBeenCalled();
+      // detach is idempotent: no second pause.
+      handle!.detach();
+      await flushBackgroundWork();
+      expect(hoisted.pauseRunningProcess).toHaveBeenCalledTimes(1);
     });
 
     it("resolves the workspace for an agent-run process and carries its resume payload", async () => {
@@ -421,6 +451,33 @@ describe("Running-process recovery", () => {
         { editorCheckpoint: nextSliceCheckpoint },
         { resetAttempts: true }
       );
+      expect(hoisted.finishRunningProcess).not.toHaveBeenCalled();
+      expect(hoisted.appendChatMessageForUser).not.toHaveBeenCalled();
+    });
+
+    it("does not close the row on a post-checkpoint failure when the attempt budget was renewed mid-slice", async () => {
+      hoisted.getWorkspaceById.mockResolvedValue(workspaceRow);
+      // The slice checkpoints (renewing the stored attempts to zero) and
+      // then fails: judging finality by the claim-time attempts — already
+      // at the cap — would close a task whose budget was just renewed.
+      hoisted.runAutonomousCoderTask.mockImplementationOnce(
+        async (options: {
+          onCheckpoint?: (checkpoint: unknown) => Promise<void>;
+        }) => {
+          await options.onCheckpoint?.({
+            messages: [{ role: "user", content: "x" }],
+            writtenPaths: [],
+            commandsRun: 0,
+            roundsRun: 1,
+            sliceCount: 1,
+          });
+          throw new Error("model blew up after progress");
+        }
+      );
+      await resumeRunningProcess(
+        processRow({ kind: "editor", attempts: MAX_PROCESS_RESUME_ATTEMPTS })
+      );
+      expect(hoisted.checkpointRunningProcess).toHaveBeenCalled();
       expect(hoisted.finishRunningProcess).not.toHaveBeenCalled();
       expect(hoisted.appendChatMessageForUser).not.toHaveBeenCalled();
     });

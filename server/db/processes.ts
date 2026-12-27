@@ -61,6 +61,24 @@ export async function checkpointRunningProcess(
   return updated;
 }
 
+/**
+ * Marks a live row as PLANNED-paused: backdates its heartbeat so the row is
+ * immediately stale (claimable) instead of looking alive for another stale
+ * window. Used when a process stops its beacon on purpose at a slice
+ * boundary — the owner is gone by design, not by a platform kill, so the
+ * next slice may claim the row right away rather than waiting out the
+ * heartbeat timeout. Only live rows can be paused.
+ */
+export async function pauseRunningProcess(processId: number, staleBefore: Date) {
+  const db = await requireDb();
+  const [updated] = await db
+    .update(runningProcesses)
+    .set({ heartbeatAt: staleBefore, updatedAt: new Date() })
+    .where(and(eq(runningProcesses.id, processId), eq(runningProcesses.status, "running")))
+    .returning();
+  return updated;
+}
+
 /** Closes a process row (completed/failed); only live rows can be closed. */
 export async function finishRunningProcess(processId: number, status: "completed" | "failed", errorMessage?: string) {
   const db = await requireDb();

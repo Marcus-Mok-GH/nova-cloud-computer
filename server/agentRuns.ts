@@ -7,7 +7,7 @@ import {
 import { errorMessage } from "@shared/_core/errors";
 import { retryUntilAccepted } from "@shared/timing";
 import { ENV } from "./_core/env";
-import { postSignedSelfCall } from "./selfCall";
+import { NOVA_SIGNATURE_HEADER, signSelfCallBody } from "./selfCall";
 import { AiGatewayClientError } from "./aiGateway";
 import {
   startAgentRunForUser,
@@ -103,6 +103,15 @@ export function isTransientRunError(error: unknown): boolean {
  * `awaiting_continue`, the caller detaches (rather than finishes) its
  * durable process row, and the recovery sweep schedules the continuation
  * once the editor row closes. Returns "deferred" for that case.
+ *
+ * Deferring is only safe when the caller holds that durable process row
+ * (`canDefer`): the sweep recovers solely from `running_processes` rows, so
+ * a deferral without one would strand the run in `awaiting_continue` with
+ * no recovery owner. Without a handle the editor-running refusal degrades
+ * to the honest scheduling-failure outcome instead. A failed editor lookup
+ * likewise defers only when a handle exists (the sweep re-checks ownership
+ * before resuming); otherwise the scheduling attempt's own endpoint guard
+ * makes the final call.
  */
 type ContinuationHold = "scheduled" | "deferred" | false;
 
@@ -110,22 +119,31 @@ async function holdAndScheduleContinuation(
   ownerId: number,
   runId: number,
   segment: number,
-  chatId?: string
+  chatId?: string,
+  canDefer = false
 ): Promise<ContinuationHold> {
   const held = await holdAgentRunForContinue(ownerId, runId).catch(
     () => undefined
   );
   if (!held) return false;
+  const schedule = async (): Promise<ContinuationHold> => {
+    const outcome = await scheduleContinuation(runId, segment).catch(
+      () => false as const
+    );
+    if (outcome === "scheduled") return "scheduled";
+    if (outcome === "deferred") return canDefer ? "deferred" : false;
+    return false;
+  };
   if (chatId) {
-    let editorOpen = false;
+    let editorOpen: boolean;
     try {
       editorOpen = await hasOpenEditorProcessForChat(chatId, 0);
     } catch {
-      editorOpen = false;
+      editorOpen = canDefer;
     }
-    if (editorOpen) return "deferred";
+    if (editorOpen) return canDefer ? "deferred" : schedule();
   }
-  return (await scheduleContinuation(runId, segment)) ? "scheduled" : false;
+  return schedule();
 }
 
 export interface ExecuteTelegramRunInput {
@@ -247,7 +265,8 @@ export async function executeTelegramAgentRun(
             ownerId,
             run.id,
             run.segment,
-            chatId
+            chatId,
+            processHandle !== undefined
           )
         : false
       : false;
@@ -365,7 +384,8 @@ export async function executeTelegramAgentRun(
         ownerId,
         run.id,
         run.segment,
-        chatId
+        chatId,
+        processHandle !== undefined
       );
       if (rescued) {
         if (rescued === "deferred") deferredToEditor = true;
@@ -560,7 +580,8 @@ export async function executeWebAgentRun(
               ownerId,
               run.id,
               run.segment,
-              chatId
+              chatId,
+              processHandle !== undefined
             )
           : false;
       const chained = hold !== false;
@@ -602,7 +623,8 @@ export async function executeWebAgentRun(
         ownerId,
         run.id,
         run.segment,
-        chatId
+        chatId,
+        processHandle !== undefined
       );
       if (rescued) {
         if (rescued === "deferred") deferredToEditor = true;
@@ -640,6 +662,15 @@ export async function executeWebAgentRun(
 }
 
 /**
+ * Outcome of scheduling a continuation segment: "scheduled" (the endpoint
+ * claimed it), "deferred" (the endpoint refused because an editor task
+ * still owns the chat — retrying is pointless until that row closes, and
+ * the caller must leave its own durable row open so the sweep re-dispatches
+ * later), or false (scheduling genuinely failed after retries).
+ */
+export type ContinuationScheduleOutcome = "scheduled" | "deferred" | false;
+
+/**
  * Self-invokes the continuation endpoint so the next segment runs in a fresh
  * serverless invocation with its own 300s budget. The HMAC signature lets
  * the endpoint trust the request without exposing it publicly.
@@ -647,28 +678,58 @@ export async function executeWebAgentRun(
 export async function scheduleContinuation(
   runId: number,
   segment: number
-): Promise<boolean> {
+): Promise<ContinuationScheduleOutcome> {
   const secret = ENV.agentContinueSecret;
   if (!secret) return false;
   // A single failed self-call once ended the whole chain - one dropped
   // request between two segments threw away all the finished work. The
   // endpoint acks within milliseconds once the claim lands, so retries are
   // cheap; the caller's remaining runtime budget bounds the loop naturally.
-  return retryUntilAccepted({
+  // An editor-running refusal is NOT retried: it is a deliberate deferral,
+  // and treating it as a terminal scheduling failure would close a run
+  // whose continuation is merely waiting for the editor to finish.
+  let deferred = false;
+  const accepted = await retryUntilAccepted({
     attempts: CONTINUATION_SCHEDULE_ATTEMPTS,
     retryDelayMs: CONTINUATION_RETRY_DELAY_MS,
-    attempt: () => scheduleContinuationOnce(secret, runId, segment),
+    attempt: async () => {
+      const outcome = await scheduleContinuationOnce(secret, runId, segment);
+      if (outcome === "deferred") deferred = true;
+      return outcome !== false;
+    },
   });
+  return deferred ? "deferred" : accepted ? "scheduled" : false;
 }
 
 async function scheduleContinuationOnce(
   secret: string,
   runId: number,
   segment: number
-): Promise<boolean> {
-  return postSignedSelfCall({
-    url: `${ENV.publicBaseUrl}/api/agent/continue`,
-    secret,
-    body: JSON.stringify({ runId, segment }),
-  });
+): Promise<ContinuationScheduleOutcome> {
+  const body = JSON.stringify({ runId, segment });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const response = await fetch(`${ENV.publicBaseUrl}/api/agent/continue`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [NOVA_SIGNATURE_HEADER]: signSelfCallBody(secret, body),
+      },
+      body,
+      signal: controller.signal,
+    });
+    if (response.ok) return "scheduled";
+    if (response.status === 409) {
+      const payload = (await response.json().catch(() => undefined)) as
+        | { error?: unknown }
+        | undefined;
+      if (payload?.error === "editor-running") return "deferred";
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
 }

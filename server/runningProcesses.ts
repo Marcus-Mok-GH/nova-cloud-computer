@@ -41,6 +41,7 @@ import {
   heartbeatRunningProcesses,
   holdAgentRunForContinue,
   listStaleRunningProcesses,
+  pauseRunningProcess,
   registerRunningProcess,
   type RunningProcessKind,
 } from "./db";
@@ -140,6 +141,10 @@ export async function trackRunningProcess(input: {
       if (closed) return;
       closed = true;
       clearInterval(timer);
+      // Planned pause: make the row immediately claimable and dispatch its
+      // next slice right away, so an idle deployment (no further request
+      // traffic to kick a sweep) still resumes the work on its own.
+      trackBackgroundWork(schedulePausedWake(id).catch(() => {}));
     },
     checkpoint: async (patch, options) => {
       if (closed) return;
@@ -272,6 +277,29 @@ async function callResumeEndpointOnce(
   });
 }
 
+/**
+ * Wakes a deliberately paused process (an editor between slices, or a
+ * segment whose continuation deferred to that editor): backdates the row's
+ * heartbeat past the stale threshold so it is claimable immediately, then
+ * dispatches the resume self-call when this deployment has one. Without a
+ * self-call target the backdated row is still picked up by the next sweep
+ * or API-traffic kick — strictly sooner than waiting out a fresh heartbeat.
+ */
+async function schedulePausedWake(processId: number): Promise<void> {
+  await pauseRunningProcess(
+    processId,
+    new Date(Date.now() - PROCESS_STALE_AFTER_MS - 1_000)
+  ).catch(() => {});
+  const secret = ENV.agentContinueSecret;
+  if (secret && ENV.publicBaseUrl) {
+    await retryUntilAccepted({
+      attempts: RESUME_SELF_CALL_ATTEMPTS,
+      retryDelayMs: RESUME_SELF_CALL_RETRY_DELAY_MS,
+      attempt: () => callResumeEndpointOnce(secret, processId),
+    });
+  }
+}
+
 /** Dead-letters a row whose resume budget is spent, telling the user (or closing the run) honestly. */
 async function closeExhaustedProcess(process: RunningProcess): Promise<void> {
   await failRunningProcess(
@@ -310,8 +338,13 @@ async function closeExhaustedProcess(process: RunningProcess): Promise<void> {
 export async function resumeRunningProcess(
   process: RunningProcess
 ): Promise<void> {
+  // Set by the editor slice when a checkpoint successfully renews the
+  // row's stored attempt budget mid-invocation (see checkpointRunningProcess
+  // with resetAttempts): a later failure in this same invocation must not be
+  // judged final against the stale attempts value captured at claim time.
+  const renewal = { renewed: false };
   try {
-    if (process.kind === "editor") await resumeEditorProcess(process);
+    if (process.kind === "editor") await resumeEditorProcess(process, renewal);
     else if (process.kind === "agent_run") await resumeAgentRunSegment(process);
     else
       await failRunningProcess(
@@ -329,7 +362,10 @@ export async function resumeRunningProcess(
     // attempt budget was meant to protect). The user is told only on that
     // final attempt - a note per attempt would spam the conversation while
     // the work is simply queued to continue.
-    if (process.attempts >= MAX_PROCESS_RESUME_ATTEMPTS) {
+    if (
+      process.attempts >= MAX_PROCESS_RESUME_ATTEMPTS &&
+      !renewal.renewed
+    ) {
       await finishRunningProcess(
         process.id,
         "failed",
@@ -368,7 +404,10 @@ async function announceResumeFailure(process: RunningProcess): Promise<void> {
  * had already made), so the resume continues from where the work stopped.
  * The result lands in the chat, so nobody has to recall the sub-agent.
  */
-async function resumeEditorProcess(process: RunningProcess): Promise<void> {
+async function resumeEditorProcess(
+  process: RunningProcess,
+  renewal: { renewed: boolean }
+): Promise<void> {
   const { task, context, language } = process.payload;
   const chatId = process.chatId;
   const trimmedTask = task?.trim();
@@ -446,6 +485,7 @@ async function resumeEditorProcess(process: RunningProcess): Promise<void> {
   const { persistWorkspaceTextFile } = await import(
     "./workspace/workspaceSync"
   );
+  const { syncAgentSandbox } = await import("./sandboxWorkspace");
   const checkpoint = parseCoderCheckpoint
     ? parseCoderCheckpoint(process.payload.editorCheckpoint)
     : undefined;
@@ -472,9 +512,19 @@ async function resumeEditorProcess(process: RunningProcess): Promise<void> {
           { editorCheckpoint: next },
           { resetAttempts: true }
         );
+        // The stored attempt budget is renewed from here on; a failure later
+        // in this invocation is judged against the renewal, not the claim.
+        renewal.renewed = true;
       },
       onFileWrite: async (path, content) => {
         await persistWorkspaceTextFile(workspace.ownerId, path, content);
+      },
+      // Command-created files exist only in the sandbox until synced; sync
+      // them BEFORE the checkpoint after their batch records them as done,
+      // so a kill + sandbox expiry cannot replay a conversation that
+      // claims effects the restored workspace does not have.
+      onCommandsSettled: async () => {
+        await syncAgentSandbox(workspace.ownerId, workspace.id, sandbox);
       },
     });
   } finally {
@@ -484,14 +534,14 @@ async function resumeEditorProcess(process: RunningProcess): Promise<void> {
   // persisted through to the durable store as they happen, and this
   // end-of-slice sync backstops everything else, e.g. files created by
   // run_command).
-  const { syncAgentSandbox } = await import("./sandboxWorkspace");
   await syncAgentSandbox(workspace.ownerId, workspace.id, sandbox);
   if (outcome.kind === "autonomous" && outcome.incomplete) {
     // The slice paused at its deadline with work remaining. Persist the
     // checkpoint (renewing the attempt budget - the slice made progress)
-    // and leave the row `running`: the sweep resumes the next slice once
-    // the heartbeat goes stale, until the task finishes or the slice cap
-    // dead-letters it honestly.
+    // and leave the row `running`, waking the next slice immediately
+    // instead of waiting out the stale window (an idle deployment has no
+    // request traffic to kick a sweep), until the task finishes or the
+    // slice cap dead-letters it honestly.
     const sliceCount = outcome.checkpoint?.sliceCount ?? 0;
     if (outcome.checkpoint && sliceCount <= MAX_CODER_SLICES) {
       await checkpointRunningProcess(
@@ -499,6 +549,7 @@ async function resumeEditorProcess(process: RunningProcess): Promise<void> {
         { editorCheckpoint: outcome.checkpoint },
         { resetAttempts: true }
       ).catch(() => {});
+      trackBackgroundWork(schedulePausedWake(process.id).catch(() => {}));
       return;
     }
     await finishRunningProcess(
@@ -635,12 +686,15 @@ async function resumeAgentRunSegment(process: RunningProcess): Promise<void> {
   // load time.
   const { scheduleContinuation } = await import("./agentRuns");
   const scheduled = await scheduleContinuation(runId, run.segment).catch(
-    () => false
+    () => false as const
   );
-  if (!scheduled) {
+  if (scheduled !== "scheduled") {
     // Leave the row running with its bumped heartbeat: it goes stale again in
     // a minute and the next sweep retries, until the attempt cap dead-letters
-    // it and closes the run honestly.
+    // it and closes the run honestly. A "deferred" outcome (the endpoint
+    // refused because an editor task opened in the chat after this sweep's
+    // own check) takes the same path: the next sweep re-checks once the
+    // editor closes.
     return;
   }
   await finishRunningProcess(process.id, "completed").catch(() => {});

@@ -837,4 +837,119 @@ describe("runAutonomousCoderTask", () => {
     });
     expect(mixed?.writtenPaths).toEqual(["a.txt"]);
   });
+
+  it("checkpoints a compacted copy without mutating the live conversation", async () => {
+    const sandbox = fakeSandbox();
+    // A long read result: aggressive compaction would truncate it to 2000
+    // chars. The MODEL must still receive it whole on the next request;
+    // only the stored resume copy is compacted.
+    sandbox.files.read.mockResolvedValue("x".repeat(3_000));
+    const seenByModel: number[] = [];
+    runNimAgentChatMock
+      .mockImplementationOnce(async () =>
+        toolCall("r1", "read_file", { path: "big.txt" })
+      )
+      .mockImplementationOnce(async options => {
+        const tool = options.messages.find(
+          (m: { role: string }) => m.role === "tool"
+        );
+        seenByModel.push(
+          typeof tool?.content === "string" ? tool.content.length : -1
+        );
+        return textReply("Done.");
+      });
+    const checkpoints: Array<{
+      messages: Array<{ role: string; content?: unknown }>;
+    }> = [];
+    const outcome = await runAutonomousCoderTask({
+      task: "read the big file",
+      sandbox: sandbox as never,
+      deadlineAtMs: Date.now() + 120_000,
+      onCheckpoint: checkpoint => {
+        checkpoints.push(checkpoint);
+      },
+    });
+    expect(outcome.kind).toBe("autonomous");
+    const storedTool = checkpoints[0].messages.find(m => m.role === "tool");
+    const storedLength =
+      typeof storedTool?.content === "string" ? storedTool.content.length : -1;
+    // The model received the full unread result...
+    expect(seenByModel[0]).toBeGreaterThan(2_500);
+    // ...while the stored checkpoint copy was compacted below it.
+    expect(storedLength).toBeGreaterThan(0);
+    expect(storedLength).toBeLessThan(seenByModel[0]);
+  });
+
+  it("settles command effects before checkpointing a command batch, and only then", async () => {
+    runNimAgentChatMock
+      .mockResolvedValueOnce(toolCall("l1", "list_files", {}))
+      .mockResolvedValueOnce(
+        toolCall("c2", "run_command", { command: "printf v2 > app.js" })
+      )
+      .mockResolvedValueOnce(textReply("Done."));
+    const settled = vi.fn(async () => {});
+    const onCheckpoint = vi.fn(async () => {});
+    const outcome = await runAutonomousCoderTask({
+      task: "build app.js by command",
+      sandbox: fakeSandbox() as never,
+      deadlineAtMs: Date.now() + 120_000,
+      onCommandsSettled: settled,
+      onCheckpoint,
+    });
+    expect(outcome.kind).toBe("autonomous");
+    // The read-only batch needed no settle; the command batch settled
+    // exactly once, after the first batch's checkpoint and before its own.
+    expect(settled).toHaveBeenCalledTimes(1);
+    expect(onCheckpoint).toHaveBeenCalledTimes(2);
+    expect(settled.mock.invocationCallOrder[0]).toBeGreaterThan(
+      onCheckpoint.mock.invocationCallOrder[0]
+    );
+    expect(settled.mock.invocationCallOrder[0]).toBeLessThan(
+      onCheckpoint.mock.invocationCallOrder[1]
+    );
+  });
+
+  it("does not advance the checkpoint past a command batch whose effects could not be settled", async () => {
+    runNimAgentChatMock
+      .mockResolvedValueOnce(
+        toolCall("c1", "run_command", { command: "printf v2 > app.js" })
+      )
+      .mockResolvedValueOnce(textReply("Done."));
+    const onCheckpoint = vi.fn(async () => {});
+    const outcome = await runAutonomousCoderTask({
+      task: "build by command",
+      sandbox: fakeSandbox() as never,
+      deadlineAtMs: Date.now() + 120_000,
+      onCommandsSettled: async () => {
+        throw new Error("sync failed");
+      },
+      onCheckpoint,
+    });
+    expect(outcome.kind).toBe("autonomous");
+    expect(onCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it("bounds the single-shot fallback by the slice deadline and pauses when it expires", async () => {
+    runNimAgentChatMock.mockRejectedValueOnce(
+      new NimToolsUnsupportedError("tools unsupported")
+    );
+    runNimChatMock.mockRejectedValueOnce(
+      new Error("The coding service ran out of time.")
+    );
+    const deadlineAtMs = Date.now() + 60_000;
+    const outcome = await runAutonomousCoderTask({
+      task: "build the site",
+      sandbox: fakeSandbox() as never,
+      deadlineAtMs,
+    });
+    if (outcome.kind !== "autonomous")
+      throw new Error("expected autonomous outcome");
+    expect(outcome.incomplete).toBe(true);
+    // The fallback request itself carried the slice deadline (bounded
+    // timeoutMs + deadlineAtMs), so it could not outlive the slice.
+    const options = runNimChatMock.mock.calls[0][0];
+    expect(options.deadlineAtMs).toBe(deadlineAtMs);
+    expect(options.timeoutMs).toBeGreaterThan(0);
+    expect(options.timeoutMs).toBeLessThanOrEqual(60_000);
+  });
 });

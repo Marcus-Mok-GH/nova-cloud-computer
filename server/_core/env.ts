@@ -35,7 +35,25 @@ export function resolveNeonAuthVerificationConfig(
   overrides: NeonAuthVerificationOverrides = {},
 ) {
   const normalizedBaseUrl = baseUrl?.trim().replace(/\/$/, "") ?? "";
-  if (!normalizedBaseUrl) {
+  // A malformed value (for example a marketplace placeholder such as
+  // "provisioning" captured while a resource was still being created) must
+  // never crash module init: env.ts is imported by the serverless entry, so
+  // a throw here takes down every API route. Treat it as unset instead.
+  let origin = "";
+  if (normalizedBaseUrl) {
+    try {
+      const parsed = new URL(normalizedBaseUrl);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        origin = parsed.origin;
+      }
+    } catch {
+      origin = "";
+    }
+    if (!origin) {
+      console.warn(`[Neon Auth] Ignoring invalid NEON_AUTH base URL value: ${JSON.stringify(normalizedBaseUrl.slice(0, 80))}`);
+    }
+  }
+  if (!origin) {
     return {
       baseUrl: "",
       issuer: overrides.issuer?.trim() ?? "",
@@ -44,7 +62,6 @@ export function resolveNeonAuthVerificationConfig(
     };
   }
 
-  const origin = new URL(normalizedBaseUrl).origin;
   return {
     baseUrl: normalizedBaseUrl,
     issuer: origin,

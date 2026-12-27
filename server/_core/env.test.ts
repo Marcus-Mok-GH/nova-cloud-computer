@@ -38,6 +38,23 @@ describe("resolveNeonAuthVerificationConfig", () => {
       jwksUrl: "https://issuer.example/.well-known/jwks.json",
     });
   });
+
+  it("treats a malformed base URL as unset instead of throwing at module init", () => {
+    // Regression: a marketplace placeholder value ("provisioning") in a
+    // backup auth URL crashed env.ts import and took down every API route.
+    expect(resolveNeonAuthVerificationConfig("provisioning")).toEqual({
+      baseUrl: "",
+      issuer: "",
+      audience: "",
+      jwksUrl: "",
+    });
+    expect(resolveNeonAuthVerificationConfig("ftp://example.com/auth")).toEqual({
+      baseUrl: "",
+      issuer: "",
+      audience: "",
+      jwksUrl: "",
+    });
+  });
 });
 
 describe("resolvePublicBaseUrl", () => {

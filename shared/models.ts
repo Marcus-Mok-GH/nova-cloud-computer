@@ -121,6 +121,27 @@ const KIMI_K3_PATTERN =
 /** The Nova effort levels a Kimi K3-family route accepts natively. */
 const KIMI_K3_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 
+/**
+ * Upstream ids served through NaraRouter (Bynara's OpenAI-compatible
+ * gateway) instead of Pollinations. The public labels drop the provider's
+ * "Free" suffixes - the selector shows plain model names - while the
+ * routing ids keep the provider's own aliases (`glm-5.3-flash-free`,
+ * `subq-savant-1.5`), which stay server-internal like every upstreamModel.
+ * Both aliases are covered by NaraRouter's free daily tokens, so the
+ * entries are free-tier in Nova's catalogue too.
+ */
+export const NARAROUTER_MODELS = new Set(["glm-5.3-flash-free", "subq-savant-1.5"]);
+
+/**
+ * NaraRouter aliases whose upstream takes no reasoning field. Subq Savant
+ * 1.5 is a non-reasoning model (its catalogue entry reports no reasoning),
+ * so its selector offers `auto` alone and the gateway sends it the bare
+ * OpenAI-compatible body - sending `reasoning_effort` it does not implement
+ * risks a permanent 400. GLM 5.3 Flash on the same gateway is a reasoning
+ * model and keeps the full Nova ladder.
+ */
+const NARAROUTER_AUTO_ONLY_MODELS = new Set(["subq-savant-1.5"]);
+
 /** Whether a model id (catalogue upstream or BYOK model id) is in the Kimi K3 family. */
 export function isKimiK3Model(
   modelId: string | null | undefined
@@ -146,6 +167,7 @@ export function effortLevelsForUpstreamModel(
   const upstream = upstreamModel?.trim();
   if (!upstream) return [...CHAT_EFFORT_OPTIONS];
   if (upstream === "free/gemini-4-hydrogen") return [...AUTO_ONLY_EFFORTS];
+  if (NARAROUTER_AUTO_ONLY_MODELS.has(upstream)) return [...AUTO_ONLY_EFFORTS];
   if (isKimiK3Model(upstream)) return [...KIMI_K3_EFFORTS];
   return [...CHAT_EFFORT_OPTIONS];
 }
@@ -257,6 +279,28 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     tier: "plus",
     upstreamModel: "gpt-6-luna",
     efforts: NOVA_EFFORTS,
+  },
+  {
+    id: "glm-5.3-flash",
+    label: "GLM 5.3 Flash",
+    description: "Zhipu's fast GLM 5.3 Flash - strong coding and reasoning, free for everyone.",
+    tier: "free",
+    // NaraRouter's free alias (see NARAROUTER_MODELS above). The public
+    // label drops the provider's "Free" suffix; the routing id keeps it
+    // server-internal. Its GLM-5.3 reasoning contract rides the same
+    // gateway-side GLM branch as the Pollinations GLM routes.
+    upstreamModel: "glm-5.3-flash-free",
+    efforts: NOVA_EFFORTS,
+  },
+  {
+    id: "subq-savant-1.5",
+    label: "Subq Savant 1.5",
+    description: "Subquadratic's Savant 1.5 - very fast, huge context, free for everyone.",
+    tier: "free",
+    // NaraRouter's alias (see NARAROUTER_MODELS above). Non-reasoning
+    // upstream, so the selector offers auto alone.
+    upstreamModel: "subq-savant-1.5",
+    efforts: AUTO_ONLY_EFFORTS,
   },
 ];
 
@@ -412,4 +456,3 @@ export function effortOptionsForModelId(modelId: string | null | undefined, mode
 export function getDefaultChatModel(models: ChatModel[] = getChatModels()) {
   return models.find(model => model.id === FREE_CHAT_MODEL_ID) ?? models[0];
 }
-

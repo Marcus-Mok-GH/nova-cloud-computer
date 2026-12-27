@@ -1,3 +1,26 @@
+2026-12-27 - feat(models): add GLM 5.3 Flash and Subq Savant 1.5 as free picker models
+
+The model selector gains two free-tier entries served through NaraRouter
+(Bynara's OpenAI-compatible gateway): GLM 5.3 Flash, shown without the
+provider's "Free" suffix, and Subq Savant 1.5. Both aliases
+(`glm-5.3-flash-free`, `subq-savant-1.5`) are covered by NaraRouter's free
+daily tokens, so the new slots are open to every account like Nova Lite -
+they appear under Free models with no lock and no Plus/Pro badge, and the
+public catalogue carries no Free label for them (the GLM routing alias
+keeps its suffix server-side only, never in the client bundle).
+
+Routing follows the existing designated-provider pattern in
+`server/aiGateway.ts`: requests naming either upstream go to
+`https://router.bynara.id/v1` with the server-only `NARAROUTER_API_KEY`
+(`sk-nry-…`), and a transient failure still falls back to the Pollinations
+chain behind the slot. GLM 5.3 Flash keeps the full effort ladder and the
+GLM reasoning contract (`thinking` + `reasoning_effort`); Subq Savant 1.5
+is non-reasoning upstream, so its selector offers `auto` alone and the
+gateway sends it the bare OpenAI-compatible body. Set
+`NARAROUTER_API_KEY` in Vercel Production for the slots to answer; without
+it they fail with the usual configuration error instead of silently
+routing elsewhere.
+
 2026-12-25 - fix(chat): show the plan approval controls even when a research step failed
 
 A planning turn only marked its plan ready for approval when every tool call in

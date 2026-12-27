@@ -958,13 +958,16 @@ function hideRecoveredFailuresInTurn(items: TurnRenderItem[]): TurnRenderItem[] 
   const ordered = items.flatMap(item =>
     item.kind === "toolRun" ? item.activities : []
   );
+  // A call is identified by who made it as well as what it was: a sub-agent's
+  // identical call succeeding must not clear Nova's own failure.
   const callKey = (activity: ToolActivity): string | null => {
+    const owner = toolActivityActor(activity).owner;
     const args = activity.args?.arguments;
     if (typeof args === "string") {
       if (args.length >= TOOL_ARGS_PREVIEW_LIMIT) return null;
-      return `${activity.name}\u0000${args}`;
+      return `${owner}\u0000${activity.name}\u0000${args}`;
     }
-    return `${activity.name}\u0000${JSON.stringify(activity.args ?? {})}`;
+    return `${owner}\u0000${activity.name}\u0000${JSON.stringify(activity.args ?? {})}`;
   };
   // Walk newest-first so each failure sees every later attempt.
   const laterSucceeded = new Set<string>();

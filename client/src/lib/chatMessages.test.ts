@@ -1233,6 +1233,15 @@ describe("hideRecoveredFailures", () => {
     expect(ids(hideRecoveredFailures(items))).toEqual(["a", "b"]);
   });
 
+  it("keeps a failure when a sub-agent's identical call succeeds", () => {
+    const delegated = (id: string, state: ToolActivity["state"]): ToolActivity => ({
+      ...call(id, state),
+      owner: "coding-specialist",
+    });
+    const items = [run(call("a", "failed")), run(delegated("b", "completed"))];
+    expect(ids(hideRecoveredFailures(items))).toEqual(["a", "b"]);
+  });
+
   it("resets recovery state at each user turn", () => {
     const user = (id: number) => ({
       kind: "user" as const,

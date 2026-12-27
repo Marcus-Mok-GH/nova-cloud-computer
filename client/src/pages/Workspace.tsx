@@ -16,6 +16,7 @@ import { LiveActivityCard, ToolRunGroup } from "@/lib/toolActivityLine";
 import { WorkingAnimation } from "@/components/WorkingAnimation";
 import {
   buildTurnItems,
+  hideRecoveredFailures,
   chatWorkflowMode,
   dedupeToolActivityMessages,
   groupPersistedChatItems,
@@ -443,12 +444,12 @@ export default function Workspace() {
     // timeline - user, what Nova said, the tools it used, what it said next -
     // so a line written before calling tools stays above those tools instead
     // of being left behind below them.
-    const rows: TurnRenderItem[] = [];
+    const unfilteredRows: TurnRenderItem[] = [];
     for (const item of groupPersistedChatItems(
       visibleMessages.filter(message => message.id <= baselineMessageId)
     )) {
       if (item.kind === "toolRun")
-        rows.push({
+        unfilteredRows.push({
           kind: "toolRun",
           key: `tools-${item.activities[0].id}`,
           activities: item.activities,
@@ -456,7 +457,7 @@ export default function Workspace() {
           createdAt: item.activities[0].createdAt ?? null,
         });
       else if (item.message.role === "user")
-        rows.push({
+        unfilteredRows.push({
           kind: "user",
           key: `user-${item.message.id}`,
           messageId: item.message.id,
@@ -465,7 +466,7 @@ export default function Workspace() {
           createdAt: item.message.createdAt ?? null,
         });
       else
-        rows.push({
+        unfilteredRows.push({
           kind: "reply",
           key: `reply-${item.message.id}`,
           messageId: item.message.id,
@@ -474,7 +475,7 @@ export default function Workspace() {
           createdAt: item.message.createdAt ?? null,
         });
     }
-    rows.push(
+    unfilteredRows.push(
       ...buildTurnItems({
         messages: visibleMessages.filter(
           message => message.id > baselineMessageId
@@ -485,6 +486,8 @@ export default function Workspace() {
         streaming: agentIsWorking,
       })
     );
+    // Recovered failures drop out per user turn, across history and this turn.
+    const rows = hideRecoveredFailures(unfilteredRows);
     // "Nova" labels the first thing it says in a turn, exactly once.
     const novaLeadsRow = (index: number) =>
       index === 0 || rows[index - 1].kind === "user";

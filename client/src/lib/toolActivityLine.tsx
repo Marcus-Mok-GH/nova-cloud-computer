@@ -234,6 +234,11 @@ function RunningProgress({
   return <LiveNote>{activity.detail || fallback}</LiveNote>;
 }
 
+/** Whether a step is a shell command (run_command / run_bash). */
+function isShellToolActivity(activity: ToolActivity): boolean {
+  return activity.name === "run_command" || activity.name === "run_bash";
+}
+
 /** The full command behind a run_command / run_bash / browse row, if any. */
 function fullCommand(activity: ToolActivity): string {
   const args = parseToolArgs(activity);
@@ -246,10 +251,26 @@ function fullCommand(activity: ToolActivity): string {
  * reveals the full command / output in mono, instead of the truncated
  * preview the one-liner shows. Failed steps already carry their reason
  * inline (see ToolActivityLine), so this panel is for the details behind
- * a finished step. It starts open so the work is visible without a tap.
+ * a finished step. Other steps start open so the work is visible without a
+ * tap; a shell command is open only while it runs and collapses once it ends.
  */
 function PlainToolActivity({ activity }: { activity: ToolActivity }) {
-  const [open, setOpen] = useState(true);
+  const shell = isShellToolActivity(activity);
+  const running = activity.state === "running";
+  // A shell command stays open while it runs, then collapses the moment its
+  // result lands. One that is already settled (a reloaded chat) starts closed.
+  const [open, setOpen] = useState(shell ? running : true);
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (!shell) return;
+    if (running) {
+      wasRunning.current = true;
+      setOpen(true);
+    } else if (wasRunning.current) {
+      wasRunning.current = false;
+      setOpen(false);
+    }
+  }, [shell, running]);
   const command = fullCommand(activity);
   const detail = (activity.detail || "").trim();
   const hasPanel = Boolean(command || detail);

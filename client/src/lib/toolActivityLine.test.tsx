@@ -817,26 +817,28 @@ describe("ToolActivityLine", () => {
     expect(failed).toContain("text-muted-foreground");
   });
 
-  it("shows the full command on command steps without needing the chevron", () => {
-    const html = renderToStaticMarkup(
+  it("shows the full command while a command step runs, folded once it settles", () => {
+    const command =
+      '{"command":"python3 -c \\"from pathlib import Path; print(Path(1))\\""}';
+    const running = renderToStaticMarkup(
       React.createElement(LiveActivityCard, {
-        activities: [
-          {
-            ...activity(
-              "run_command",
-              '{"command":"python3 -c \\"from pathlib import Path; print(Path(1))\\""}',
-              "completed"
-            ),
-            id: "cmd-1",
-          },
-        ],
+        activities: [{ ...activity("run_command", command, "running"), id: "cmd-1" }],
+        working: true,
+      })
+    );
+    // Open while it runs, so the live command is readable without a tap.
+    expect(running).toContain("Run Command: python3");
+    expect(running).toContain("from pathlib import Path");
+
+    const settled = renderToStaticMarkup(
+      React.createElement(LiveActivityCard, {
+        activities: [{ ...activity("run_command", command, "completed"), id: "cmd-1" }],
         working: false,
       })
     );
-    // Open by default, so the one-liner's preview and the full command are
-    // both readable without a tap.
-    expect(html).toContain("Run Command: python3");
-    expect(html).toContain("from pathlib import Path");
+    // Once the result lands the step collapses to its one-liner.
+    expect(settled).toContain("Run Command: python3");
+    expect(settled).not.toContain("from pathlib import Path");
   });
 });
 

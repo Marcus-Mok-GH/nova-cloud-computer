@@ -483,12 +483,14 @@ ${
   // Everything streamed to the client during this run - needed by the catch
   // below to keep the partial reply when the gateway fails mid-run.
   let streamedRunText = "";
-  // Failure disclosure: every failed tool call of the run, and how many
-  // times each exact call (name + arguments) has failed. Declared outside
-  // the try so the catch can still disclose them. The list feeds the
-  // one-per-run failure nudge and the error-path close-out note; the map
-  // intercepts a model stuck repeating an identical failing call.
-  const failedSteps: string[] = [];
+  // Failure disclosure: the failed tool calls of the run that are still
+  // unresolved, keyed by exact call (name + arguments). A call that later
+  // succeeds with the same arguments is recovered and drops out, so only
+  // failures the user may need to hear about reach the failure nudge and the
+  // error-path close-out note. Declared outside the try so the catch can still
+  // disclose them. The map of failure counts below intercepts a model stuck
+  // repeating an identical failing call.
+  const failedSteps = new Map<string, string>();
   // Whether this run routes to the workspace's own provider (BYOK).
   // Declared outside the try so the catch below can surface the provider's
   // raw error instead of the built-in service's sanitized notice.
@@ -1831,6 +1833,9 @@ ${
         // call to address the actual cause or ends the turn and tells the
         // user what failed.
         const attemptKey = `${call.name}:${call.arguments.slice(0, 2000)}`;
+        // Full arguments, not the truncated attemptKey: two long calls that differ
+        // only past the prefix must not resolve each other's failures.
+        const resolveKey = `${call.name}\u0000${call.arguments}`;
         const priorAttempt = failedAttempts.get(attemptKey);
         if (priorAttempt !== undefined && priorAttempt.count >= 2) {
           const refusal =
@@ -1958,12 +1963,15 @@ ${
         }
         if (execution.action) actions.push(execution.action);
         lastRoundSummaries.push(toolSummary(call, execution));
-        if (!execution.ok) {
+        if (execution.ok) {
+          // A retry that succeeded resolves its earlier identical failure.
+          failedSteps.delete(resolveKey);
+        } else {
           const failureText =
             execution.result.length > 240
               ? `${execution.result.slice(0, 240)}…`
               : execution.result;
-          failedSteps.push(`${call.name} - ${failureText}`);
+          failedSteps.set(resolveKey, `${call.name} - ${failureText}`);
           if (isPlanTool(call.name))
             planWriteFailure = `${call.name} - ${failureText}`;
           const attempt = failedAttempts.get(attemptKey);
@@ -2089,13 +2097,16 @@ ${
       // (never on the closing or end_turn exits, where the reply is already
       // final and the error-path note below carries the failures instead).
       if (
-        failedSteps.length > 0 &&
+        failedSteps.size > 0 &&
         !failureNudgeSent &&
         !closedByDeadline &&
         !endTurnCalled
       ) {
         failureNudgeSent = true;
-        messages.push({ role: "user", content: failureNudgeFor(failedSteps) });
+        messages.push({
+          role: "user",
+          content: failureNudgeFor(Array.from(failedSteps.values())),
+        });
       }
       // The browse tool's desktop screenshot. A GUI agent steers by looking,
       // so the freshest capture of the round rides back as vision input - and
@@ -2306,8 +2317,9 @@ ${
     // reply read as "everything so far is saved" while the steps behind
     // "so far" had failed invisibly (e.g. the project scaffold that never
     // landed, followed by reads of files that could never exist).
-    const failedStepsNote = failedSteps.length
-      ? `\n\nSteps that failed during this run (not completed):\n${failedSteps
+    const unresolvedFailures = Array.from(failedSteps.values());
+    const failedStepsNote = unresolvedFailures.length
+      ? `\n\nSteps that failed during this run (not completed):\n${unresolvedFailures
           .slice(-5)
           .map((step, index) => `${index + 1}. ${step}`)
           .join("\n")}`

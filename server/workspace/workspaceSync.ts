@@ -23,6 +23,117 @@ const SYNC_EXCLUDED_SEGMENTS = new Set([".git", "node_modules"]);
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 const INTERNAL_PATHS = new Set([".nova-task.py", "nova-manifest.json"]);
 
+/**
+ * Binary files round-trip through the text `content` column as base64 data
+ * URIs. Without this, any non-UTF-8 file the editor or a sandbox command
+ * produced (e.g. an .xlsx workbook) was silently dropped on sync-in, so the
+ * main agent and the workspace UI never saw it. Text files keep their
+ * plain-text storage.
+ *
+ * Sync-stored binaries carry an explicit `nova-binary,` marker segment so
+ * they can never be confused with a text file that merely *starts* with a
+ * literal `data:<mime>;base64,` string (which would otherwise decode to
+ * garbage on the next restore). Chat/Telegram uploads store plain
+ * `data:<mime>;base64,…` URIs (no marker); those are still recognized as
+ * binary — the preview/download paths already treat them that way — but
+ * sync never *produces* the unmarked form.
+ */
+const SYNC_BINARY_DATA_URI = /^data:([^;,]+);nova-binary;base64,([\s\S]*)$/i;
+const LEGACY_BINARY_DATA_URI = /^data:([^;,]+);base64,([\s\S]*)$/i;
+
+/** Extension → MIME inference for sync files whose listing entry omits a
+ * MIME type, so a new binary is never mislabeled text/plain. */
+const EXTENSION_MIME_TYPES: Record<string, string> = {
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  xls: "application/vnd.ms-excel",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  doc: "application/msword",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ppt: "application/vnd.ms-powerpoint",
+  pdf: "application/pdf",
+  zip: "application/zip",
+  gz: "application/gzip",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  wasm: "application/wasm",
+};
+
+export function inferMimeTypeFromName(name: string): string {
+  const extension = name.split(".").pop()?.toLowerCase() ?? "";
+  return EXTENSION_MIME_TYPES[extension] ?? "application/octet-stream";
+}
+
+/** Bytes to store in the durable text column: plain text when the file is
+ * valid UTF-8, otherwise a marked base64 data URI tagged with the MIME type.
+ * Text that itself begins with either reserved data-URI prefix (legacy
+ * unmarked or sync-marked) is stored marked too, so the round-trip is
+ * always lossless. */
+export function encodeWorkspaceFileContent(bytes: Uint8Array, mimeType: string): string {
+  try {
+    const text = utf8Decoder.decode(bytes);
+    if (!LEGACY_BINARY_DATA_URI.test(text) && !SYNC_BINARY_DATA_URI.test(text))
+      return text;
+    return `data:${mimeType || "application/octet-stream"};nova-binary;base64,${Buffer.from(bytes).toString("base64")}`;
+  } catch {
+    return `data:${mimeType || "application/octet-stream"};nova-binary;base64,${Buffer.from(bytes).toString("base64")}`;
+  }
+}
+
+/**
+ * Inverse of encodeWorkspaceFileContent: decodes a stored binary data URI
+ * back to the exact bytes; plain text encodes as UTF-8. Never throws.
+ *
+ * Sync-marked URIs always decode. Legacy unmarked upload URIs decode only
+ * when the row's MIME type says the file is binary — a text file whose
+ * literal content merely starts with `data:<mime>;base64,` must restore
+ * verbatim, not decode into garbage. Callers restoring rows pass the
+ * row's mimeType; with no MIME given, only marked URIs decode.
+ */
+export function decodeWorkspaceFileContent(
+  content: string,
+  mimeType?: string | null
+): Buffer {
+  const marked = SYNC_BINARY_DATA_URI.exec(content);
+  if (marked) return Buffer.from(marked[2], "base64");
+  const isBinaryMime =
+    mimeType != null &&
+    mimeType !== "" &&
+    mimeType !== "text/plain" &&
+    !mimeType.startsWith("text/");
+  if (isBinaryMime) {
+    const legacy = LEGACY_BINARY_DATA_URI.exec(content);
+    if (legacy) return Buffer.from(legacy[2], "base64");
+  }
+  return Buffer.from(content, "utf8");
+}
+
+/** True when stored content is binary data-URI payload (opaque bytes):
+ * either sync-marked, or a legacy unmarked upload URI. */
+export function isBinaryDataUri(content: string): boolean {
+  return SYNC_BINARY_DATA_URI.test(content) || LEGACY_BINARY_DATA_URI.test(content);
+}
+
+/**
+ * Consumer-facing form of stored binary content: a sync-marked URI is
+ * rewritten to the plain `data:<mime>;base64,…` form every downstream parser
+ * (Telegram delivery, inline previews, site publishing) already understands.
+ * Anything else — plain text, legacy upload URIs — passes through unchanged.
+ * The stored representation is never rewritten; this is a read-time view.
+ */
+export function normalizeBinaryDataUri(content: string): string {
+  const marked = SYNC_BINARY_DATA_URI.exec(content);
+  if (!marked) return content;
+  return `data:${marked[1]};base64,${marked[2]}`;
+}
+
 function workspaceFilePath(
   file: { name: string; folderId: number | null },
   folders: Array<{ id: number; name: string; parentId: number | null }>
@@ -67,7 +178,13 @@ export async function restoreWorkspaceToE2B(
   );
   let uploaded = 0;
   for (const file of computer.files.slice(0, MAX_SYNC_FILES)) {
-    const content = Buffer.from(file.content ?? "", "utf8");
+    // Data-URI (binary) content decodes back to the exact bytes; plain text
+    // restores as UTF-8. Writing stored base64 verbatim as UTF-8 would
+    // corrupt every binary file on its way into the sandbox.
+    const content = decodeWorkspaceFileContent(
+      file.content ?? "",
+      file.mimeType
+    );
     const relative = safeRelativePath(
       workspaceFilePath(file, computer.folders)
     );
@@ -176,20 +293,49 @@ export async function persistE2BWorkspace(
         skippedOversized.push(relative);
         continue;
       }
-      // The durable store keeps file content as text: skip files that are
-      // not valid UTF-8 instead of storing replacement-char garbage (and,
-      // before that guard existed, failing the insert and the whole sync).
-      // Skip before resolving folders so skipped files leave no phantom
-      // folders behind.
-      const content = utf8Decoder.decode(bytes);
+      // The durable store keeps file content as text: valid UTF-8 stores
+      // plainly; anything else stores as a marked base64 data URI so binary
+      // artifacts — spreadsheets, PDFs, images — round-trip instead of being
+      // dropped. Folder resolution stays after encoding so a skipped file
+      // leaves no phantom folders behind.
       const folderId = await ensureFolderPath(ownerId, folderName, computer);
       if (folderName && folderId === null) continue;
       const existing = computer.files.find(
         file =>
           file.name === name && (file.folderId ?? null) === (folderId ?? null)
       );
+      // MIME precedence: the listing entry's type, then the existing durable
+      // row's type (never overwrite a correct type with a fallback), then
+      // inference from the file name. A listing entry without a MIME type
+      // must not relabel a binary workbook as text/plain. The final fallback
+      // depends on the bytes themselves: invalid UTF-8 is binary by
+      // definition and gets application/octet-stream (never text/plain,
+      // which would mislabel it and defeat the binary guards downstream);
+      // valid UTF-8 keeps text/plain unless the extension says otherwise
+      // (a known-binary extension with valid UTF-8 content still stores as
+      // plain text, lossless either way).
+      const listedMimeType =
+        typeof entry.mimeType === "string" && entry.mimeType
+          ? entry.mimeType
+          : undefined;
+      const inferredMimeType = inferMimeTypeFromName(name);
+      let bytesAreValidUtf8 = true;
+      try {
+        utf8Decoder.decode(bytes);
+      } catch {
+        bytesAreValidUtf8 = false;
+      }
       const mimeType =
-        typeof entry.mimeType === "string" ? entry.mimeType : "text/plain";
+        listedMimeType ??
+        (existing?.mimeType && existing.mimeType !== "text/plain"
+          ? existing.mimeType
+          : undefined) ??
+        (inferredMimeType !== "application/octet-stream"
+          ? inferredMimeType
+          : bytesAreValidUtf8
+            ? "text/plain"
+            : "application/octet-stream");
+      const content = encodeWorkspaceFileContent(bytes, mimeType);
       let saved = existing;
       if (saved) {
         if (saved.content !== content || saved.mimeType !== mimeType) {

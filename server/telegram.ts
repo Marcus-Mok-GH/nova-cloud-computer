@@ -1,5 +1,6 @@
 import { errorMessage } from "@shared/_core/errors";
 import { fileStamp } from "@shared/text";
+import { normalizeBinaryDataUri } from "./workspace/workspaceSync";
 
 export type TelegramBotProfile = { id: string; username: string | null; displayName: string | null };
 export type TelegramWebhookInfo = { url: string | null; linked: boolean; pendingUpdateCount: number };
@@ -229,8 +230,9 @@ export async function presentTelegramFile(
   };
 
   if (mime.startsWith("image/")) {
-    // Inline data URI → decoded bytes, shown right in the chat.
-    const dataUri = content.match(/^data:([^;]+);base64,([\s\S]*)$/);
+    // Inline data URI → decoded bytes, shown right in the chat. Sync-marked
+    // binaries normalize to the plain form first (see workspaceSync).
+    const dataUri = normalizeBinaryDataUri(content).match(/^data:([^;]+);base64,([\s\S]*)$/);
     if (dataUri) {
       const bytes = Buffer.from(dataUri[2], "base64");
       return { messageId: await upload("sendPhoto", "photo", new Blob([new Uint8Array(bytes)], { type: dataUri[1] })), as: "photo" };
@@ -259,7 +261,8 @@ export async function presentTelegramFile(
   // Non-image binaries (spreadsheets, PDFs, ...) are stored as base64 data
   // URIs too - decode them into real bytes so the document Telegram receives
   // is the actual file, not the literal "data:...;base64,..." text.
-  const documentDataUri = content.match(/^data:([^;]+);base64,([\s\S]*)$/);
+  // Sync-marked binaries normalize to the plain form first (see workspaceSync).
+  const documentDataUri = normalizeBinaryDataUri(content).match(/^data:([^;]+);base64,([\s\S]*)$/);
   if (documentDataUri) {
     const bytes = Buffer.from(documentDataUri[2], "base64");
     return {

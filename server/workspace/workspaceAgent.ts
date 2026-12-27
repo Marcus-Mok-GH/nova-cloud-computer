@@ -190,8 +190,16 @@ const MIN_SUBAGENT_BUDGET_MS = 90_000;
  * sandbox, register its durable process row, and checkpoint a paused slice.
  * The old 210s floor made late delegation impossible (the specialist was
  * skipped outright whenever the main agent spent >75s before calling it).
+ *
+ * The floor must exceed the editor's own 60s slice-close reserve
+ * (EDITOR_SLICE_CLOSE_RESERVE_MS in workspaceTools/editor.ts) plus the
+ * sandbox wake/registration it performs before the slice starts: at the
+ * old 30s floor a call could start with less time remaining than its
+ * close reserve, so it paused as "incomplete" having done no work and
+ * burned a whole continuation cycle. 75s leaves ~15s of real slice time
+ * in the worst case — enough to register and checkpoint honestly.
  */
-const MIN_EDITOR_BUDGET_MS = 30_000;
+const MIN_EDITOR_BUDGET_MS = 75_000;
 
 /**
  * Reserve a long sub-agent call must have before it may start; ordinary tools

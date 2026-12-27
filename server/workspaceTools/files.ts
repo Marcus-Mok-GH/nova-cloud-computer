@@ -12,6 +12,7 @@ import { preparePublishedHtml } from "../htmlPublish";
 import { isHtmlFileName } from "../novaBadge";
 import { folderPathOf, workspaceRelativePathOf } from "../workspace/paths";
 import { isCodeFileName, isSubstantialCode, unifiedDiff } from "../workspace/workspaceEdits";
+import { decodeWorkspaceFileContent, isBinaryDataUri, normalizeBinaryDataUri } from "../workspace/workspaceSync";
 import {
   fileNotFoundResult,
   folderNotFound,
@@ -92,14 +93,48 @@ export async function toolCreateFile(ctx: ToolCtx): Promise<ToolExecution> {
   };
 }
 
+/**
+ * True when a stored row is opaque binary payload, not readable text.
+ *
+ * The one exception: literal text that merely *starts* with a data-URI
+ * prefix is escaped into the sync-marked form by
+ * encodeWorkspaceFileContent on a text-MIME row. That is readable text
+ * (decoded back to its literal form by toolReadFile), so it must not be
+ * blocked. Everything else encoded stays blocked regardless of MIME —
+ * including legacy unmarked upload URIs, which chat uploads save with
+ * their browser MIME (a text/csv attachment is still opaque base64).
+ */
+function isStoredBinaryFile(file: { content?: string | null; mimeType?: string | null }): boolean {
+  const content = String(file.content ?? "");
+  if (!isBinaryDataUri(content)) return false;
+  const mimeType = String(file.mimeType ?? "").toLowerCase();
+  const isTextMime = mimeType.startsWith("text/");
+  const isSyncMarked = /^data:[^;,]+;nova-binary;base64,/i.test(content);
+  return !(isTextMime && isSyncMarked);
+}
+
 export async function toolReadFile(ctx: ToolCtx): Promise<ToolExecution> {
   const { computer, args } = ctx;
   const file = resolveFile(computer, args.file);
   if (!file)
     return { ok: false, result: fileNotFoundResult(computer, args.file) };
+  const stored = String(file.content ?? "");
+  // Binary files are stored as base64 data URIs (the upload convention);
+  // dumping that as text would hand the model opaque base64 instead of the
+  // file. Point at the sandbox instead, where the real bytes live.
+  if (isStoredBinaryFile(file))
+    return {
+      ok: false,
+      result: `Content of ${file.name} (id ${file.id}): this is a binary file stored as encoded data, so it has no readable text content here. Use run_bash (or the editor) in the workspace sandbox to inspect or process it - the real bytes are on the sandbox filesystem at the same path.`,
+    };
+  // Escaped literal text (sync-marked on a text row) decodes back to the
+  // file's actual text content before returning it.
+  const readable = isBinaryDataUri(stored)
+    ? decodeWorkspaceFileContent(stored, file.mimeType).toString("utf8")
+    : stored;
   return {
     ok: true,
-    result: `Content of ${file.name} (id ${file.id}):\n${String(file.content ?? "").slice(0, 20000)}`,
+    result: `Content of ${file.name} (id ${file.id}):\n${readable.slice(0, 20000)}`,
   };
 }
 
@@ -119,7 +154,9 @@ export async function toolPreviewFile(ctx: ToolCtx): Promise<ToolExecution> {
     workspaceRelativePathOf(folderRows, file.name, file.folderId ?? null) ??
     file.name;
   const mimeType = String(file.mimeType || "text/plain").toLowerCase();
-  const raw = String(file.content ?? "");
+  // Sync-marked binaries normalize to the plain data-URI form the preview
+  // (and its client validator) understands; stored content is untouched.
+  const raw = normalizeBinaryDataUri(String(file.content ?? ""));
   const dataUri = /^data:([^;,]+);base64,/i.exec(raw);
   const dataMimeType = dataUri?.[1]?.toLowerCase();
   const supportedImageData =
@@ -174,6 +211,20 @@ export async function toolEditFile(ctx: ToolCtx): Promise<ToolExecution> {
   const rawContent = typeof args.content === "string" ? args.content : "";
   const content = isHtmlFileName(file.name) ? preparePublishedHtml(rawContent) : rawContent;
   const previousContent = String(file.content ?? "");
+  // A text edit would overwrite opaque binary bytes with the model's text
+  // (and mirror that text into the sandbox, corrupting the real file).
+  // Binary files are modified with sandbox commands instead. Escaped
+  // literal text on a text-MIME row stays editable as text.
+  if (isStoredBinaryFile(file))
+    return {
+      ok: false,
+      result: `${file.name} is a binary file, so it cannot be edited as text here - that would destroy its contents. Use run_bash (or delegate to the editor) in the workspace sandbox to modify it instead.`,
+      action: {
+        kind: "tool",
+        name: `edit_file: ${file.name}`,
+        operation: "failed",
+      },
+    };
   if (
     gate?.blocked &&
     isCodeFileName(file.name) &&

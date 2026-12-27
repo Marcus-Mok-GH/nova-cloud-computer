@@ -263,7 +263,10 @@ export async function listWorkspaceFiles(
 ): Promise<{ ok: boolean; result: string }> {
   try {
     const result = await sandbox.commands.run(
-      `cd ${E2B_WORKSPACE_DIR} && find . -type f -not -path './.git/*' | sort | head -200`,
+      // Match the 500-file sync cap: a 200-entry listing made the editor
+      // believe alphabetically-later files did not exist even though they
+      // had been restored into the sandbox.
+      `cd ${E2B_WORKSPACE_DIR} && find . -type f -not -path './.git/*' | sort | head -500`,
       { timeoutMs: 15_000 }
     );
     const exitCode = (result as { exitCode?: unknown }).exitCode ?? 0;

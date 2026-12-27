@@ -37,6 +37,7 @@ import {
 } from "./netlify";
 import { preparePublishedHtml } from "./htmlPublish";
 import { isHtmlFileName } from "./novaBadge";
+import { normalizeBinaryDataUri } from "./workspace/workspaceSync";
 
 export type DeploymentStatus = {
   configured: boolean;
@@ -126,9 +127,12 @@ function insideDirectory(fileSegments: string[], dirSegments: string[]): boolean
   );
 }
 
-/** Workspace content as website body: plain text as UTF-8, data URIs decoded to bytes. */
+/** Workspace content as website body: plain text as UTF-8, data URIs decoded
+ * to bytes. Sync-marked binaries normalize to the plain form first (see
+ * workspaceSync) — otherwise the marker segment would be misread as a
+ * percent-encoded payload and the published file corrupted. */
 function fileBody(content: string): Buffer {
-  const match = /^data:([^;,]*)(;base64)?,([\s\S]*)$/.exec(content);
+  const match = /^data:([^;,]*)(;base64)?,([\s\S]*)$/.exec(normalizeBinaryDataUri(content));
   if (match && match[2]) return Buffer.from(match[3], "base64");
   if (match) return Buffer.from(decodeURIComponent(match[3]), "utf8");
   return Buffer.from(content, "utf8");

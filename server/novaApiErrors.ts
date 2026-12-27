@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { AiGatewayClientError } from "./aiGateway";
 import { novaApiErrorLogs } from "../drizzle/schema";
@@ -87,9 +87,30 @@ export async function recordNovaApiError(input: RecordNovaApiErrorInput): Promis
 
 export const NOVA_API_ERROR_LOGS_LIMIT = 100;
 
+/**
+ * Ensures the `readAt` column exists on whichever database is serving.
+ * Migration 0077 adds it, but the boot migrator targets the primary URL —
+ * while the app is failed over to a standby (whose DDL the migrator never
+ * touches), listing notifications would fail on the missing column. The
+ * `ADD COLUMN IF NOT EXISTS` is a no-op once present, so this runs at most
+ * once per process and is safe to repeat.
+ */
+let readAtReady: Promise<void> | undefined;
+async function ensureReadAtColumn(db: NonNullable<Awaited<ReturnType<typeof getDb>>>): Promise<void> {
+  readAtReady ??= db
+    .execute(sql`ALTER TABLE "nova_api_error_logs" ADD COLUMN IF NOT EXISTS "readAt" timestamp with time zone`)
+    .then(() => undefined)
+    .catch(error => {
+      readAtReady = undefined;
+      throw error;
+    });
+  await readAtReady;
+}
+
 export async function listNovaApiErrorLogs(limit = NOVA_API_ERROR_LOGS_LIMIT) {
   const db = await getDb();
   if (!db) throw new Error("Nova can't reach your workspace data right now. Please try again shortly.");
+  await ensureReadAtColumn(db);
   const rows = await db
     .select({
       id: novaApiErrorLogs.id,
@@ -118,6 +139,7 @@ export async function listNovaApiErrorLogs(limit = NOVA_API_ERROR_LOGS_LIMIT) {
 export async function markNovaApiErrorLogsRead(ids?: number[]): Promise<number> {
   const db = await getDb();
   if (!db) throw new Error("Nova can't reach your workspace data right now. Please try again shortly.");
+  await ensureReadAtColumn(db);
   const unread = isNull(novaApiErrorLogs.readAt);
   const where = ids && ids.length > 0
     ? and(inArray(novaApiErrorLogs.id, ids), unread)

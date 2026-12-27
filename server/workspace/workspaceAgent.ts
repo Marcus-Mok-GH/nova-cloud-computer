@@ -80,7 +80,12 @@ import {
   buildFollowUpMessage,
   normalizeFollowUps,
 } from "../followUps";
-import { buildCitationsMessage, normalizeCitations } from "@shared/citations";
+import {
+  buildCitationsMessage,
+  citationsContextText,
+  normalizeCitations,
+  parseCitationsMessage,
+} from "@shared/citations";
 import { WORKSPACE_TOOLS } from "./workspaceToolSchemas";
 import {
   buildUltraplanInstruction,
@@ -1097,6 +1102,19 @@ ${
     // the reply). Merge consecutive same-role rows back into one turn: the
     // gateway validates role alternation and rejects two assistant messages
     // back to back, and joined they read as the single reply they were.
+    // A citations row is bookkeeping the reader must not see as a bubble, but
+    // its sources still belong to the model's context: on the web channel
+    // they live only in that row, so a follow-up like "open citation 2" would
+    // have no number-to-URL mapping to resolve. Fold each row's list into the
+    // reply it names (as plain numbered text, never the marker itself), the
+    // way the inline block used to travel inside the reply. Only assistant
+    // rows count - user text opening with the marker is the user's words.
+    const citationsByReply = new Map<number, string>();
+    for (const message of priorMessages) {
+      if (message.role !== "assistant") continue;
+      const record = parseCitationsMessage(message.content);
+      if (record) citationsByReply.set(record.replyId, citationsContextText(record.citations));
+    }
     const historyTurns: GatewayChatMessage[] = [];
     for (const message of priorMessages
       .filter(
@@ -1115,6 +1133,12 @@ ${
         role: message.role as "user" | "assistant",
         content: message.content,
       };
+      // Attach this reply's sources to its own turn before same-role merging
+      // can blend it with neighbouring narration rows.
+      if (message.role === "assistant") {
+        const sources = citationsByReply.get(message.id);
+        if (sources) turn.content = `${turn.content}\n\n${sources}`;
+      }
       const previous = historyTurns[historyTurns.length - 1];
       if (previous && previous.role === turn.role)
         previous.content = `${previous.content}\n\n${turn.content}`;
@@ -2204,11 +2228,11 @@ ${
     }
     const message = hasReply ? await persistAssistant(reply) : undefined;
     // The web chat's collapsible: one internal row written directly beneath
-    // the reply holds every source this turn gathered, and the client attaches
-    // it to the reply above it. Written after the reply so that attachment is
-    // unambiguous, and skipped when the reply itself is not there to sit under
-    // - a textless close cites nothing. A persistence failure must not break
-    // the run: the reply is already saved and the list is an extra.
+    // the reply holds every source this turn gathered, naming the reply's
+    // ledger id so the client attaches it to that reply even if another
+    // message lands between the two writes. Skipped when the reply itself is
+    // not there - a textless close cites nothing. A persistence failure must
+    // not break the run: the reply is already saved and the list is an extra.
     if (message && !inlineCitations) {
       const cited = normalizeCitations(citations.list());
       if (cited.length > 0) {
@@ -2216,7 +2240,7 @@ ${
           await appendChatMessageForUser(ownerId, {
             chatId,
             role: "assistant",
-            content: buildCitationsMessage(cited),
+            content: buildCitationsMessage(message.id, cited),
           });
         } catch (error) {
           console.error("[Chat] failed to persist citations", error);

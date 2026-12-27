@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildCitationsMessage,
   citationHost,
+  citationsContextText,
   MAX_MESSAGE_CITATIONS,
   normalizeCitations,
   parseCitationsMessage,
@@ -31,6 +32,17 @@ describe("normalizeCitations", () => {
         { title: "No url" },
         "https://example.com/bare-string",
         null,
+      ])
+    ).toEqual([]);
+  });
+
+  it("drops scheme-shaped values that do not parse to a host", () => {
+    // A prefix check alone would store these and render a dead link.
+    expect(
+      normalizeCitations([
+        { url: "https://", title: "Empty" },
+        { url: "https://[", title: "Broken" },
+        { url: "http://", title: "Empty" },
       ])
     ).toEqual([]);
   });
@@ -99,9 +111,9 @@ describe("the citations ledger row", () => {
   ];
 
   it("round-trips through the row it is persisted as", () => {
-    const row = buildCitationsMessage(citations);
+    const row = buildCitationsMessage(42, citations);
     expect(row.startsWith(CITATIONS_MESSAGE_PREFIX)).toBe(true);
-    expect(parseCitationsMessage(row)).toEqual(citations);
+    expect(parseCitationsMessage(row)).toEqual({ replyId: 42, citations });
   });
 
   it("is an internal row the client hides from chat text", () => {
@@ -109,19 +121,62 @@ describe("the citations ledger row", () => {
   });
 
   it("writes only the sources that survive validation", () => {
-    const row = buildCitationsMessage([
+    const row = buildCitationsMessage(7, [
       { url: "https://nova.example/docs", title: "Nova docs" },
       { url: "javascript:alert(1)", title: "Nope" },
     ]);
-    expect(parseCitationsMessage(row)).toEqual([
-      { url: "https://nova.example/docs", title: "Nova docs" },
-    ]);
+    expect(parseCitationsMessage(row)).toEqual({
+      replyId: 7,
+      citations: [{ url: "https://nova.example/docs", title: "Nova docs" }],
+    });
   });
 
   it("ignores rows that are not citations at all", () => {
     expect(parseCitationsMessage("Hello!")).toBeNull();
     expect(parseCitationsMessage(`${CITATIONS_MESSAGE_PREFIX}not json`)).toBeNull();
     expect(parseCitationsMessage(`${CITATIONS_MESSAGE_PREFIX}[]`)).toBeNull();
-    expect(parseCitationsMessage(`${CITATIONS_MESSAGE_PREFIX}["https://a.example"]`)).toBeNull();
+    expect(
+      parseCitationsMessage(
+        `${CITATIONS_MESSAGE_PREFIX}${JSON.stringify([{ url: "https://a.example" }])}`
+      )
+    ).toBeNull();
+    // No reply id: never guess an owner from position.
+    expect(
+      parseCitationsMessage(
+        `${CITATIONS_MESSAGE_PREFIX}${JSON.stringify({ citations })}`
+      )
+    ).toBeNull();
+    expect(
+      parseCitationsMessage(
+        `${CITATIONS_MESSAGE_PREFIX}${JSON.stringify({ replyId: 0, citations })}`
+      )
+    ).toBeNull();
+    expect(
+      parseCitationsMessage(
+        `${CITATIONS_MESSAGE_PREFIX}${JSON.stringify({ replyId: "2", citations })}`
+      )
+    ).toBeNull();
+  });
+});
+
+describe("citationsContextText", () => {
+  it("numbers the sources so a follow-up can resolve them", () => {
+    expect(
+      citationsContextText([
+        { url: "https://nova.example/docs", title: "Nova docs" },
+        { url: "https://exa.ai/blog", title: "" },
+      ])
+    ).toBe(
+      "Sources consulted for that reply:\n" +
+        "1. Nova docs - https://nova.example/docs\n" +
+        "2. exa.ai - https://exa.ai/blog"
+    );
+  });
+
+  it("is empty when nothing was cited", () => {
+    expect(citationsContextText([])).toBe("");
+    expect(
+      citationsContextText([{ url: "javascript:alert(1)", title: "Nope" }])
+    ).toBe("");
   });
 });

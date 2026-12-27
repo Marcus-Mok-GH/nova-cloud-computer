@@ -30,7 +30,18 @@ export {
 export type { MessageCitation };
 
 /** True for internal rows the UI must never show as chat bubbles. */
-export const isInternalChatMessage = (content: string): boolean =>
+/**
+ * True for internal rows the UI must never show as chat bubbles. Role-aware:
+ * the server writes these rows as assistant rows, so a *user* message that
+ * merely opens with a marker is still the user's own text - it stays visible
+ * and keeps its place in the conversation instead of being silently treated
+ * as bookkeeping the server recorded.
+ */
+export const isInternalChatMessage = (
+  content: string,
+  role?: ChatRole
+): boolean =>
+  role !== "user" &&
   INTERNAL_MESSAGE_PREFIXES.some(prefix => content.startsWith(prefix));
 
 /**
@@ -175,31 +186,23 @@ export function latestFollowUpSuggestions(
 }
 
 /**
- * The web sources each reply gathered, keyed by that reply's ledger id. The
- * server writes a citations row directly beneath the reply it belongs to, so
- * a row attaches to the nearest assistant text row above it - never to a tool
- * row, and never across the user's next message. Every reply keeps its own
- * list, so an older answer does not borrow the newest turn's sources.
+ * The web sources each reply gathered, keyed by that reply's ledger id. Each
+ * citations row names the reply it belongs to, so attachment follows that id
+ * wherever the row landed - a user message written between the reply and its
+ * row cannot steal the list or make it vanish. Only assistant rows are read
+ * as citation records: user text that happens to open with the marker stays
+ * the user's message and never fabricates sources for an earlier reply.
+ * Every reply keeps its own list, so an older answer does not borrow the
+ * newest turn's sources.
  */
 export function citationsByReplyId(
   messages: PersistedChatMessage[]
 ): Map<number, MessageCitation[]> {
   const byReply = new Map<number, MessageCitation[]>();
-  let replyId = 0;
   for (const message of messages) {
-    // Checked before the internal-row test: a citations row is itself internal,
-    // and it is the one internal row that belongs to the reply above it.
-    const citations = parseCitationsMessage(message.content);
-    if (citations) {
-      if (replyId > 0) byReply.set(replyId, citations);
-      continue;
-    }
-    if (message.role === "user") {
-      replyId = 0;
-      continue;
-    }
-    if (isInternalChatMessage(message.content)) continue;
-    replyId = message.id;
+    if (message.role !== "assistant") continue;
+    const record = parseCitationsMessage(message.content);
+    if (record) byReply.set(record.replyId, record.citations);
   }
   return byReply;
 }
@@ -652,7 +655,7 @@ export function reconcileChatMessages(
       submitted.some(
         message =>
           message.role === "assistant" &&
-          !isInternalChatMessage(message.content)
+          !isInternalChatMessage(message.content, message.role)
       )
   );
   const persistedToolIds = new Set<string>();

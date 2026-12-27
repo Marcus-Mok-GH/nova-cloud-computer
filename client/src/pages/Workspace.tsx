@@ -428,7 +428,7 @@ export default function Workspace() {
       persisted.filter(
         message =>
           parsePersistedToolActivity(message.content) ||
-          !isInternalChatMessage(message.content)
+          !isInternalChatMessage(message.content, message.role)
       )
     );
     const liveTextContent = liveEvents.reduce(

@@ -774,10 +774,14 @@ describe("Workspace rendered browser states", () => {
       {
         id: 3,
         role: "assistant",
-        content: `__nova_citations_v1__:${JSON.stringify([
-          { url: "https://nova.example/docs", title: "Nova docs" },
-          { url: "https://exa.ai/blog", title: "Exa blog" },
-        ])}`,
+        // The row names reply 2, the answer it belongs to.
+        content: `__nova_citations_v1__:${JSON.stringify({
+          replyId: 2,
+          citations: [
+            { url: "https://nova.example/docs", title: "Nova docs" },
+            { url: "https://exa.ai/blog", title: "Exa blog" },
+          ],
+        })}`,
       },
     ];
     const markup = renderChat();

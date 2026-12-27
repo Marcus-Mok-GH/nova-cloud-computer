@@ -34,7 +34,11 @@ afterEach(async () => {
   root = undefined;
 });
 
-function mount(node: React.ReactNode) {
+async function mount(node: React.ReactNode) {
+  // A test may mount twice (the empty-state case does): tear the previous
+  // root down first so afterEach only ever has the live one to clean up.
+  if (root) await act(async () => root?.unmount());
+  container?.remove();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -49,15 +53,15 @@ const citations: MessageCitation[] = [
 ];
 
 describe("MessageCitations", () => {
-  it("renders nothing when the turn cited no page", () => {
-    mount(<MessageCitations citations={[]} />);
+  it("renders nothing when the turn cited no page", async () => {
+    await mount(<MessageCitations citations={[]} />);
     expect(container!.querySelector('[data-testid="message-citations"]')).toBeNull();
-    mount(<MessageCitations />);
+    await mount(<MessageCitations />);
     expect(container!.querySelector('[data-testid="message-citations"]')).toBeNull();
   });
 
   it("stays collapsed until the reader opens it", async () => {
-    mount(<MessageCitations citations={citations} />);
+    await mount(<MessageCitations citations={citations} />);
     const toggle = container!.querySelector("button")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.textContent).toContain("Citations");
@@ -86,7 +90,7 @@ describe("MessageCitations", () => {
   });
 
   it("links each source out in a new tab", async () => {
-    mount(<MessageCitations citations={citations} />);
+    await mount(<MessageCitations citations={citations} />);
     await act(async () => {
       container!.querySelector("button")!.click();
     });

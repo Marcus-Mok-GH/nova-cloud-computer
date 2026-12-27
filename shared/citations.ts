@@ -8,6 +8,11 @@
  * away in the message the user actually reads, without being pasted into the
  * reply text itself.
  *
+ * The row names the reply it belongs to (`replyId`), so its sources stay with
+ * that reply even if another turn's message lands between the two writes - a
+ * reader that only went by position would attach them to whatever reply came
+ * next, or drop them at the next user message.
+ *
  * Telegram and email have no such surface, so those channels keep the inline
  * block at the bottom of the reply instead (see `server/citations.ts`).
  *
@@ -49,7 +54,9 @@ export function citationHost(url: string): string {
 /**
  * Normalizes whatever a tool reported into the stored list: http(s) URLs only
  * (a ledger row must never be able to put a `javascript:` target behind a
- * link), trimmed, de-duplicated by URL in first-sight order, capped at
+ * link - and a scheme prefix alone is not enough, since `https://` or
+ * `https://[` would store a link that goes nowhere), trimmed,
+ * de-duplicated by URL in first-sight order, capped at
  * MAX_MESSAGE_CITATIONS entries. Anything unusable - a missing field,
  * non-strings, a blank or non-web URL - is dropped rather than stored, and
  * callers treat an empty result as "nothing cited".
@@ -64,7 +71,14 @@ export function normalizeCitations(value: unknown): MessageCitation[] {
     if (typeof candidate.url !== "string") continue;
     const url = candidate.url.trim();
     if (!url || url.length > MAX_URL_CHARS) continue;
-    if (!/^https?:\/\//i.test(url)) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      continue;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+    if (!parsed.hostname) continue;
     if (seen.has(url)) continue;
     seen.add(url);
     const rawTitle =
@@ -83,24 +97,68 @@ export function normalizeCitations(value: unknown): MessageCitation[] {
 }
 
 /** Builds the internal ledger row a turn's sources are persisted as. */
-export function buildCitationsMessage(citations: MessageCitation[]): string {
-  return `${CITATIONS_MESSAGE_PREFIX}${JSON.stringify(
-    normalizeCitations(citations)
-  )}`;
+/** One turn's sources, bound to the persisted reply that gathered them. */
+export type CitationsRecord = {
+  /** Ledger id of the reply these sources belong to. */
+  replyId: number;
+  citations: MessageCitation[];
+};
+
+/**
+ * Builds the internal ledger row a turn's sources are persisted as. The row
+ * carries the reply's id so the client can attach the list to that reply
+ * wherever the row lands in the ledger, not just when it is the row directly
+ * beneath it.
+ */
+export function buildCitationsMessage(
+  replyId: number,
+  citations: MessageCitation[]
+): string {
+  return `${CITATIONS_MESSAGE_PREFIX}${JSON.stringify({
+    replyId,
+    citations: normalizeCitations(citations),
+  })}`;
 }
 
-/** Parses a ledger row back into its sources; null when it is not a valid one. */
-export function parseCitationsMessage(
-  content: string
-): MessageCitation[] | null {
+/**
+ * Parses a ledger row back into its sources and the reply they belong to;
+ * null when it is not a valid one. A row with no usable reply id - written by
+ * an older build, or hand-shaped - parses to null rather than guessing an
+ * owner from position: attaching a list to the wrong reply is worse than not
+ * showing it.
+ */
+export function parseCitationsMessage(content: string): CitationsRecord | null {
   if (!content.startsWith(CITATIONS_MESSAGE_PREFIX)) return null;
   try {
     const parsed = JSON.parse(
       content.slice(CITATIONS_MESSAGE_PREFIX.length)
     ) as unknown;
-    const citations = normalizeCitations(parsed);
-    return citations.length ? citations : null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const { replyId, citations } = parsed as {
+      replyId?: unknown;
+      citations?: unknown;
+    };
+    if (typeof replyId !== "number" || !Number.isInteger(replyId) || replyId <= 0)
+      return null;
+    const sources = normalizeCitations(citations);
+    return sources.length ? { replyId, citations: sources } : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The sources as plain text for a later model turn, numbered so the model can
+ * resolve a follow-up like "open citation 2" back to its URL. Rendered from
+ * the same normalized list the client shows, so the numbers match the
+ * collapsible the reader sees.
+ */
+export function citationsContextText(citations: MessageCitation[]): string {
+  const sources = normalizeCitations(citations);
+  if (!sources.length) return "";
+  const lines = sources.map((citation, index) => {
+    const title = citation.title || citationHost(citation.url);
+    return `${index + 1}. ${title} - ${citation.url}`;
+  });
+  return `Sources consulted for that reply:\n${lines.join("\n")}`;
 }

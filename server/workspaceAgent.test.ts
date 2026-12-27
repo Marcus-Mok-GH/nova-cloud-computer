@@ -18,6 +18,8 @@ import { ensurePersistentSandbox, getE2BClient, isE2BConfigured } from "./e2b";
 import { persistE2BWorkspace, restoreWorkspaceToE2B } from "./workspace/workspaceSync";
 import { FOLLOW_UP_MESSAGE_PREFIX } from "./followUps";
 
+import { buildCitationsMessage, parseCitationsMessage } from "@shared/citations";
+
 const append = vi.fn(
   async (_owner: number, input: { role: string; content: string }) => ({
     id: 1,
@@ -1760,12 +1762,52 @@ describe("Nova tool-calling workspace agent", () => {
     const citationsRow = rows[replyIndex + 1];
     expect(citationsRow.role).toBe("assistant");
     expect(citationsRow.content.startsWith(CITATIONS_MESSAGE_PREFIX)).toBe(true);
-    expect(parseCitationsMessage(citationsRow.content)).toEqual([
-      { url: "https://nova.example/docs", title: "Nova docs" },
-      { url: "https://exa.ai/blog", title: "Exa blog" },
-    ]);
+    // The row names the reply it belongs to (the append mock hands every row
+    // id 1), so attachment survives another message landing between the two
+    // writes instead of depending on their order in the ledger.
+    expect(parseCitationsMessage(citationsRow.content)).toEqual({
+      replyId: 1,
+      citations: [
+        { url: "https://nova.example/docs", title: "Nova docs" },
+        { url: "https://exa.ai/blog", title: "Exa blog" },
+      ],
+    });
     // The row itself is bookkeeping: it never reaches the reader as chat text.
     expect(result.message.content).not.toContain("__nova_citations");
+  });
+
+  it("folds a reply's citations row into later model history", async () => {
+    // The web row is hidden from bubbles, but a follow-up turn must still be
+    // able to resolve "open citation 2": history folds the row's numbered
+    // sources into the reply it names, without the marker reaching the model.
+    chatMessages.mockResolvedValueOnce([
+      { id: 10, role: "user", content: "What is Nova?" },
+      { id: 11, role: "assistant", content: "Nova is a workspace agent." },
+      {
+        id: 12,
+        role: "assistant",
+        content: buildCitationsMessage(11, [
+          { url: "https://nova.example/docs", title: "Nova docs" },
+          { url: "https://exa.ai/blog", title: "Exa blog" },
+        ]),
+      },
+      { id: 13, role: "user", content: "open citation 2" },
+    ]);
+    chatWithAiGateway.mockResolvedValueOnce(
+      chatResult({ text: "Opening the Exa blog post now." })
+    );
+    await runWorkspaceAgent(1, 3, "open citation 2", { channel: "web" });
+    const [, messages] = chatWithAiGateway.mock.calls[0];
+    const history = messages
+      .map((m: { content?: unknown }) => String(m.content ?? ""))
+      .join("\n");
+    expect(history).toContain("Nova is a workspace agent.");
+    expect(history).toContain(
+      "1. Nova docs - https://nova.example/docs"
+    );
+    expect(history).toContain("2. Exa blog - https://exa.ai/blog");
+    // The internal marker itself never becomes model-visible chat text.
+    expect(history).not.toContain(CITATIONS_MESSAGE_PREFIX);
   });
 
   it("keeps the inline source block on Telegram, which has no collapsible", async () => {

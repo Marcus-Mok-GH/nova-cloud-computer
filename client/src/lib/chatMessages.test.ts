@@ -1268,16 +1268,20 @@ describe("hideRecoveredFailures", () => {
 });
 
 describe("citationsByReplyId", () => {
-  const citationsRow = (urls: string[]) =>
-    `${CITATIONS_MESSAGE_PREFIX}${JSON.stringify(
-      urls.map(url => ({ url, title: url.replace("https://", "") }))
-    )}`;
+  const citationsRow = (replyId: number, urls: string[]) =>
+    `${CITATIONS_MESSAGE_PREFIX}${JSON.stringify({
+      replyId,
+      citations: urls.map(url => ({
+        url,
+        title: url.replace("https://", ""),
+      })),
+    })}`;
 
   it("attaches a citations row to the reply written just above it", () => {
     const byReply = citationsByReplyId([
       { id: 1, role: "user", content: "what is Nova?" },
       { id: 2, role: "assistant", content: "Nova is an agent." },
-      { id: 3, role: "assistant", content: citationsRow(["https://a.example"]) },
+      { id: 3, role: "assistant", content: citationsRow(2, ["https://a.example"]) },
     ]);
     expect(byReply.get(2)).toEqual([
       { url: "https://a.example", title: "a.example" },
@@ -1289,31 +1293,56 @@ describe("citationsByReplyId", () => {
     const byReply = citationsByReplyId([
       { id: 1, role: "user", content: "first" },
       { id: 2, role: "assistant", content: "one" },
-      { id: 3, role: "assistant", content: citationsRow(["https://a.example"]) },
+      { id: 3, role: "assistant", content: citationsRow(2, ["https://a.example"]) },
       { id: 4, role: "user", content: "second" },
       { id: 5, role: "assistant", content: "two" },
-      { id: 6, role: "assistant", content: citationsRow(["https://b.example"]) },
+      { id: 6, role: "assistant", content: citationsRow(5, ["https://b.example"]) },
     ]);
     expect(byReply.get(2)![0].url).toBe("https://a.example");
     expect(byReply.get(5)![0].url).toBe("https://b.example");
   });
 
-  it("skips the tool rows between a reply and its citations row", () => {
+  it("keeps a reply's sources when another message lands before its row", () => {
+    // Overlapping sends: run A saves its reply, a new user message arrives,
+    // then A's citations row is written. The row names A's reply, so the
+    // list stays with A instead of vanishing at the user-message boundary.
     const byReply = citationsByReplyId([
-      { id: 1, role: "user", content: "check it" },
-      { id: 2, role: "assistant", content: "Looking now." },
-      { id: 3, role: "assistant", content: persistedToolMessage },
-      { id: 4, role: "assistant", content: citationsRow(["https://a.example"]) },
+      { id: 1, role: "user", content: "first question" },
+      { id: 2, role: "assistant", content: "first answer" },
+      { id: 3, role: "user", content: "second question" },
+      { id: 4, role: "assistant", content: citationsRow(2, ["https://a.example"]) },
+      { id: 5, role: "assistant", content: "second answer" },
     ]);
     expect(byReply.get(2)![0].url).toBe("https://a.example");
+    expect(byReply.has(5)).toBe(false);
+  });
+
+  it("never lets user text fabricate or replace a reply's sources", () => {
+    const byReply = citationsByReplyId([
+      { id: 1, role: "user", content: "what is Nova?" },
+      { id: 2, role: "assistant", content: "Nova is an agent." },
+      { id: 3, role: "assistant", content: citationsRow(2, ["https://a.example"]) },
+      // The user's own words, even shaped like a citations row: it must stay
+      // a user message and leave reply 2's genuine sources untouched.
+      { id: 4, role: "user", content: citationsRow(2, ["https://evil.example"]) },
+    ]);
+    expect(byReply.get(2)).toEqual([
+      { url: "https://a.example", title: "a.example" },
+    ]);
+    expect(byReply.size).toBe(1);
   });
 
   it("does not attach a row to a user message", () => {
     const byReply = citationsByReplyId([
       { id: 1, role: "user", content: "hi" },
-      { id: 2, role: "assistant", content: citationsRow(["https://a.example"]) },
+      { id: 2, role: "assistant", content: citationsRow(1, ["https://a.example"]) },
     ]);
-    expect(byReply.size).toBe(0);
+    // The row names reply 1, which is a user row: nothing renders under it,
+    // and the entry is inert because no reply row carries that id.
+    expect(byReply.get(2)).toBeUndefined();
+    expect(byReply.get(1)).toEqual([
+      { url: "https://a.example", title: "a.example" },
+    ]);
   });
 
   it("ignores a malformed citations row instead of throwing", () => {
@@ -1322,5 +1351,10 @@ describe("citationsByReplyId", () => {
       { id: 2, role: "assistant", content: `${CITATIONS_MESSAGE_PREFIX}not json` },
     ]);
     expect(byReply.size).toBe(0);
+  });
+
+  it("treats a user message opening with the marker as ordinary user text", () => {
+    expect(isInternalChatMessage(citationsRow(2, ["https://a.example"]), "user")).toBe(false);
+    expect(isInternalChatMessage(citationsRow(2, ["https://a.example"]), "assistant")).toBe(true);
   });
 });

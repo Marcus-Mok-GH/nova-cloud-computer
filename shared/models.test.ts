@@ -61,11 +61,12 @@ describe("shared model catalogue - effort options", () => {
     expect(modelIsUnlocked(savant.tier, "free")).toBe(false);
     expect(modelIsUnlocked(savant.tier, "plus")).toBe(false);
     expect(modelIsUnlocked(savant.tier, "pro")).toBe(true);
-    // Non-reasoning upstream: auto alone, in both catalogue views.
-    expect(savant.efforts).toEqual(["auto"]);
-    expect(toPublicChatModel(savant).efforts).toEqual(["auto"]);
-    expect(effortOptionsForModelId("subq-savant-1.5")).toEqual(["auto"]);
-    expect(effortLevelsForUpstreamModel("subq-savant-1.5")).toEqual(["auto"]);
+    // Always-reasoning upstream accepting low/high/max: exactly those
+    // levels (plus auto), in both catalogue views — never medium.
+    expect(savant.efforts).toEqual(["auto", "low", "high", "max"]);
+    expect(toPublicChatModel(savant).efforts).toEqual(["auto", "low", "high", "max"]);
+    expect(effortOptionsForModelId("subq-savant-1.5")).toEqual(["auto", "low", "high", "max"]);
+    expect(effortLevelsForUpstreamModel("subq-savant-1.5")).toEqual(["auto", "low", "high", "max"]);
     // GLM keeps the full reasoning ladder on its NaraRouter route.
     expect(glm.efforts).toEqual(CHAT_EFFORT_OPTIONS);
     expect(effortLevelsForUpstreamModel("glm-5.3-flash-free")).toEqual(
@@ -77,6 +78,7 @@ describe("shared model catalogue - effort options", () => {
     expect(pub).not.toHaveProperty("upstreamModel");
     const pubSavant = PUBLIC_CHAT_MODELS.find(model => model.id === "subq-savant-1.5")!;
     expect(pubSavant.tier).toBe("pro");
+    expect(pubSavant.efforts).toEqual(["auto", "low", "high", "max"]);
   });
 
   it("keeps the client-safe public catalogue in sync with the internal defaults", () => {

@@ -134,14 +134,20 @@ const KIMI_K3_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 export const NARAROUTER_MODELS = new Set(["glm-5.3-flash-free", "subq-savant-1.5"]);
 
 /**
- * NaraRouter aliases whose upstream takes no reasoning field. Subq Savant
- * 1.5 is a non-reasoning model (its catalogue entry reports no reasoning),
- * so its selector offers `auto` alone and the gateway sends it the bare
- * OpenAI-compatible body - sending `reasoning_effort` it does not implement
- * risks a permanent 400. GLM 5.3 Flash on the same gateway is a reasoning
- * model and keeps the full Nova ladder.
+ * Subq Savant 1.5's native reasoning levels. SubQ documents Savant 1.5 as
+ * always reasoning: its Chat Completions API accepts `reasoning_effort`
+ * low | high | max (default high; `none` is rejected), and NaraRouter
+ * forwards `reasoning_effort` with clamping instead of erroring. So the
+ * selector offers exactly those Nova levels (plus `auto`, classified
+ * per-request and folded onto a native value gateway-side) - no `medium`,
+ * which SubQ would only alias to high anyway.
  */
-const NARAROUTER_AUTO_ONLY_MODELS = new Set(["subq-savant-1.5"]);
+const SAVANT_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
+
+/** Whether an upstream id is Subq Savant 1.5 on its NaraRouter alias. */
+function isSubqSavantModel(upstreamModel: string | undefined): boolean {
+  return upstreamModel?.trim() === "subq-savant-1.5";
+}
 
 /** Whether a model id (catalogue upstream or BYOK model id) is in the Kimi K3 family. */
 export function isKimiK3Model(
@@ -157,7 +163,8 @@ export function isKimiK3Model(
  * catalogue source (built-in defaults and `NOVA_CHAT_MODELS_JSON` alike):
  * a route with no reasoning field (APInex's free tier - mirror of
  * `APINEX_MODELS` in server/aiGateway.ts) offers `auto` alone; the Kimi
- * K3 family on Pollinations offers its native low/high/max; every other
+ * K3 family on Pollinations and Subq Savant 1.5 on NaraRouter offer their
+ * native low/high/max; every other
  * route Nova serves (Pollinations' generic ladder, Coarena's GPTs, GLM
  * routes) accepts the full range, mapped onto the route's own value
  * names gateway-side.
@@ -168,7 +175,7 @@ export function effortLevelsForUpstreamModel(
   const upstream = upstreamModel?.trim();
   if (!upstream) return [...CHAT_EFFORT_OPTIONS];
   if (upstream === "free/gemini-4-hydrogen") return [...AUTO_ONLY_EFFORTS];
-  if (NARAROUTER_AUTO_ONLY_MODELS.has(upstream)) return [...AUTO_ONLY_EFFORTS];
+  if (isSubqSavantModel(upstream)) return [...SAVANT_EFFORTS];
   if (isKimiK3Model(upstream)) return [...KIMI_K3_EFFORTS];
   return [...CHAT_EFFORT_OPTIONS];
 }
@@ -302,9 +309,9 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     description: "Subquadratic's Savant 1.5 - very fast, huge context.",
     tier: "pro",
     // NaraRouter's alias (see NARAROUTER_MODELS above). Non-reasoning
-    // upstream, so the selector offers auto alone.
+    // Always-reasoning upstream accepting low/high/max (see SAVANT_EFFORTS).
     upstreamModel: "subq-savant-1.5",
-    efforts: AUTO_ONLY_EFFORTS,
+    efforts: SAVANT_EFFORTS,
   },
 ];
 

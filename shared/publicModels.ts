@@ -62,8 +62,11 @@ const NOVA_EFFORTS: EffortId[] = ["auto", "low", "medium", "high", "max"];
 /** Nova Plus offers low/high/max only — its selector must not promise medium. */
 const NOVA_PLUS_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 
-/** Subq Savant 1.5 has no reasoning mode — its selector offers auto alone. */
-const AUTO_ONLY_EFFORTS: EffortId[] = ["auto"];
+/**
+ * Subq Savant 1.5 always reasons and accepts low/high/max upstream — its
+ * selector offers exactly those levels (plus auto), never medium.
+ */
+const SAVANT_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 
 /**
  * The built-in catalogue as the client may see it: public ids, labels,
@@ -156,7 +159,7 @@ export const PUBLIC_CHAT_MODELS: PublicChatModel[] = [
     label: "Subq Savant 1.5",
     description: "Subquadratic's Savant 1.5 - very fast, huge context.",
     tier: "pro",
-    efforts: AUTO_ONLY_EFFORTS,
+    efforts: SAVANT_EFFORTS,
   },
 ];
 

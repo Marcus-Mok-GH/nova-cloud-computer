@@ -135,6 +135,14 @@ const APINEX_MODELS = new Set(["free/gemini-4-hydrogen"]);
  * shared/models.ts). Only the models named there leave the Pollinations
  * gateway; like every designated-provider hop, a transient failure still
  * falls back to the Pollinations chain behind it.
+ *
+ * The trust boundary is confined to entitled chat hops: `providerEndpointFor`
+ * only honours this route when the caller marks the hop as an entitled
+ * catalogue selection (see `nararouterEntitledHop`). The built-in chain,
+ * the public/support paths, and single-shot completions never mark a hop,
+ * so even if `POLLINATIONS_FALLBACK_MODEL` is (mis)configured with a
+ * NaraRouter alias those paths stay on Pollinations with the Pollinations
+ * credential instead of silently sending request context to NaraRouter.
  */
 const NARAROUTER_API_BASE_URL = "https://router.bynara.id/v1";
 /**
@@ -180,6 +188,15 @@ export const NOVA_ULTRA_CANDIDATE_MODELS = [
 /** One hop of the primary-first chain every built-in inference request walks. */
 export type GatewayChainEntry = {
   model: string;
+  /**
+   * Marks a hop the caller is entitled to route to NaraRouter: the chat's
+   * explicitly selected catalogue model, after the tier check passed.
+   * Only such hops may leave for `NARAROUTER_API_BASE_URL` (see
+   * `providerEndpointFor`); built-in/fallback/public hops never set this,
+   * so a NaraRouter alias appearing in the fallback chain stays on
+   * Pollinations instead of crossing providers unentitled.
+   */
+  nararouterEntitledHop?: boolean;
 };
 
 /** Primary-first chain every built-in inference request walks. */
@@ -201,15 +218,22 @@ export function gatewayModelChain(): GatewayChainEntry[] {
  * failing premium model degrades to a working one instead of erroring the run.
  * The override is deduped: naming the model already serving the primary hop
  * keeps the chain byte-identical to the default one.
+ *
+ * The explicit model is the only hop marked `nararouterEntitledHop`: it is
+ * the hop the entitled user actually selected, so it alone may route to
+ * NaraRouter. Every fallback hop behind it stays on its own provider.
  */
 export function chatModelChain(explicitModel?: string): GatewayChainEntry[] {
   const base = gatewayModelChain();
   const requested = explicitModel?.trim();
   if (!requested) return base;
+  const entitled: GatewayChainEntry = NARAROUTER_MODELS.has(requested)
+    ? { model: requested, nararouterEntitledHop: true }
+    : { model: requested };
   const alreadyLeading = base[0]?.model === requested;
-  if (alreadyLeading) return base;
+  if (alreadyLeading) return [entitled, ...base.slice(1)];
   const rest = base.filter(entry => entry.model !== requested);
-  return [{ model: requested }, ...rest];
+  return [entitled, ...rest];
 }
 
 /** Builds Nova Pro's candidate chain after the decision API chooses its first hop. */
@@ -318,10 +342,79 @@ function requestBodyModel(init: RequestInit): string | undefined {
   }
 }
 
+/**
+ * The provider a hop routes to, decided by the hop itself — never by the
+ * model string alone. NaraRouter is the one provider gated on entitlement:
+ * only a hop explicitly marked `nararouterEntitledHop` (the entitled chat's
+ * selected catalogue model) may route there. The same model string on any
+ * other hop (built-in chain, configured fallback, public/support paths,
+ * single-shot completions) stays on Pollinations, so configuring
+ * `POLLINATIONS_FALLBACK_MODEL` with a NaraRouter alias cannot silently
+ * send unentitled request context to NaraRouter.
+ */
+export type GatewayProviderKind = "pollinations" | "coarena" | "apinex" | "nararouter";
+
+function providerKindForHop(
+  model: string | undefined,
+  nararouterEntitledHop?: boolean
+): GatewayProviderKind {
+  if (model && COARENA_MODELS.has(model)) return "coarena";
+  if (model && APINEX_MODELS.has(model)) return "apinex";
+  if (model && nararouterEntitledHop && NARAROUTER_MODELS.has(model)) return "nararouter";
+  return "pollinations";
+}
+
+/**
+ * Whether the credential `providerEndpointFor` would need for this hop is
+ * locally configured. Checked BEFORE any usage is claimed so a missing or
+ * placeholder key fails fast without burning the daily credit, referral
+ * unit, or workspace request count (the hop's own HTTP 401/403 still
+ * surfaces as a configuration error afterwards).
+ */
+function hopCredentialConfigured(
+  model: string | undefined,
+  nararouterEntitledHop?: boolean
+): boolean {
+  switch (providerKindForHop(model, nararouterEntitledHop)) {
+    case "coarena":
+      return !!coarenaToken();
+    case "apinex":
+      return !!apinexToken();
+    case "nararouter":
+      return !!bynaraToken();
+    default:
+      // The anonymous lane is keyless; every other Pollinations hop needs
+      // both the base URL and the credential.
+      if (model && ANONYMOUS_POLLINATIONS_MODELS.has(model)) return true;
+      return !!(configuredGatewayUrl() && configuredGatewayToken());
+  }
+}
+
+/**
+ * Throws a configuration error when the credential for this hop's provider
+ * is not locally configured. Callers run this before claiming usage.
+ */
+function assertHopCredentialConfigured(
+  model: string | undefined,
+  nararouterEntitledHop?: boolean
+) {
+  if (hopCredentialConfigured(model, nararouterEntitledHop)) return;
+  throw new AiGatewayClientError(
+    providerKindForHop(model, nararouterEntitledHop) === "pollinations"
+      ? "Nova’s AI service is not connected yet. An administrator must finish setting it up."
+      : "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
+    "configuration"
+  );
+}
+
 /** Base URL + bearer credential for the provider the request's model routes
- * to: Coarena for its two catalogue models, Pollinations for everything
- * else. Throws a configuration error when the needed credential is absent. */
-function providerEndpointFor(model: string | undefined): {
+ * to: Coarena for its catalogue models, NaraRouter for an entitled chat's
+ * selected NaraRouter model, Pollinations for everything else. Throws a
+ * configuration error when the needed credential is absent. */
+function providerEndpointFor(
+  model: string | undefined,
+  nararouterEntitledHop?: boolean
+): {
   baseUrl: string;
   token: string | undefined;
 } {
@@ -347,7 +440,7 @@ function providerEndpointFor(model: string | undefined): {
       );
     return { baseUrl: APINEX_API_BASE_URL, token };
   }
-  if (model && NARAROUTER_MODELS.has(model)) {
+  if (model && nararouterEntitledHop && NARAROUTER_MODELS.has(model)) {
     const token = bynaraToken();
     if (!token)
       throw new AiGatewayClientError(
@@ -469,9 +562,13 @@ async function gatewayFetch(
   path: string,
   init: RequestInit = {},
   timeoutMs = REQUEST_TIMEOUT_MS,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  nararouterEntitledHop?: boolean
 ) {
-  const { baseUrl, token } = providerEndpointFor(requestBodyModel(init));
+  const { baseUrl, token } = providerEndpointFor(
+    requestBodyModel(init),
+    nararouterEntitledHop
+  );
   const controller = new AbortController();
   // A user's /stop aborts the in-flight request just like the timeout does.
   const abortWithStop = () => controller.abort();
@@ -516,6 +613,15 @@ async function gatewayFetch(
 
 export function isAiGatewayConfigured() {
   return !!(configuredGatewayUrl() && configuredGatewayToken());
+}
+
+/**
+ * Whether the NaraRouter credential (`BYNARA_API_KEY_1`) is locally
+ * configured. Exported for status surfaces; readiness for an entitled
+ * NaraRouter chat hop keys off this instead of the Pollinations probe.
+ */
+export function isNararouterConfigured() {
+  return !!bynaraToken();
 }
 
 /**
@@ -587,10 +693,36 @@ async function assertActiveAccess(ownerId: number) {
 /**
  * The inference hot path's readiness gate. Chat and completion calls re-claim
  * their allowance below on every call, so reading the allowance ledger here
- * would be a wasted database round-trip per model call - the gate is the
+ * would be a wasted database round-trip here - the gate is the
  * environment configuration plus the (cached) health probe only.
+ *
+ * Provider-aware: the default gate probes Pollinations, but an entitled
+ * chat whose selected model routes to NaraRouter is gated on the NaraRouter
+ * credential alone. A Pollinations outage or a missing Pollinations key
+ * must not disable GLM 5.3 Flash / Subq Savant 1.5 when NaraRouter itself is
+ * configured; the Pollinations fallback hops behind them still fail or
+ * recover on their own merits when the chain reaches them. No remote probe
+ * is issued for NaraRouter readiness — the local credential check is the
+ * gate, and the hop's own response surfaces a rejected key as a
+ * configuration error.
  */
-async function assertAiGatewayReady() {
+async function assertAiGatewayReady(options?: {
+  nararouterEntitledHop?: boolean;
+  model?: string;
+}) {
+  if (
+    options?.nararouterEntitledHop &&
+    options.model &&
+    NARAROUTER_MODELS.has(options.model)
+  ) {
+    if (!bynaraToken()) {
+      throw new AiGatewayClientError(
+        "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
+        "configuration"
+      );
+    }
+    return;
+  }
   const flags = await probeAiGatewayHealth();
   if (
     !flags.configured ||
@@ -668,11 +800,21 @@ export function reasoningParamsForModel(
   // rejected field is a permanent 400 that never falls back, so its models
   // get the bare OpenAI-compatible body until the provider documents one.
   if (APINEX_MODELS.has(modelId.trim())) return {};
-  // Subq Savant 1.5 (NaraRouter) is non-reasoning: it takes no reasoning
-  // field either, so it gets the bare body rather than a reasoning_effort
-  // the route would reject. GLM 5.3 Flash on the same gateway keeps the
-  // GLM branch below.
-  if (modelId.trim() === "subq-savant-1.5") return {};
+  // Subq Savant 1.5 (NaraRouter) always reasons upstream: SubQ accepts
+  // reasoning_effort low | high | max (default high; `none` rejected) and
+  // NaraRouter forwards the field, clamping unsupported levels instead of
+  // erroring. Map Nova's ladder onto that native vocabulary — explicit
+  // levels pass through (medium folds to high, never `none`), and `auto`
+  // classifies the request text with medium folded to high. With no text
+  // to classify, omit the field and keep Savant's own high default.
+  if (modelId.trim() === "subq-savant-1.5") {
+    if (!isAuto) {
+      return { reasoning_effort: savantEffortValue(selected) };
+    }
+    return userText
+      ? { reasoning_effort: savantEffortValue(classifyRequestEffort(userText)) }
+      : {};
+  }
   // The id may carry a provider prefix on the wire (the built-in fallback
   // is sent as "z-ai/glm-5.3-flash"), so match the family after it.
   const match = /^(?:[a-z0-9._-]+\/)?glm-(\d+)(?:\.(\d+))?/i.exec(modelId.trim());
@@ -718,6 +860,35 @@ export function reasoningParamsForModel(
     );
   }
   return params;
+}
+
+/**
+ * Folds any Nova effort level onto Subq Savant 1.5's native
+ * low | high | max vocabulary: medium/minimal (and unknown values) land on
+ * high, the off-family (none/off/disabled) lands on low — Savant cannot
+ * turn reasoning off, so the least reasoning is `low`. Never emits `none`,
+ * which SubQ rejects with a permanent 400.
+ */
+function savantEffortValue(level: string): string {
+  switch (level.trim().toLowerCase()) {
+    case "low":
+    case "minimal":
+    case "minimum":
+    case "light":
+      return "low";
+    case "max":
+    case "xhigh":
+    case "ultra":
+      return "max";
+    case "none":
+    case "off":
+    case "disabled":
+      return "low";
+    case "medium":
+    case "high":
+    default:
+      return "high";
+  }
 }
 
 /**
@@ -1538,7 +1709,22 @@ export async function chatWithAiGateway(
       );
     }
   }
-  await assertAiGatewayReady();
+  // Provider-aware readiness + credential preflight run BEFORE any usage is
+  // claimed: a missing/placeholder credential for the selected model's
+  // provider (e.g. BYNARA_API_KEY_1 for the NaraRouter slots) must fail fast
+  // without burning the daily credit, referral unit, or workspace request
+  // count. An entitled NaraRouter selection is gated on the NaraRouter
+  // credential alone — Pollinations health no longer blocks it.
+  const selectedUpstream = selectedModel?.upstreamModel;
+  const nararouterEntitledHop = !!(
+    selectedUpstream && NARAROUTER_MODELS.has(selectedUpstream)
+  );
+  assertHopCredentialConfigured(selectedUpstream, nararouterEntitledHop);
+  await assertAiGatewayReady(
+    nararouterEntitledHop
+      ? { nararouterEntitledHop: true, model: selectedUpstream }
+      : undefined
+  );
   const fundedBy = await claimDailyUsageOrThrow(ownerId);
   const maxRequests = getMaxRequests();
   const claim = await claimInferenceRequestForUser(ownerId, maxRequests);
@@ -1854,7 +2040,8 @@ async function attemptGatewayChat(
         }),
       },
       requestTimeoutMs,
-      options.signal
+      options.signal,
+      entry.nararouterEntitledHop
     );
   const describeEmptyCompletion = (details: string[]) => {
     const suffix = details.length ? ` (${details.join("; ")})` : "";

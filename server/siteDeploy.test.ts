@@ -150,6 +150,36 @@ describe("Workspace website deployer", () => {
     expect(spies.updateSiteDeploymentStatusForUser).toHaveBeenCalledWith(1, 31, "live");
   });
 
+  it("never publishes secret files, even though the workspace legitimately holds them", async () => {
+    spies.listWorkspaceFilesForUser.mockResolvedValue([
+      indexFile,
+      { id: 3, folderId: null, name: ".env", content: "API_KEY=supersecret" },
+      { id: 4, folderId: null, name: ".env.local", content: "TOKEN=x" },
+      { id: 5, folderId: null, name: ".env.example", content: "API_KEY=put-yours-here" },
+      { id: 6, folderId: null, name: "cert.pem", content: "-----BEGIN PRIVATE KEY-----" },
+      { id: 7, folderId: null, name: ".gitignore", content: "node_modules" },
+    ]);
+    spies.listWorkspaceFoldersForUser.mockResolvedValue([]);
+
+    const result = await deployWorkspaceSite(1, null, { description: "test site" });
+    expect(result.ok).toBe(true);
+    const [, files] = spies.deployFilesToNetlifySite.mock.calls[0];
+    const paths = files.map((file: { path: string }) => file.path);
+    // Ordinary files and the inert env template publish normally...
+    expect(paths).toContain("/index.html");
+    expect(paths).toContain("/.env.example");
+    expect(paths).toContain("/.gitignore");
+    // ...but credential-bearing files never leave the workspace: a static
+    // deployment would otherwise serve them verbatim to anyone.
+    expect(paths).not.toContain("/.env");
+    expect(paths).not.toContain("/.env.local");
+    expect(paths).not.toContain("/cert.pem");
+    // And no secret content appears anywhere in the published payload.
+    const payload = files.map((file: { content: Buffer }) => file.content.toString()).join("\n");
+    expect(payload).not.toContain("supersecret");
+    expect(payload).not.toContain("PRIVATE KEY");
+  });
+
   it("publishes a page that would render blank with its Babel runtime pinned", async () => {
     const blankPage = `<!doctype html><html><head>
 <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>

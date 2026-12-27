@@ -328,12 +328,25 @@ describe("DashboardLayout Automations entry", () => {
 describe("DashboardLayout operator navigation", () => {
   it("shows an always-visible Notifications entry with a count badge for admins", () => {
     mockUser = { name: "Owner", email: "owner@example.com", role: "admin" };
-    mockErrorLogs = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    mockErrorLogs = [{ id: 1, readAt: null }, { id: 2, readAt: null }, { id: 3, readAt: null }];
     mockPath = "/app";
     const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
     expect(html).toContain(">Notifications<");
     expect(html).toContain('aria-label="Notifications, 3 unread"');
     expect(html).toContain(">Admin<");
+  });
+
+  it("does not ping for notifications that have already been read", () => {
+    mockUser = { name: "Owner", email: "owner@example.com", role: "admin" };
+    mockErrorLogs = [
+      { id: 1, readAt: new Date("2026-12-27T00:00:00Z") },
+      { id: 2, readAt: null },
+      { id: 3, readAt: new Date("2026-12-27T01:00:00Z") },
+    ];
+    mockPath = "/app";
+    const html = renderToStaticMarkup(<DashboardLayout><div>content</div></DashboardLayout>);
+    // Only the one unread row counts toward the badge.
+    expect(html).toContain('aria-label="Notifications, 1 unread"');
   });
 
   it("shows the Notifications entry for developers too", () => {

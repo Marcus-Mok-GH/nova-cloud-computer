@@ -1,4 +1,4 @@
-import { desc } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { getDb } from "./db";
 import { AiGatewayClientError } from "./aiGateway";
 import { novaApiErrorLogs } from "../drizzle/schema";
@@ -102,11 +102,32 @@ export async function listNovaApiErrorLogs(limit = NOVA_API_ERROR_LOGS_LIMIT) {
       errorCode: novaApiErrorLogs.errorCode,
       errorMessage: novaApiErrorLogs.errorMessage,
       createdAt: novaApiErrorLogs.createdAt,
+      readAt: novaApiErrorLogs.readAt,
     })
     .from(novaApiErrorLogs)
     .orderBy(desc(novaApiErrorLogs.createdAt))
     .limit(Math.min(Math.max(limit, 1), NOVA_API_ERROR_LOGS_LIMIT));
   return rows;
+}
+
+/**
+ * Marks notifications as read so the sidebar badge stops counting them.
+ * With `ids`, only those rows; without, every unread row. Already-read rows
+ * keep their original timestamp. Returns how many rows changed.
+ */
+export async function markNovaApiErrorLogsRead(ids?: number[]): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Nova can't reach your workspace data right now. Please try again shortly.");
+  const unread = isNull(novaApiErrorLogs.readAt);
+  const where = ids && ids.length > 0
+    ? and(inArray(novaApiErrorLogs.id, ids), unread)
+    : unread;
+  const updated = await db
+    .update(novaApiErrorLogs)
+    .set({ readAt: new Date() })
+    .where(where)
+    .returning({ id: novaApiErrorLogs.id });
+  return updated.length;
 }
 
 export async function clearNovaApiErrorLogs(): Promise<number> {

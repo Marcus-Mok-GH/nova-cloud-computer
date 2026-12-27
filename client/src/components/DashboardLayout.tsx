@@ -260,7 +260,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const isActive = (path: string) => path === "/app" ? location === "/app" || location.startsWith("/app?") : location === path || location.startsWith(`${path}?`);
   const go = (path: string) => { setMobileNavOpen(false); setLocation(path); };
 
-  const notificationCount = notificationsQuery.data?.length ?? 0;
+  // Unread only: opening the Notifications tab marks what was shown as read,
+  // and the badge must clear then instead of counting every log row forever.
+  const notificationCount = notificationsQuery.data?.filter(log => !log.readAt).length ?? 0;
   const visibleNav: NavItem[] = isConsoleOperator ? [...nav, adminNavItem, { ...notificationsNavItem, badge: notificationCount }] : nav;
   const navButtons = (onNavigate: () => void, opts?: { collapsed?: boolean }) =>
     visibleNav.map((tab: NavItem) => {

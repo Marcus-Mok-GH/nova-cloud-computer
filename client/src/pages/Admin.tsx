@@ -900,8 +900,26 @@ export function AdminApiErrorNotifications() {
       toast.error(error.message || "Could not clear notifications.");
     },
   });
+  const markRead = trpc.admin.markApiErrorLogsRead.useMutation({
+    onSuccess: async () => {
+      await utils.admin.apiErrorLogs.invalidate();
+    },
+  });
 
   const logs = logsQuery.data ?? [];
+  const unreadCount = logs.filter(log => !log.readAt).length;
+  // Viewing the tab means the operator has read these: mark everything
+  // currently shown as read once, so the sidebar badge clears instead of
+  // pinging forever. New failures after this point arrive unread again.
+  const unreadIds = logs.filter(log => !log.readAt).map(log => log.id);
+  const unreadKey = unreadIds.join(",");
+  const markedKeyRef = useRef("");
+  useEffect(() => {
+    if (!unreadKey || markedKeyRef.current === unreadKey) return;
+    markedKeyRef.current = unreadKey;
+    markRead.mutate({ ids: unreadIds });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unreadKey]);
 
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-card dark:border-white/10 dark:bg-card">
@@ -909,7 +927,7 @@ export function AdminApiErrorNotifications() {
         <h2 className="flex items-center gap-2 text-sm font-bold">
           <Bell className="size-4" /> Notifications
           <span className="text-xs font-normal text-muted-foreground">
-            {logsQuery.isLoading ? "…" : pluralize(logs.length, "failed Nova request")}
+            {logsQuery.isLoading ? "…" : `${pluralize(logs.length, "failed Nova request")}${unreadCount > 0 ? ` · ${unreadCount} unread` : ""}`}
           </span>
         </h2>
         <div className="flex items-center gap-2">
@@ -918,6 +936,13 @@ export function AdminApiErrorNotifications() {
             className="pill-btn px-3 py-1.5 text-xs"
           >
             Refresh
+          </button>
+          <button
+            onClick={() => markRead.mutate({})}
+            disabled={unreadCount === 0 || markRead.isPending}
+            className="pill-btn px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {markRead.isPending ? <Loader2 className="size-3.5 animate-spin" /> : "Mark all read"}
           </button>
           <button
             onClick={() => {
@@ -952,6 +977,9 @@ export function AdminApiErrorNotifications() {
           {logs.map(log => (
             <li key={log.id} className="px-5 py-4">
               <div className="flex flex-wrap items-center gap-2">
+                {!log.readAt && (
+                  <span aria-label="Unread" title="Unread" className="size-2 shrink-0 rounded-full bg-red-500" />
+                )}
                 <span className="inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-red-700 dark:bg-red-500/10 dark:text-red-300">
                   {log.statusCode}
                 </span>

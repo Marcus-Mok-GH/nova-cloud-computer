@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { adminProcedure, router } from "./_core/trpc";
 import { countOtherActiveAdmins, deleteUserForAdmin, getAdminOverview, getUserChatMessagesForAdmin, getUserChatsForAdmin, getUserFileContentForAdmin, getUserFilesForAdmin, getUserRoleForAdmin, listUsersForAdmin, setUserBannedForAdmin, setUserRoleForAdmin } from "./admin";
-import { clearNovaApiErrorLogs, listNovaApiErrorLogs } from "./novaApiErrors";
+import { clearNovaApiErrorLogs, listNovaApiErrorLogs, markNovaApiErrorLogsRead } from "./novaApiErrors";
 import { getDatabaseStatus, getReplicationStatus } from "./db/status";
 
 const managedRole = z.enum(["user", "admin"]);
@@ -133,6 +133,17 @@ export const adminRouter = router({
     const cleared = await clearNovaApiErrorLogs();
     return { success: true, cleared };
   }),
+
+  /**
+   * Marks API error notifications as read so the sidebar badge stops
+   * counting them. Pass `ids` to mark only those rows; omit to mark all.
+   */
+  markApiErrorLogsRead: adminProcedure
+    .input(z.object({ ids: z.array(z.number().int().positive()).max(100).optional() }).optional())
+    .mutation(async ({ input }) => {
+      const marked = await markNovaApiErrorLogsRead(input?.ids);
+      return { success: true, marked };
+    }),
 
   /**
    * Which database is serving right now and how each configured hop in the

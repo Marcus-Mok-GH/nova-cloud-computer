@@ -50,6 +50,7 @@ vi.mock("@/lib/trpc", () => ({
       userFileContent: { useQuery: () => ({ data: undefined, isLoading: false }) },
       apiErrorLogs: { useQuery: () => ({ data: [], isLoading: false, refetch: vi.fn() }) },
       clearApiErrorLogs: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+      markApiErrorLogsRead: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
       databaseStatus: {
         useQuery: () => ({
           data: databaseStatusData,

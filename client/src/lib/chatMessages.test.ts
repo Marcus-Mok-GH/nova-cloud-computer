@@ -8,7 +8,9 @@ import {
   upsertLiveToolEvent,
   reconcileChatMessages,
   chatWorkflowMode,
+  citationsByReplyId,
   AGENT_MODE_MESSAGE_PREFIX,
+  CITATIONS_MESSAGE_PREFIX,
   CONTINUATION_PROMPT,
   FOLLOW_UP_MESSAGE_PREFIX,
   TOOL_ACTIVITY_MESSAGE_PREFIX,
@@ -1265,3 +1267,60 @@ describe("hideRecoveredFailures", () => {
   });
 });
 
+describe("citationsByReplyId", () => {
+  const citationsRow = (urls: string[]) =>
+    `${CITATIONS_MESSAGE_PREFIX}${JSON.stringify(
+      urls.map(url => ({ url, title: url.replace("https://", "") }))
+    )}`;
+
+  it("attaches a citations row to the reply written just above it", () => {
+    const byReply = citationsByReplyId([
+      { id: 1, role: "user", content: "what is Nova?" },
+      { id: 2, role: "assistant", content: "Nova is an agent." },
+      { id: 3, role: "assistant", content: citationsRow(["https://a.example"]) },
+    ]);
+    expect(byReply.get(2)).toEqual([
+      { url: "https://a.example", title: "a.example" },
+    ]);
+    expect(byReply.size).toBe(1);
+  });
+
+  it("keeps each turn's list on its own reply", () => {
+    const byReply = citationsByReplyId([
+      { id: 1, role: "user", content: "first" },
+      { id: 2, role: "assistant", content: "one" },
+      { id: 3, role: "assistant", content: citationsRow(["https://a.example"]) },
+      { id: 4, role: "user", content: "second" },
+      { id: 5, role: "assistant", content: "two" },
+      { id: 6, role: "assistant", content: citationsRow(["https://b.example"]) },
+    ]);
+    expect(byReply.get(2)![0].url).toBe("https://a.example");
+    expect(byReply.get(5)![0].url).toBe("https://b.example");
+  });
+
+  it("skips the tool rows between a reply and its citations row", () => {
+    const byReply = citationsByReplyId([
+      { id: 1, role: "user", content: "check it" },
+      { id: 2, role: "assistant", content: "Looking now." },
+      { id: 3, role: "assistant", content: persistedToolMessage },
+      { id: 4, role: "assistant", content: citationsRow(["https://a.example"]) },
+    ]);
+    expect(byReply.get(2)![0].url).toBe("https://a.example");
+  });
+
+  it("does not attach a row to a user message", () => {
+    const byReply = citationsByReplyId([
+      { id: 1, role: "user", content: "hi" },
+      { id: 2, role: "assistant", content: citationsRow(["https://a.example"]) },
+    ]);
+    expect(byReply.size).toBe(0);
+  });
+
+  it("ignores a malformed citations row instead of throwing", () => {
+    const byReply = citationsByReplyId([
+      { id: 1, role: "assistant", content: "answer" },
+      { id: 2, role: "assistant", content: `${CITATIONS_MESSAGE_PREFIX}not json` },
+    ]);
+    expect(byReply.size).toBe(0);
+  });
+});

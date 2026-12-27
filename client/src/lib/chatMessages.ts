@@ -7,10 +7,15 @@ import {
   AGENT_MODE_MESSAGE_PREFIX,
   FOLLOW_UP_MESSAGE_PREFIX,
   GOAL_MESSAGE_PREFIX,
+  CITATIONS_MESSAGE_PREFIX,
   INTERNAL_MESSAGE_PREFIXES,
 } from "@shared/const";
 import { normalizeFollowUps } from "@shared/followUps";
 import { latestAgentModeMarker } from "@shared/agentMode";
+import {
+  parseCitationsMessage,
+  type MessageCitation,
+} from "@shared/citations";
 
 export {
   CONTINUATION_PROMPT,
@@ -19,7 +24,10 @@ export {
   AGENT_MODE_MESSAGE_PREFIX,
   FOLLOW_UP_MESSAGE_PREFIX,
   GOAL_MESSAGE_PREFIX,
+  CITATIONS_MESSAGE_PREFIX,
 };
+
+export type { MessageCitation };
 
 /** True for internal rows the UI must never show as chat bubbles. */
 export const isInternalChatMessage = (content: string): boolean =>
@@ -164,6 +172,36 @@ export function latestFollowUpSuggestions(
     if (followUps) return followUps;
   }
   return [];
+}
+
+/**
+ * The web sources each reply gathered, keyed by that reply's ledger id. The
+ * server writes a citations row directly beneath the reply it belongs to, so
+ * a row attaches to the nearest assistant text row above it - never to a tool
+ * row, and never across the user's next message. Every reply keeps its own
+ * list, so an older answer does not borrow the newest turn's sources.
+ */
+export function citationsByReplyId(
+  messages: PersistedChatMessage[]
+): Map<number, MessageCitation[]> {
+  const byReply = new Map<number, MessageCitation[]>();
+  let replyId = 0;
+  for (const message of messages) {
+    // Checked before the internal-row test: a citations row is itself internal,
+    // and it is the one internal row that belongs to the reply above it.
+    const citations = parseCitationsMessage(message.content);
+    if (citations) {
+      if (replyId > 0) byReply.set(replyId, citations);
+      continue;
+    }
+    if (message.role === "user") {
+      replyId = 0;
+      continue;
+    }
+    if (isInternalChatMessage(message.content)) continue;
+    replyId = message.id;
+  }
+  return byReply;
 }
 
 /** Who made a tool call: Nova itself, or the sub-agent it delegated to. */
@@ -685,6 +723,12 @@ export type TurnRenderItem =
       content: string;
       live: boolean;
       createdAt?: string | Date | null;
+      /**
+       * The web sources this reply gathered, read from the citations row the
+       * server wrote beneath it. Attached after the rows are built (see
+       * `citationsByReplyId`), so only settled replies carry it.
+       */
+      citations?: MessageCitation[];
     }
   | {
       kind: "toolRun";

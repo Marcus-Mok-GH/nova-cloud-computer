@@ -2,17 +2,19 @@
  *
  * A run consults the live web in two places: `research_web` (an Exa deep
  * research report with its own numbered source list) and `browse` (a page the
- * agent opened). Until now those sources only lived inside the collapsed
+ * agent opened). Those sources would otherwise only live inside the collapsed
  * research panel, so a reply that quoted them showed bare claims - or bare
  * `[1]` markers with no way to resolve them - unless the reader knew to open
  * the tool activity and hunt for the matching line.
  *
- * This collects the sources while the run works and renders them as ONE list
- * appended to the BOTTOM of the reply itself, so every citation the turn
- * gathered is visible together, in the message the user actually reads. The
- * list only carries what the reply does not already link: a source the model
- * quoted inline is already displayed there, and repeating it would double the
- * citation instead of completing it. */
+ * This collects the sources while the run works. Where they surface depends on
+ * the channel: the web chat renders them as a collapsible list under the reply
+ * (persisted as the internal row in `@shared/citations`, from `list()` below),
+ * while Telegram and email have no such surface and get ONE list appended to
+ * the bottom of the text itself (`block()`). The inline list only carries what
+ * the reply does not already link - a source the model quoted inline is
+ * already displayed there, and repeating it would double the citation instead
+ * of completing it. */
 
 import type { ExaCitation } from "./exa";
 
@@ -96,6 +98,17 @@ export class RunCitations {
   /** How many distinct sources the run collected. */
   get size(): number {
     return this.sources.length;
+  }
+
+  /**
+   * Every distinct source the run collected, in the order it consulted them -
+   * the list the web chat renders as a collapsible under the reply. Unlike
+   * `block` below this keeps sources the reply already links: the collapsible
+   * is the turn's complete record, and it opens only when the reader asks for
+   * it, so nothing is duplicated on screen until then.
+   */
+  list(): Citation[] {
+    return this.sources.map(citation => ({ ...citation }));
   }
 
   /**

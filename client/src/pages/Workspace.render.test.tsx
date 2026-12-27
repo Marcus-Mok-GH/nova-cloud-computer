@@ -767,6 +767,41 @@ describe("Workspace rendered browser states", () => {
     expect(markup).not.toContain("__nova_follow_ups__");
   });
 
+  it("folds a reply's web sources into a citations collapsible under it", () => {
+    state.chatMessages = [
+      { id: 1, role: "user", content: "What is Nova?" },
+      { id: 2, role: "assistant", content: "Nova is a workspace agent." },
+      {
+        id: 3,
+        role: "assistant",
+        content: `__nova_citations_v1__:${JSON.stringify([
+          { url: "https://nova.example/docs", title: "Nova docs" },
+          { url: "https://exa.ai/blog", title: "Exa blog" },
+        ])}`,
+      },
+    ];
+    const markup = renderChat();
+    expect(markup).toContain('data-testid="message-citations"');
+    // Two sources are counted, but the list stays folded: the answer still
+    // reads as an answer until the reader asks for the evidence.
+    expect(markup).toContain('aria-label="Citations (2 sources)"');
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).not.toContain('data-testid="message-citations-list"');
+    expect(markup).not.toContain("https://nova.example/docs");
+    // The ledger row itself is bookkeeping, never chat text.
+    expect(markup).not.toContain("__nova_citations_v1__");
+  });
+
+  it("shows no citations collapsible for a turn that cited nothing", () => {
+    state.chatMessages = [
+      { id: 1, role: "user", content: "Hello" },
+      { id: 2, role: "assistant", content: "Hi there." },
+    ];
+    const markup = renderChat();
+    expect(markup).toContain("Hi there.");
+    expect(markup).not.toContain('data-testid="message-citations"');
+  });
+
   it("disables follow-up chips once the trial closes", () => {
     state.chatMessages = [
       { id: 1, role: "user", content: "Build my site" },

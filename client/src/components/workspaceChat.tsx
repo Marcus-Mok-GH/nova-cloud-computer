@@ -19,12 +19,14 @@ import {
 import {
   ArrowUp,
   Check,
+  ChevronDown,
   Copy,
   Eye,
   EyeOff,
   File,
   FileAudio,
   FileText,
+  Link2,
   RefreshCw,
   Square,
   Volume2,
@@ -48,7 +50,12 @@ import {
   formatMessageTime,
   toolActivityActor,
 } from "@/lib/chatMessages";
-import type { TurnRenderItem, ToolActivity } from "@/lib/chatMessages";
+import type {
+  TurnRenderItem,
+  ToolActivity,
+  MessageCitation,
+} from "@/lib/chatMessages";
+import { citationHost } from "@shared/citations";
 import { ownerAccentVar, useInOwnerBlock } from "@/lib/ownerBlock";
 
 /**
@@ -196,6 +203,84 @@ export function AttachmentTray({
             </button>
           </div>
         )
+      )}
+    </div>
+  );
+}
+
+/**
+ * The web sources one reply gathered - the report sources of a research call
+ * and the pages it opened - folded into a collapsible under that reply. It
+ * stays collapsed until the reader asks for it: an answer that consulted a
+ * dozen pages should read as an answer, with its evidence one click away
+ * instead of a wall of links under every message.
+ */
+export function MessageCitations({
+  citations,
+}: {
+  citations?: MessageCitation[];
+}) {
+  const [open, setOpen] = useState(false);
+  if (!citations || citations.length === 0) return null;
+  return (
+    <div data-testid="message-citations" className="mt-2">
+      <button
+        type="button"
+        onClick={() => setOpen(previous => !previous)}
+        aria-expanded={open}
+        aria-label={`Citations (${citations.length} sources)`}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-foreground/[0.12] bg-card/70 px-2.5 py-1 text-[11px] font-semibold text-muted-foreground transition hover:border-primary/40 hover:text-foreground dark:border-white/[0.12] dark:bg-white/[0.03]"
+      >
+        <Link2 className="size-3" />
+        Citations
+        <span className="rounded-full bg-foreground/[0.07] px-1.5 py-px font-mono text-[10px] tabular-nums text-foreground/80 dark:bg-white/[0.10] dark:text-white/80">
+          {citations.length}
+        </span>
+        <ChevronDown
+          className={`size-3 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+      {open && (
+        <div className="tool-panel-anim">
+          <div className="tool-panel-anim-body">
+            <ol
+              data-testid="message-citations-list"
+              className="mt-1.5 flex flex-col gap-1.5 border-s border-foreground/[0.08] ps-3 dark:border-white/[0.08]"
+            >
+              {citations.map((citation, index) => {
+                const host = citationHost(citation.url);
+                const title = citation.title || host;
+                return (
+                  <li
+                    key={citation.url}
+                    className="flex min-w-0 items-baseline gap-2"
+                  >
+                    {/* `min-w` rather than a fixed width: a long list numbers
+                        past nine and the index must not crowd the title. */}
+                    <span className="min-w-3 shrink-0 text-end font-mono text-[10px] font-semibold tabular-nums text-muted-foreground">
+                      {index + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <a
+                        href={citation.url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="citation-link block truncate text-[13px] font-medium"
+                      >
+                        {title}
+                      </a>
+                      {title !== host && (
+                        <span className="block truncate font-mono text-[10px] text-muted-foreground">
+                          {host}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        </div>
       )}
     </div>
   );

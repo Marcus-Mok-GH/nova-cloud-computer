@@ -112,7 +112,9 @@ describe("binary file guards", () => {
       computer: { files: [literalTextRow], folders: [] },
     } as unknown as ToolCtx);
     expect(result.ok).toBe(true);
-    expect(result.result).toContain("nova-binary");
+    // The escaped form decodes back to the file's literal text content.
+    expect(result.result).toContain("data:text/plain;base64,aGVsbG8=");
+    expect(result.result).not.toContain("nova-binary");
   });
 
   it("lets literal data-URI text on a text/plain row be edited as text", async () => {
@@ -142,6 +144,30 @@ describe("binary file guards", () => {
     const edit = await toolEditFile({
       ...ctx({ file: "report.xlsx", content: "overwrite" }),
       computer: { files: [binaryRow], folders: [] },
+    } as unknown as ToolCtx);
+    expect(edit.ok).toBe(false);
+    expect(edit.result).toContain("cannot be edited as text");
+  });
+
+  it("still blocks legacy unmarked uploads even on text-MIME rows", async () => {
+    // Chat uploads save `data:<browser mime>;base64,…` with that MIME kept,
+    // so a text/csv attachment is opaque base64 despite its text MIME.
+    const uploadRow = {
+      id: 5,
+      name: "data.csv",
+      folderId: null,
+      mimeType: "text/csv",
+      content: "data:text/csv;base64,YSwxCjIsMg==",
+    };
+    const read = await toolReadFile({
+      ...ctx({ file: "data.csv" }),
+      computer: { files: [uploadRow], folders: [] },
+    } as unknown as ToolCtx);
+    expect(read.ok).toBe(false);
+    expect(read.result).toContain("binary file");
+    const edit = await toolEditFile({
+      ...ctx({ file: "data.csv", content: "overwrite" }),
+      computer: { files: [uploadRow], folders: [] },
     } as unknown as ToolCtx);
     expect(edit.ok).toBe(false);
     expect(edit.result).toContain("cannot be edited as text");

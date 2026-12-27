@@ -12,7 +12,7 @@ import { preparePublishedHtml } from "../htmlPublish";
 import { isHtmlFileName } from "../novaBadge";
 import { folderPathOf, workspaceRelativePathOf } from "../workspace/paths";
 import { isCodeFileName, isSubstantialCode, unifiedDiff } from "../workspace/workspaceEdits";
-import { isBinaryDataUri, normalizeBinaryDataUri } from "../workspace/workspaceSync";
+import { decodeWorkspaceFileContent, isBinaryDataUri, normalizeBinaryDataUri } from "../workspace/workspaceSync";
 import {
   fileNotFoundResult,
   folderNotFound,
@@ -95,17 +95,22 @@ export async function toolCreateFile(ctx: ToolCtx): Promise<ToolExecution> {
 
 /**
  * True when a stored row is opaque binary payload, not readable text.
- * Sync-marked content is binary by construction — except when the row's
- * MIME type says text: encodeWorkspaceFileContent escapes literal
- * data-URI text into the marked form, and that text must stay readable
- * and editable (restore preserves its literal bytes). Legacy unmarked
- * upload URIs on binary-MIME rows are binary too.
+ *
+ * The one exception: literal text that merely *starts* with a data-URI
+ * prefix is escaped into the sync-marked form by
+ * encodeWorkspaceFileContent on a text-MIME row. That is readable text
+ * (decoded back to its literal form by toolReadFile), so it must not be
+ * blocked. Everything else encoded stays blocked regardless of MIME —
+ * including legacy unmarked upload URIs, which chat uploads save with
+ * their browser MIME (a text/csv attachment is still opaque base64).
  */
 function isStoredBinaryFile(file: { content?: string | null; mimeType?: string | null }): boolean {
+  const content = String(file.content ?? "");
+  if (!isBinaryDataUri(content)) return false;
   const mimeType = String(file.mimeType ?? "").toLowerCase();
-  const isTextMime = mimeType === "" || mimeType.startsWith("text/");
-  if (isTextMime) return false;
-  return isBinaryDataUri(String(file.content ?? ""));
+  const isTextMime = mimeType.startsWith("text/");
+  const isSyncMarked = /^data:[^;,]+;nova-binary;base64,/i.test(content);
+  return !(isTextMime && isSyncMarked);
 }
 
 export async function toolReadFile(ctx: ToolCtx): Promise<ToolExecution> {
@@ -116,16 +121,20 @@ export async function toolReadFile(ctx: ToolCtx): Promise<ToolExecution> {
   const stored = String(file.content ?? "");
   // Binary files are stored as base64 data URIs (the upload convention);
   // dumping that as text would hand the model opaque base64 instead of the
-  // file. Point at the sandbox instead, where the real bytes live. Literal
-  // data-URI text on a text/plain row is readable text, not binary.
+  // file. Point at the sandbox instead, where the real bytes live.
   if (isStoredBinaryFile(file))
     return {
       ok: false,
       result: `Content of ${file.name} (id ${file.id}): this is a binary file stored as encoded data, so it has no readable text content here. Use run_bash (or the editor) in the workspace sandbox to inspect or process it - the real bytes are on the sandbox filesystem at the same path.`,
     };
+  // Escaped literal text (sync-marked on a text row) decodes back to the
+  // file's actual text content before returning it.
+  const readable = isBinaryDataUri(stored)
+    ? decodeWorkspaceFileContent(stored, file.mimeType).toString("utf8")
+    : stored;
   return {
     ok: true,
-    result: `Content of ${file.name} (id ${file.id}):\n${stored.slice(0, 20000)}`,
+    result: `Content of ${file.name} (id ${file.id}):\n${readable.slice(0, 20000)}`,
   };
 }
 
@@ -204,8 +213,8 @@ export async function toolEditFile(ctx: ToolCtx): Promise<ToolExecution> {
   const previousContent = String(file.content ?? "");
   // A text edit would overwrite opaque binary bytes with the model's text
   // (and mirror that text into the sandbox, corrupting the real file).
-  // Binary files are modified with sandbox commands instead. Literal
-  // data-URI text on a text/plain row stays editable as text.
+  // Binary files are modified with sandbox commands instead. Escaped
+  // literal text on a text-MIME row stays editable as text.
   if (isStoredBinaryFile(file))
     return {
       ok: false,

@@ -94,7 +94,7 @@ export function isTransientDatabaseError(error: unknown): boolean {
  * caller - the commit outcome is unknowable, so the facade never replays it.
  */
 
-/** Hop names: `primary`, `backup` (first standby), `backup2`..`backup9`. */
+/** Hop names: `primary`, `backup` (first standby), `backup2`..`backup10`. */
 export type FailoverBackend = "primary" | "backup" | `backup${number}`;
 
 /** One standby in the chain, in failover order. Pools are created lazily. */

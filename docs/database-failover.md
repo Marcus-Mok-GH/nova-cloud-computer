@@ -4,12 +4,12 @@ Nova normally serves every query from the primary Postgres (Neon) behind
 `DATABASE_URL`. When the primary goes away — most commonly when the Neon
 project's monthly data-transfer allowance is exhausted and its compute is
 suspended — the app can fail over to a warm standby kept current with logical
-replication. The chain holds up to nine standbys, each in its own Neon project
+replication. The chain holds up to ten standbys, each in its own Neon project
 with its own quota: set `BACKUP_DATABASE_URL` (first standby),
-`BACKUP2_DATABASE_URL`, …, `BACKUP9_DATABASE_URL` (each with an optional
+`BACKUP2_DATABASE_URL`, …, `BACKUP10_DATABASE_URL` (each with an optional
 `_UNPOOLED` twin for DDL), and the pool routes around the outage
 automatically. `/api/health` and the admin console name the hop that answered:
-`primary`, `backup`, `backup2`, … `backup9`.
+`primary`, `backup`, `backup2`, … `backup10`.
 
 ## How it works
 
@@ -30,7 +30,7 @@ automatically. `/api/health` and the admin console name the hop that answered:
   transaction fails — retrying it is the caller's job (same semantics as a
   single-pool outage), so a failover can surface as one failed request.
 - `/api/health` reports which backend answered via `database.backend`
-  (`"primary" | "backup" | "backup2" | ... | "backup9"`). Anything other than
+  (`"primary" | "backup" | "backup2" | ... | "backup10"`). Anything other than
   `primary` means the primary is down and the named hop is serving.
 
 ## Why the standby does not double the egress usage
@@ -87,7 +87,7 @@ redeploy:
 ```bash
 npx vercel env add BACKUP3_DATABASE_URL production          # pooled URL
 npx vercel env add BACKUP3_DATABASE_URL_UNPOOLED production # direct URL
-# ... BACKUP4, BACKUP5, BACKUP6, and so on, up to BACKUP9
+# ... BACKUP4, BACKUP5, BACKUP6, and so on, up to BACKUP10
 # Neon Auth for the same hop (each standby has its own Neon Auth instance):
 npx vercel env add NEON_AUTH_BACKUP3_BASE_URL production
 ```
@@ -104,7 +104,7 @@ npx vercel env add NEON_AUTH_BACKUP3_BASE_URL production
 - **Neon Auth.** If the deployment uses Neon Auth, the auth tables live in the
   primary's managed schema and are not replicated. Every standby in the chain
   is its own Neon project with its own Neon Auth instance: point
-  `NEON_AUTH_BACKUP3_BASE_URL` (…`NEON_AUTH_BACKUP9_BASE_URL`) at the matching
+  `NEON_AUTH_BACKUP3_BASE_URL` (…`NEON_AUTH_BACKUP10_BASE_URL`) at the matching
   instance so the proxy and the JWKS verifier can walk the same order as the
   database chain. A standby's identity directory starts empty (see
   "Login verification" below). Session cookies are HMAC-verified locally, so
@@ -129,7 +129,7 @@ When the primary is healthy again (new billing cycle / upgraded plan):
 4. Re-run the setup script's subscription step if the standby fell far behind
    or the slot was dropped.
 
-## Second and further standbys (`BACKUP2_DATABASE_URL` … `BACKUP9_DATABASE_URL`)
+## Second and further standbys (`BACKUP2_DATABASE_URL` … `BACKUP10_DATABASE_URL`)
 
 Further hops for the outage that takes **several** Neon databases down at
 once - the quota refusal is per project, but nova-neon and nova-backup have
@@ -137,7 +137,7 @@ been known to exhaust theirs together. With `BACKUP_DATABASE_URL` set, the
 pool walks `primary -> backup -> backup2 -> ... -> backupN`, giving each hop
 its own cooldown (the earlier hops are re-probed after it expires; the last
 hop keeps answering even while cooling, so a chain never black-holes
-availability). `BACKUP3_DATABASE_URL` through `BACKUP9_DATABASE_URL` follow
+availability). `BACKUP3_DATABASE_URL` through `BACKUP10_DATABASE_URL` follow
 the same pattern, each with an optional `_UNPOOLED` twin and a
 `NEON_AUTH_BACKUPn_BASE_URL` for its own Neon Auth instance. The reconciler
 still only compares the primary with the first standby.
@@ -185,7 +185,7 @@ The admin console's Database tab (`/app/admin/database`, tRPC
 `admin.databaseStatus`) is the read-only operational view of everything above:
 
 - **Serving from** - the hop the pool would route to right now
-  (`primary` / `backup` / `backup2` / … / `backup9`), the same value
+  (`primary` / `backup` / `backup2` / … / `backup10`), the same value
   `/api/health` prints.
 - **One row per configured hop** - host (never the connection string),
   `Available` / `Unavailable`, a `serving` badge on the active hop, how long
@@ -214,8 +214,8 @@ only `ok` plus the active backend name.
 | `BACKUP_DATABASE_URL` | Standby connection string. When set, failover is enabled. |
 | `BACKUP2_DATABASE_URL` | Second standby (pooled). Optional third hop. |
 | `BACKUP2_DATABASE_URL_UNPOOLED` | Second standby direct URL (schema/DDL). Optional. |
-| `BACKUP3_DATABASE_URL` … `BACKUP9_DATABASE_URL` | Further standbys (pooled), each with an optional `_UNPOOLED` direct URL for DDL. Each one appends a hop. |
-| `NEON_AUTH_BACKUP_BASE_URL`, `NEON_AUTH_BACKUP2_BASE_URL` … `NEON_AUTH_BACKUP9_BASE_URL` | Each standby's own Neon Auth endpoint, in chain order. |
+| `BACKUP3_DATABASE_URL` … `BACKUP10_DATABASE_URL` | Further standbys (pooled), each with an optional `_UNPOOLED` direct URL for DDL. Each one appends a hop. |
+| `NEON_AUTH_BACKUP_BASE_URL`, `NEON_AUTH_BACKUP2_BASE_URL` … `NEON_AUTH_BACKUP10_BASE_URL` | Each standby's own Neon Auth endpoint, in chain order. |
 | `NOVA_DB_FAILOVER_COOLDOWN_MS` | How long to stay on the standby before re-probing the primary (default 60000). |
 See `docs/database-role-flip.md` for the deliberate, permanent role swap
 (promote the standby to primary, re-point replication) and for recovering

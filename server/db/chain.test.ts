@@ -55,6 +55,8 @@ describe("configuredStandbyUrls", () => {
     expect(standbyUrlEnvName(1)).toBe("BACKUP_DATABASE_URL");
     expect(standbyUrlEnvName(2)).toBe("BACKUP2_DATABASE_URL");
     expect(standbyUrlEnvName(9)).toBe("BACKUP9_DATABASE_URL");
+    expect(standbyUrlEnvName(10)).toBe("BACKUP10_DATABASE_URL");
+    expect(MAX_STANDBY_NUMBER).toBe(10);
   });
 });
 

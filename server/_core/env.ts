@@ -247,6 +247,10 @@ export const ENV = {
   neonAuthBackup4BaseUrl: process.env.NEON_AUTH_BACKUP4_BASE_URL?.trim().replace(/\/$/, "") ?? "",
   neonAuthBackup5BaseUrl: process.env.NEON_AUTH_BACKUP5_BASE_URL?.trim().replace(/\/$/, "") ?? "",
   neonAuthBackup6BaseUrl: process.env.NEON_AUTH_BACKUP6_BASE_URL?.trim().replace(/\/$/, "") ?? "",
+  neonAuthBackup7BaseUrl: process.env.NEON_AUTH_BACKUP7_BASE_URL?.trim().replace(/\/$/, "") ?? "",
+  neonAuthBackup8BaseUrl: process.env.NEON_AUTH_BACKUP8_BASE_URL?.trim().replace(/\/$/, "") ?? "",
+  neonAuthBackup9BaseUrl: process.env.NEON_AUTH_BACKUP9_BASE_URL?.trim().replace(/\/$/, "") ?? "",
+  neonAuthBackup10BaseUrl: process.env.NEON_AUTH_BACKUP10_BASE_URL?.trim().replace(/\/$/, "") ?? "",
   /** Every configured standby Neon Auth endpoint, in failover order. */
   neonAuthBackupBaseUrls: neonAuthBackupBaseUrls(),
   neonAuthIssuer: neonAuthVerification.issuer,

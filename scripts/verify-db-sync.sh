@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compares every configured standby (BACKUP_DATABASE_URL, BACKUP2..BACKUP9_DATABASE_URL)
+# Compares every configured standby (BACKUP_DATABASE_URL, BACKUP2..BACKUP10_DATABASE_URL)
 # with the primary (DATABASE_URL): row counts for every published table, the
 # migration ledger, and the logical-replication state. Exit code 1 when any
 # standby differs, so CI (or a cron) can "ENSURE they are synced".
@@ -12,7 +12,7 @@ require_tool() { command -v "$1" >/dev/null 2>&1 || { echo "missing required too
 require_tool psql
 : "${DATABASE_URL:?set DATABASE_URL to the primary direct (un-pooled) connection string}"
 PUBLICATION="${PUBLICATION:-nova_backup_pub}"
-MAX_STANDBY=9
+MAX_STANDBY=10
 
 q() { psql "$1" -v ON_ERROR_STOP=1 -t -A -c "$2"; }
 

@@ -9,7 +9,7 @@ import type { FailoverBackend } from "./failover";
  *   BACKUP_DATABASE_URL     -> hop `backup`   (first standby)
  *   BACKUP2_DATABASE_URL    -> hop `backup2`
  *   ...
- *   BACKUP9_DATABASE_URL    -> hop `backup9`
+ *   BACKUP10_DATABASE_URL   -> hop `backup10`
  *
  * The hop name matches the number in the variable, so a Neon project
  * provisioned as `nova-backup-4` is `BACKUP4_DATABASE_URL` and shows up as
@@ -26,8 +26,8 @@ import type { FailoverBackend } from "./failover";
  * configured without opening a connection.
  */
 
-/** Highest numbered standby variable we read (`BACKUP9_DATABASE_URL`). */
-export const MAX_STANDBY_NUMBER = 9;
+/** Highest numbered standby variable we read (`BACKUP10_DATABASE_URL`). */
+export const MAX_STANDBY_NUMBER = 10;
 
 export type ChainHop = {
   backend: FailoverBackend;

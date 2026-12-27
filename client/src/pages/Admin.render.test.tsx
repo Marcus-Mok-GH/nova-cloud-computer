@@ -147,6 +147,10 @@ describe("Admin console page", () => {
         { backend: "primary", configured: true, down: true, cooldownRemainingMs: 30_000, lastError: "connection reset", lastErrorAt: Date.now(), active: false, host: "primary.example.tech", probe: null },
         { backend: "backup", configured: true, down: false, cooldownRemainingMs: 0, lastError: null, lastErrorAt: null, active: true, host: "backup.example.tech", probe: null },
         { backend: "backup6", configured: true, down: false, cooldownRemainingMs: 0, lastError: null, lastErrorAt: null, active: false, host: "backup6.example.tech", probe: null },
+        { backend: "backup7", configured: true, down: false, cooldownRemainingMs: 0, lastError: null, lastErrorAt: null, active: false, host: "backup7.example.tech", probe: null },
+        { backend: "backup8", configured: true, down: false, cooldownRemainingMs: 0, lastError: null, lastErrorAt: null, active: false, host: "backup8.example.tech", probe: null },
+        { backend: "backup9", configured: true, down: false, cooldownRemainingMs: 0, lastError: null, lastErrorAt: null, active: false, host: "backup9.example.tech", probe: null },
+        { backend: "backup10", configured: true, down: false, cooldownRemainingMs: 0, lastError: null, lastErrorAt: null, active: false, host: "backup10.example.tech", probe: null },
       ],
       reconciliation: { enabled: false, roles: [], readError: null },
     };
@@ -165,6 +169,15 @@ describe("Admin console page", () => {
     // The sixth standby is listed like every other configured hop.
     expect(markup).toContain("backup6");
     expect(markup).toContain("backup6.example.tech");
+    // Backups 7-10 are listed like every other configured hop.
+    expect(markup).toContain("backup7");
+    expect(markup).toContain("backup7.example.tech");
+    expect(markup).toContain("backup8");
+    expect(markup).toContain("backup8.example.tech");
+    expect(markup).toContain("backup9");
+    expect(markup).toContain("backup9.example.tech");
+    expect(markup).toContain("backup10");
+    expect(markup).toContain("backup10.example.tech");
     // Reconciliation is off and says why that matters.
     expect(markup).toContain("Reconciliation is off");
     // The Dev ops card rides along on the database tab.

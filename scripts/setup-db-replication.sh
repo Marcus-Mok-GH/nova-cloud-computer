@@ -17,7 +17,7 @@
 set -euo pipefail
 
 PUBLICATION="nova_backup_pub"
-MAX_STANDBY=9
+MAX_STANDBY=10
 
 require_tool() { command -v "$1" >/dev/null 2>&1 || { echo "missing required tool: $1" >&2; exit 1; }; }
 require_tool psql
@@ -41,7 +41,7 @@ else
   done
 fi
 if [ "${#numbers[@]}" -eq 0 ]; then
-  echo "No standbys configured. Set BACKUP_DATABASE_URL (and optionally BACKUP2..BACKUP9_DATABASE_URL)." >&2
+  echo "No standbys configured. Set BACKUP_DATABASE_URL (and optionally BACKUP2..BACKUP10_DATABASE_URL)." >&2
   exit 1
 fi
 

@@ -10,14 +10,14 @@
  *   NEON_AUTH_BACKUP_BASE_URL   -> hop `backup`
  *   NEON_AUTH_BACKUP2_BASE_URL  -> hop `backup2`
  *   ...
- *   NEON_AUTH_BACKUP9_BASE_URL  -> hop `backup9`
+ *   NEON_AUTH_BACKUP10_BASE_URL -> hop `backup10`
  *
  * This file is deliberately dependency-free: the Vercel API entry
  * (`api/[...path].ts`) imports it without pulling in the rest of `env.ts`.
  */
 
 /** Highest numbered Neon Auth standby variable we read. */
-export const MAX_NEON_AUTH_BACKUPS = 9;
+export const MAX_NEON_AUTH_BACKUPS = 10;
 
 /** Standby Neon Auth base URLs in failover order, trimmed, without a trailing slash. */
 export function neonAuthBackupBaseUrls(env: NodeJS.ProcessEnv = process.env): string[] {

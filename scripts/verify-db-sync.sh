@@ -19,7 +19,9 @@ q() { psql "$1" -v ON_ERROR_STOP=1 -t -A -c "$2"; }
 echo "==> Tables published from the primary ($PUBLICATION)"
 TABLES=()
 while IFS= read -r table; do [ -n "$table" ] && TABLES+=("$table"); done < <(
-  q "$DATABASE_URL" "SELECT tablename FROM pg_publication_tables WHERE pubname = '$PUBLICATION' ORDER BY 1"
+  # Schema-qualified: a publication can span schemas (public + drizzle), and
+  # bare names would silently resolve through search_path or fail outright.
+  q "$DATABASE_URL" "SELECT schemaname || '.' || tablename FROM pg_publication_tables WHERE pubname = '$PUBLICATION' ORDER BY 1"
 )
 if [ "${#TABLES[@]}" -eq 0 ]; then
   echo "No published tables found. Run scripts/setup-db-replication.sh first." >&2
@@ -29,7 +31,7 @@ echo "    ${#TABLES[@]} tables"
 
 declare -A PRIMARY
 for table in "${TABLES[@]}"; do
-  PRIMARY[$table]="$(q "$DATABASE_URL" "SELECT count(*) FROM \"$table\"")"
+  PRIMARY[$table]="$(q "$DATABASE_URL" "SELECT count(*) FROM $table")"
 done
 # The applied migration position (the newest folderMillis), not the row count:
 # ledgers applied in different batches can hold different numbers of rows while
@@ -46,8 +48,13 @@ for n in $(seq 1 "$MAX_STANDBY"); do
 
   # Replication state first: a subscription that is not streaming explains any
   # row-count difference below, so report it before the table comparison.
-  q "$URL" "SELECT 'subscription ' || subname || ': enabled=' || subenabled || ' received_lsn=' || coalesce(received_lsn::text, 'none') || ' last_msg=' || coalesce(last_msg_receipt_time::text, 'never') FROM pg_subscription LEFT JOIN pg_stat_subscription ON subid = oid ORDER BY subname" \
-    | sed 's/^/    /'
+  # Fully qualified column names: pg_stat_subscription also exposes subname,
+  # so the bare name is ambiguous on newer Postgres versions.
+  if ! q "$URL" "SELECT 'subscription ' || s.subname || ': enabled=' || s.subenabled || ' received_lsn=' || coalesce(st.received_lsn::text, 'none') || ' last_msg=' || coalesce(st.last_msg_receipt_time::text, 'never') FROM pg_subscription s LEFT JOIN pg_stat_subscription st ON st.subid = s.oid ORDER BY s.subname" \
+    | sed 's/^/    /'; then
+    echo "    WARNING: standby $n is unreachable - counts below will report missing"
+    failed=1
+  fi
   PRIMARY_LSN="$(q "$DATABASE_URL" "SELECT pg_current_wal_lsn()")"
 
   standby_migrations="$(q "$URL" "SELECT coalesce(max(created_at)::text, 'none') FROM drizzle.__drizzle_migrations" 2>/dev/null || echo "missing")"
@@ -58,7 +65,7 @@ for n in $(seq 1 "$MAX_STANDBY"); do
 
   missing=0
   for table in "${TABLES[@]}"; do
-    count="$(q "$URL" "SELECT count(*) FROM \"$table\"" 2>/dev/null || echo "missing")"
+    count="$(q "$URL" "SELECT count(*) FROM $table" 2>/dev/null || echo "missing")"
     if [ "$count" != "${PRIMARY[$table]}" ]; then
       echo "    $table: primary=${PRIMARY[$table]} standby=$count"
       missing=$((missing + 1))

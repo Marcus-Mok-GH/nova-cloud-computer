@@ -56,8 +56,9 @@ export BACKUP_DATABASE_URL="postgresql://…standby…"
 export BACKUP3_DATABASE_URL="postgresql://…standby-3…"
 export BACKUP4_DATABASE_URL="postgresql://…standby-4…"
 export BACKUP5_DATABASE_URL="postgresql://…standby-5…"
+export BACKUP6_DATABASE_URL="postgresql://…standby-6…"
 ./scripts/setup-db-replication.sh            # every configured BACKUP*_DATABASE_URL
-# ./scripts/setup-db-replication.sh 3 4 5    # or only the named standbys
+# ./scripts/setup-db-replication.sh 3 4 5 6  # or only the named standbys
 ```
 
 The script:
@@ -65,7 +66,7 @@ The script:
 1. Enables logical replication on the primary (requires the project-owner
    connection string) and creates the `nova_backup_pub` publication plus the
    per-standby replication slots (`nova_backup_slot`, `nova_backup2_slot`,
-   … `nova_backup5_slot`).
+   … `nova_backup6_slot`).
 2. Applies the schema to each standby (schema-only `pg_dump` — DDL does not
    replicate).
 3. Creates the per-standby subscriptions (`nova_backup_sub`,
@@ -86,7 +87,7 @@ redeploy:
 ```bash
 npx vercel env add BACKUP3_DATABASE_URL production          # pooled URL
 npx vercel env add BACKUP3_DATABASE_URL_UNPOOLED production # direct URL
-# ... BACKUP4, BACKUP5, and so on, up to BACKUP9
+# ... BACKUP4, BACKUP5, BACKUP6, and so on, up to BACKUP9
 # Neon Auth for the same hop (each standby has its own Neon Auth instance):
 npx vercel env add NEON_AUTH_BACKUP3_BASE_URL production
 ```

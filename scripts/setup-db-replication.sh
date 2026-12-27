@@ -85,18 +85,29 @@ for n in "${numbers[@]}"; do
     | psql "$URL" -v ON_ERROR_STOP=1 -q
 
   echo "--> Ensuring subscription $SUB on the standby"
-  psql "$URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_subscription WHERE subname = '$SUB'" | grep -q "^1$" \
-    || psql "$URL" -v PRIMARY_URL="$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE SUBSCRIPTION $SUB CONNECTION :'PRIMARY_URL' PUBLICATION $PUBLICATION WITH (create_slot = false, slot_name = '$SLOT', application_name = '$SUB')"
+  if ! psql "$URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM pg_subscription WHERE subname = '$SUB'" | grep -q "^1$"; then
+    # The connection string carries credentials, so it goes through a
+    # private temp file rather than psql variables (which do not interpolate
+    # inside -c strings) or the command line. The subscription name itself
+    # becomes the application_name, which is what verify-db-sync.sh expects;
+    # CREATE SUBSCRIPTION has no application_name parameter on PG18.
+    SUB_SQL="$(mktemp)"
+    chmod 600 "$SUB_SQL"
+    printf "CREATE SUBSCRIPTION %s CONNECTION '%s' PUBLICATION %s WITH (create_slot = false, slot_name = '%s', copy_data = true, connect = true, enabled = true);\n" \
+      "$SUB" "$DATABASE_URL" "$PUBLICATION" "$SLOT" > "$SUB_SQL"
+    psql "$URL" -v ON_ERROR_STOP=1 -f "$SUB_SQL"
+    rm -f "$SUB_SQL"
+  fi
   # A subscription that was disabled (or whose worker stopped) is re-enabled.
   psql "$URL" -v ON_ERROR_STOP=1 -c "ALTER SUBSCRIPTION $SUB ENABLE" >/dev/null
 
   echo "--> Verifying $SUB (waiting up to 120s for the initial copy to finish)"
   for _ in $(seq 1 60); do
-    STATE="$(psql "$URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT subenabled || '|' || coalesce(received_lsn::text, 'null') FROM pg_subscription LEFT JOIN pg_stat_subscription ON subid = oid WHERE subname = '$SUB'")"
+    STATE="$(psql "$URL" -v ON_ERROR_STOP=1 -t -A -c "SELECT s.subenabled || '|' || coalesce(st.received_lsn::text, 'null') FROM pg_subscription s LEFT JOIN pg_stat_subscription st ON st.subid = s.oid WHERE s.subname = '$SUB'")"
     if [ "${STATE##*|}" != "null" ]; then break; fi
     sleep 2
   done
-  psql "$URL" -v ON_ERROR_STOP=1 -c "SELECT subname, subenabled, received_lsn, last_msg_receipt_time FROM pg_subscription LEFT JOIN pg_stat_subscription ON subid = oid WHERE subname = '$SUB'"
+  psql "$URL" -v ON_ERROR_STOP=1 -c "SELECT s.subname, s.subenabled, st.received_lsn, st.last_msg_receipt_time FROM pg_subscription s LEFT JOIN pg_stat_subscription st ON st.subid = s.oid WHERE s.subname = '$SUB'"
 done
 
 echo

@@ -146,6 +146,7 @@ describe("Admin console page", () => {
       backends: [
         { backend: "primary", configured: true, down: true, cooldownRemainingMs: 30_000, lastError: "connection reset", lastErrorAt: Date.now(), active: false, host: "primary.example.tech", probe: null },
         { backend: "backup", configured: true, down: false, cooldownRemainingMs: 0, lastError: null, lastErrorAt: null, active: true, host: "backup.example.tech", probe: null },
+        { backend: "backup6", configured: true, down: false, cooldownRemainingMs: 0, lastError: null, lastErrorAt: null, active: false, host: "backup6.example.tech", probe: null },
       ],
       reconciliation: { enabled: false, roles: [], readError: null },
     };
@@ -161,6 +162,9 @@ describe("Admin console page", () => {
     expect(markup).toContain("primary.example.tech");
     expect(markup).toContain("connection reset");
     expect(markup).toContain("serving");
+    // The sixth standby is listed like every other configured hop.
+    expect(markup).toContain("backup6");
+    expect(markup).toContain("backup6.example.tech");
     // Reconciliation is off and says why that matters.
     expect(markup).toContain("Reconciliation is off");
     // The Dev ops card rides along on the database tab.

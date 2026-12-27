@@ -12,7 +12,7 @@ export const WORKSPACE_TOOLS: GatewayToolDefinition[] = [
     function: {
       name: "end_turn",
       description:
-        "End your turn and deliver the final reply. This is the ONLY way your turn ends: writing text without calling a tool does NOT finish the run. When everything the user asked for is complete, call end_turn with your complete final reply to the user in the 'reply' argument - the reply must disclose any step that failed during the run and was not recovered, with its actual error text. Mid-run notes to the user go through send_progress_update instead, and plain text answers keep the run going.",
+        "End your turn and deliver the final reply. This is the ONLY way your turn ends: writing text without calling a tool does NOT finish the run. When everything the user asked for is complete, call end_turn with your complete final reply to the user in the 'reply' argument - the reply must disclose any step that failed during the run and was not recovered from, with its actual error text. Do not mention failures you recovered from. Mid-run notes to the user go through send_progress_update instead, and plain text answers keep the run going.",
       parameters: {
         type: "object",
         properties: {

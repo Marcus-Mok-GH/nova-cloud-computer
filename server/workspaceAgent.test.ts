@@ -6086,7 +6086,7 @@ describe("Nova tool-calling workspace agent", () => {
     );
   });
 
-  it("nudges the model to disclose failed steps in its final reply", async () => {
+  it("nudges the model to disclose only unrecovered failed steps in its final reply", async () => {
     chatWithAiGateway.mockReset().mockImplementation(endTurnEchoOnNudge);
     chatWithAiGateway
       .mockResolvedValueOnce(
@@ -6115,7 +6115,7 @@ describe("Nova tool-calling workspace agent", () => {
     );
     expect(nudge?.content).toContain("read_file");
     expect(nudge?.content).toContain("File not found: missing.txt");
-    expect(nudge?.content).toContain("final reply MUST state plainly");
+    expect(nudge?.content).toContain("Do not announce a failure you have already recovered from");
     // Only ever one nudge per run: the messages array carries forward, so
     // count within the final round's snapshot rather than across rounds.
     const finalRoundMessages = chatWithAiGateway.mock.calls.at(-1)![1];
@@ -6167,6 +6167,34 @@ describe("Nova tool-calling workspace agent", () => {
     expect(result.message.content).toContain(
       "File not found: ph-meter/index.html"
     );
+  });
+
+  it("does not list a failed step the run recovered from when an inference error ends it", async () => {
+    const createArgs = JSON.stringify({ name: "notes.txt", content: "hi" });
+    createFile.mockRejectedValueOnce(new Error("storage hiccup"));
+    chatWithAiGateway
+      .mockReset()
+      .mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [{ id: "call-1", name: "create_file", arguments: createArgs }],
+        })
+      )
+      // The identical call succeeds on the retry.
+      .mockResolvedValueOnce(
+        chatResult({
+          toolCalls: [{ id: "call-2", name: "create_file", arguments: createArgs }],
+        })
+      )
+      .mockRejectedValue(
+        new AiGatewayClientError(
+          "The service may be temporarily overloaded, please try again later",
+          "rate_limit"
+        )
+      );
+    const result = await runWorkspaceAgent(1, 3, "create notes.txt");
+    expect(createFile).toHaveBeenCalledTimes(2);
+    expect(result.message.content).not.toContain("Steps that failed during this run");
+    expect(result.message.content).not.toContain("storage hiccup");
   });
 
   it("retries an upstream 429 three times through the fallback chain before reporting the throttle", async () => {

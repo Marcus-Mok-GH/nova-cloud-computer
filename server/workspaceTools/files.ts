@@ -12,6 +12,7 @@ import { preparePublishedHtml } from "../htmlPublish";
 import { isHtmlFileName } from "../novaBadge";
 import { folderPathOf, workspaceRelativePathOf } from "../workspace/paths";
 import { isCodeFileName, isSubstantialCode, unifiedDiff } from "../workspace/workspaceEdits";
+import { isBinaryDataUri } from "../workspace/workspaceSync";
 import {
   fileNotFoundResult,
   folderNotFound,
@@ -97,9 +98,18 @@ export async function toolReadFile(ctx: ToolCtx): Promise<ToolExecution> {
   const file = resolveFile(computer, args.file);
   if (!file)
     return { ok: false, result: fileNotFoundResult(computer, args.file) };
+  const stored = String(file.content ?? "");
+  // Binary files are stored as base64 data URIs (the upload convention);
+  // dumping that as text would hand the model opaque base64 instead of the
+  // file. Point at the sandbox instead, where the real bytes live.
+  if (isBinaryDataUri(stored))
+    return {
+      ok: false,
+      result: `Content of ${file.name} (id ${file.id}): this is a binary file stored as encoded data, so it has no readable text content here. Use run_bash (or the editor) in the workspace sandbox to inspect or process it - the real bytes are on the sandbox filesystem at the same path.`,
+    };
   return {
     ok: true,
-    result: `Content of ${file.name} (id ${file.id}):\n${String(file.content ?? "").slice(0, 20000)}`,
+    result: `Content of ${file.name} (id ${file.id}):\n${stored.slice(0, 20000)}`,
   };
 }
 
@@ -174,6 +184,19 @@ export async function toolEditFile(ctx: ToolCtx): Promise<ToolExecution> {
   const rawContent = typeof args.content === "string" ? args.content : "";
   const content = isHtmlFileName(file.name) ? preparePublishedHtml(rawContent) : rawContent;
   const previousContent = String(file.content ?? "");
+  // A text edit would overwrite opaque binary bytes with the model's text
+  // (and mirror that text into the sandbox, corrupting the real file).
+  // Binary files are modified with sandbox commands instead.
+  if (isBinaryDataUri(previousContent))
+    return {
+      ok: false,
+      result: `${file.name} is a binary file, so it cannot be edited as text here - that would destroy its contents. Use run_bash (or delegate to the editor) in the workspace sandbox to modify it instead.`,
+      action: {
+        kind: "tool",
+        name: `edit_file: ${file.name}`,
+        operation: "failed",
+      },
+    };
   if (
     gate?.blocked &&
     isCodeFileName(file.name) &&

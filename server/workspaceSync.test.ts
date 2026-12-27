@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_SYNC_FILE_BYTES,
+  decodeWorkspaceFileContent,
+  encodeWorkspaceFileContent,
+  isBinaryDataUri,
   persistE2BWorkspace,
   persistWorkspaceTextFile,
+  restoreWorkspaceToE2B,
 } from "./workspace/workspaceSync";
 import { E2B_WORKSPACE_DIR } from "./e2b";
 
@@ -58,13 +62,19 @@ beforeEach(() => {
 });
 
 describe("persistE2BWorkspace", () => {
-  it("imports website files while skipping git internals and non-UTF-8 content", async () => {
+  it("imports website files while skipping git internals, and stores binary content as a base64 data URI", async () => {
     const imported = await persistE2BWorkspace(8, sandbox);
-    expect(imported).toBe(1);
-    expect(state.files).toHaveLength(1);
+    expect(imported).toBe(2);
+    expect(state.files).toHaveLength(2);
     expect(state.files[0].name).toBe("index.html");
     expect(state.files[0].content).toBe("<h1>hello</h1>");
-    expect(state.folders.map(f => f.name)).toEqual(["site"]);
+    const binary = state.files.find(f => f.name === "logo.bin");
+    expect(binary).toBeDefined();
+    expect(isBinaryDataUri(binary!.content)).toBe(true);
+    expect(decodeWorkspaceFileContent(binary!.content)).toEqual(
+      Buffer.from([0x44, 0x49, 0x52, 0x43, 0x80, 0x81])
+    );
+    expect(state.folders.map(f => f.name)).toEqual(["site", "assets"]);
   });
 
   it("does not let one unreadable file abort the rest of the import", async () => {
@@ -119,6 +129,41 @@ describe("persistE2BWorkspace", () => {
     const imported = await persistE2BWorkspace(8, bigSandbox);
     expect(imported).toBe(1);
     expect(state.files.map(f => f.name)).toEqual(["small.txt"]);
+  });
+
+  it("round-trips a binary workbook through the durable store without corruption", async () => {
+    // e.g. an .xlsx produced by a sandbox command: invalid UTF-8, so it must
+    // store as a data URI and restore back to the exact bytes.
+    const workbook = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x80, 0xff, 0x00]);
+    const xlsxSandbox = {
+      files: {
+        list: vi.fn(async () => [
+          { path: `${E2B_WORKSPACE_DIR}/report.xlsx`, type: "file", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+        ]),
+        read: vi.fn(async () => workbook),
+        write: vi.fn(async () => undefined),
+      },
+      commands: { run: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })) },
+    } as never;
+    expect(await persistE2BWorkspace(8, xlsxSandbox)).toBe(1);
+    expect(state.files[0].name).toBe("report.xlsx");
+    expect(state.files[0].content).toContain("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,");
+    expect(decodeWorkspaceFileContent(state.files[0].content)).toEqual(Buffer.from(workbook));
+    // Restore writes the decoded bytes, not the stored base64 text.
+    const written: Array<{ path: string; bytes: unknown }> = [];
+    (xlsxSandbox as never as { files: { write: unknown } }).files.write = async (path: string, bytes: unknown) => {
+      written.push({ path, bytes });
+    };
+    await restoreWorkspaceToE2B(8, xlsxSandbox);
+    expect(written).toHaveLength(1);
+    expect(Buffer.from(written[0].bytes as Uint8Array)).toEqual(Buffer.from(workbook));
+  });
+
+  it("encodes plain text as itself and detects data URIs", () => {
+    expect(encodeWorkspaceFileContent(new TextEncoder().encode("hello"), "text/plain")).toBe("hello");
+    expect(isBinaryDataUri("hello")).toBe(false);
+    expect(isBinaryDataUri("data:text/plain;base64,aGVsbG8=")).toBe(true);
+    expect(decodeWorkspaceFileContent("hello").toString("utf8")).toBe("hello");
   });
 });
 

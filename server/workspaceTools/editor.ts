@@ -82,8 +82,14 @@ export async function toolAcceptOwnCoding(
  * deadline (its own checks), so the parent's deadline race is a backstop
  * that should never fire - and even if sync overruns, the checkpoint is
  * already durable before the sync starts.
+ *
+ * Sized from production behavior: a full-workspace sync (up to 500 files,
+ * sequential reads/writes) plus checkpointing regularly overran 30s, so
+ * the platform's 300s kill landed mid-sync and the segment lost its
+ * closing reply. 60s keeps the close inside the segment on realistic
+ * workspaces while still leaving the slice usable time.
  */
-const EDITOR_SLICE_CLOSE_RESERVE_MS = 30_000;
+const EDITOR_SLICE_CLOSE_RESERVE_MS = 60_000;
 
 /**
  * Minimum segment time the NON-resumable single-shot shape (no live
@@ -93,8 +99,13 @@ const EDITOR_SLICE_CLOSE_RESERVE_MS = 30_000;
  * (and the continuation would proceed without it). Below this floor the
  * call defers to the next segment, which starts it fresh with a full
  * budget.
+ *
+ * Raised from 120s: a real coding request plus the caller's file placement
+ * routinely exceeded 120s, so the segment deadline aborted it mid-flight
+ * and the finished code was lost. Deferring to a fresh segment is cheaper
+ * than losing completed work.
  */
-const SINGLE_SHOT_MIN_REMAINING_MS = 120_000;
+const SINGLE_SHOT_MIN_REMAINING_MS = 180_000;
 
 export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
   const {

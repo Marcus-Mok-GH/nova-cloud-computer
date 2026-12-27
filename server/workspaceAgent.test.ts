@@ -403,6 +403,21 @@ vi.mock("./desktopBrowser", () => ({
 vi.mock("./workspace/workspaceSync", () => ({
   persistE2BWorkspace: vi.fn(async () => 0),
   restoreWorkspaceToE2B: vi.fn(async () => 0),
+  persistWorkspaceTextFile: vi.fn(async () => true),
+  // Faithful copy of the real helper (partial mocking trips a circular
+  // import through ../db in this suite).
+  isBinaryDataUri: (content: string) => /^data:([^;,]+);base64,([\s\S]*)$/i.test(content),
+  encodeWorkspaceFileContent: (bytes: Uint8Array, mimeType: string) => {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return `data:${mimeType || "application/octet-stream"};base64,${Buffer.from(bytes).toString("base64")}`;
+    }
+  },
+  decodeWorkspaceFileContent: (content: string) => {
+    const match = /^data:([^;,]+);base64,([\s\S]*)$/i.exec(content);
+    return match ? Buffer.from(match[2], "base64") : Buffer.from(content, "utf8");
+  },
 }));
 
 vi.mock("./telegram", () => ({
@@ -3077,7 +3092,7 @@ describe("Nova tool-calling workspace agent", () => {
       expect(runAutonomousCoderTaskMock).toHaveBeenCalledWith(
         expect.objectContaining({
           task: "build a game",
-          deadlineAtMs: segmentDeadlineAtMs - 30_000,
+          deadlineAtMs: segmentDeadlineAtMs - 60_000,
         })
       );
       // The pause checkpointed durably and the editor row stayed OPEN

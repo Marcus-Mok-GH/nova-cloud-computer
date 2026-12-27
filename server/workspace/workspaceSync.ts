@@ -23,6 +23,39 @@ const SYNC_EXCLUDED_SEGMENTS = new Set([".git", "node_modules"]);
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 const INTERNAL_PATHS = new Set([".nova-task.py", "nova-manifest.json"]);
 
+/**
+ * Binary files round-trip through the text `content` column as base64 data
+ * URIs — the same convention chat/Telegram uploads already use (the file
+ * preview and download paths decode them). Without this, any non-UTF-8 file
+ * the editor or a sandbox command produced (e.g. an .xlsx workbook) was
+ * silently dropped on sync-in, so the main agent and the workspace UI never
+ * saw it. Text files keep their plain-text storage.
+ */
+const BINARY_DATA_URI = /^data:([^;,]+);base64,([\s\S]*)$/i;
+
+/** Bytes to store in the durable text column: plain text when the file is
+ * valid UTF-8, otherwise a base64 data URI tagged with the given MIME type. */
+export function encodeWorkspaceFileContent(bytes: Uint8Array, mimeType: string): string {
+  try {
+    return utf8Decoder.decode(bytes);
+  } catch {
+    return `data:${mimeType || "application/octet-stream"};base64,${Buffer.from(bytes).toString("base64")}`;
+  }
+}
+
+/** Inverse of encodeWorkspaceFileContent: decodes a stored data URI back to
+ * the exact bytes; plain text encodes as UTF-8. Never throws. */
+export function decodeWorkspaceFileContent(content: string): Buffer {
+  const match = BINARY_DATA_URI.exec(content);
+  if (match) return Buffer.from(match[2], "base64");
+  return Buffer.from(content, "utf8");
+}
+
+/** True when stored content is a base64 data URI (opaque binary bytes). */
+export function isBinaryDataUri(content: string): boolean {
+  return BINARY_DATA_URI.test(content);
+}
+
 function workspaceFilePath(
   file: { name: string; folderId: number | null },
   folders: Array<{ id: number; name: string; parentId: number | null }>
@@ -67,7 +100,10 @@ export async function restoreWorkspaceToE2B(
   );
   let uploaded = 0;
   for (const file of computer.files.slice(0, MAX_SYNC_FILES)) {
-    const content = Buffer.from(file.content ?? "", "utf8");
+    // Data-URI (binary) content decodes back to the exact bytes; plain text
+    // restores as UTF-8. Writing stored base64 verbatim as UTF-8 would
+    // corrupt every binary file on its way into the sandbox.
+    const content = decodeWorkspaceFileContent(file.content ?? "");
     const relative = safeRelativePath(
       workspaceFilePath(file, computer.folders)
     );
@@ -176,20 +212,22 @@ export async function persistE2BWorkspace(
         skippedOversized.push(relative);
         continue;
       }
-      // The durable store keeps file content as text: skip files that are
-      // not valid UTF-8 instead of storing replacement-char garbage (and,
-      // before that guard existed, failing the insert and the whole sync).
-      // Skip before resolving folders so skipped files leave no phantom
-      // folders behind.
-      const content = utf8Decoder.decode(bytes);
+      // The durable store keeps file content as text: valid UTF-8 stores
+      // plainly; anything else stores as a base64 data URI (the upload
+      // convention) so binary artifacts — spreadsheets, PDFs, images —
+      // round-trip instead of being dropped. Folder resolution stays after
+      // encoding so a skipped file leaves no phantom folders behind.
+      const mimeType =
+        typeof entry.mimeType === "string" && entry.mimeType
+          ? entry.mimeType
+          : "text/plain";
+      const content = encodeWorkspaceFileContent(bytes, mimeType);
       const folderId = await ensureFolderPath(ownerId, folderName, computer);
       if (folderName && folderId === null) continue;
       const existing = computer.files.find(
         file =>
           file.name === name && (file.folderId ?? null) === (folderId ?? null)
       );
-      const mimeType =
-        typeof entry.mimeType === "string" ? entry.mimeType : "text/plain";
       let saved = existing;
       if (saved) {
         if (saved.content !== content || saved.mimeType !== mimeType) {

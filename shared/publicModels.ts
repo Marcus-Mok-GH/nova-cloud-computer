@@ -62,6 +62,9 @@ const NOVA_EFFORTS: EffortId[] = ["auto", "low", "medium", "high", "max"];
 /** Nova Plus offers low/high/max only — its selector must not promise medium. */
 const NOVA_PLUS_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 
+/** Subq Savant 1.5 has no reasoning mode — its selector offers auto alone. */
+const AUTO_ONLY_EFFORTS: EffortId[] = ["auto"];
+
 /**
  * The built-in catalogue as the client may see it: public ids, labels,
  * descriptions, tiers, and pre-capped effort lists. Mirrors
@@ -95,21 +98,21 @@ export const PUBLIC_CHAT_MODELS: PublicChatModel[] = [
     id: "deepseek-v4.1-flash",
     label: "DeepSeek V4.1 Flash 1017",
     description: "DeepSeek V4.1 Flash - fast, strong coding and reasoning.",
-    tier: "pro",
+    tier: "plus",
     efforts: NOVA_EFFORTS,
   },
   {
     id: "mistral-large-4",
     label: "Mistral Large 4",
     description: "Mistral's multimodal reasoning model with tool calling, served through Pollinations AI.",
-    tier: "pro",
+    tier: "plus",
     efforts: NOVA_EFFORTS,
   },
   {
     id: "gpt-6-1-terra",
     label: "GPT-6.1 Terra",
     description: "OpenAI's GPT-6.1 Terra - capable reasoning and coding.",
-    tier: "plus",
+    tier: "pro",
     efforts: NOVA_EFFORTS,
   },
   {
@@ -124,7 +127,7 @@ export const PUBLIC_CHAT_MODELS: PublicChatModel[] = [
     label: "Grok 4.7",
     description:
       "xAI's Grok 4.7 - long-context reasoning with vision and tool calling.",
-    tier: "plus",
+    tier: "pro",
     efforts: NOVA_EFFORTS,
   },
   {
@@ -140,6 +143,20 @@ export const PUBLIC_CHAT_MODELS: PublicChatModel[] = [
     description: "OpenAI's GPT-6 Luna - fast, strong coding and reasoning.",
     tier: "plus",
     efforts: NOVA_EFFORTS,
+  },
+  {
+    id: "glm-5.3-flash",
+    label: "GLM 5.3 Flash",
+    description: "Zhipu's fast GLM 5.3 Flash - strong coding and reasoning.",
+    tier: "plus",
+    efforts: NOVA_EFFORTS,
+  },
+  {
+    id: "subq-savant-1.5",
+    label: "Subq Savant 1.5",
+    description: "Subquadratic's Savant 1.5 - very fast, huge context.",
+    tier: "pro",
+    efforts: AUTO_ONLY_EFFORTS,
   },
 ];
 

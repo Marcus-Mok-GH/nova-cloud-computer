@@ -41,6 +41,44 @@ describe("shared model catalogue - effort options", () => {
     expect(plus.description).not.toMatch(/moonshot|kimi/i);
   });
 
+  it("offers GLM 5.3 Flash (Plus) and Subq Savant 1.5 (Pro) without Free labels", () => {
+    const glm = getChatModelById("glm-5.3-flash")!;
+    expect(glm.label).toBe("GLM 5.3 Flash");
+    expect(glm.tier).toBe("plus");
+    // The provider alias keeps its "Free" suffix server-side only; the
+    // public projection shows the plain name with no Free label anywhere.
+    expect(glm.upstreamModel).toBe("glm-5.3-flash-free");
+    const publicGlm = toPublicChatModel(glm);
+    expect(publicGlm.label).not.toMatch(/free/i);
+    expect(publicGlm.description).not.toMatch(/glm-5\.3-flash-free/i);
+    expect(modelIsUnlocked(glm.tier, "free")).toBe(false);
+    expect(modelIsUnlocked(glm.tier, "plus")).toBe(true);
+
+    const savant = getChatModelById("subq-savant-1.5")!;
+    expect(savant.label).toBe("Subq Savant 1.5");
+    expect(savant.tier).toBe("pro");
+    expect(savant.upstreamModel).toBe("subq-savant-1.5");
+    expect(modelIsUnlocked(savant.tier, "free")).toBe(false);
+    expect(modelIsUnlocked(savant.tier, "plus")).toBe(false);
+    expect(modelIsUnlocked(savant.tier, "pro")).toBe(true);
+    // Non-reasoning upstream: auto alone, in both catalogue views.
+    expect(savant.efforts).toEqual(["auto"]);
+    expect(toPublicChatModel(savant).efforts).toEqual(["auto"]);
+    expect(effortOptionsForModelId("subq-savant-1.5")).toEqual(["auto"]);
+    expect(effortLevelsForUpstreamModel("subq-savant-1.5")).toEqual(["auto"]);
+    // GLM keeps the full reasoning ladder on its NaraRouter route.
+    expect(glm.efforts).toEqual(CHAT_EFFORT_OPTIONS);
+    expect(effortLevelsForUpstreamModel("glm-5.3-flash-free")).toEqual(
+      CHAT_EFFORT_OPTIONS
+    );
+    const pub = PUBLIC_CHAT_MODELS.find(model => model.id === "glm-5.3-flash")!;
+    expect(pub.label).toBe("GLM 5.3 Flash");
+    expect(pub.tier).toBe("plus");
+    expect(pub).not.toHaveProperty("upstreamModel");
+    const pubSavant = PUBLIC_CHAT_MODELS.find(model => model.id === "subq-savant-1.5")!;
+    expect(pubSavant.tier).toBe("pro");
+  });
+
   it("keeps the client-safe public catalogue in sync with the internal defaults", () => {
     // publicModels.ts is what ships to the browser; models.ts is what the
     // server routes on. Same ids, labels, tiers and capped efforts — the
@@ -149,20 +187,21 @@ describe("shared model catalogue - effort options", () => {
   it("routes the DeepSeek Flash slot to its upstream model", () => {
     const model = getChatModelById("deepseek-v4.1-flash")!;
     expect(model.label).toBe("DeepSeek V4.1 Flash 1017");
+    expect(model.tier).toBe("plus");
     expect(model.upstreamModel).toBe("deepseek/deepseek-v4.1-flash-1017");
   });
 
   it("adds Mistral Large 4 through Pollinations AI", () => {
     const model = getChatModelById("mistral-large-4")!;
     expect(model.label).toBe("Mistral Large 4");
-    expect(model.tier).toBe("pro");
+    expect(model.tier).toBe("plus");
     expect(model.upstreamModel).toBe("mistralai/mistral-large-4");
   });
 
-  it("moves GPT-6.1 Terra to the Plus tier (still through Coarena)", () => {
+  it("moves GPT-6.1 Terra to the Pro tier (still through Coarena)", () => {
     const model = getChatModelById("gpt-6-1-terra")!;
     expect(model.label).toBe("GPT-6.1 Terra");
-    expect(model.tier).toBe("plus");
+    expect(model.tier).toBe("pro");
     expect(model.upstreamModel).toBe("gpt-6-1-terra");
   });
 
@@ -180,9 +219,9 @@ describe("shared model catalogue - effort options", () => {
     expect(model.upstreamModel).toBe("gpt-6-2-sol");
   });
 
-  it("adds Grok 4.7 as a Plus-tier model", () => {
+  it("adds Grok 4.7 as a Pro-tier model", () => {
     const model = getChatModelById("grok-4.7")!;
-    expect(model.tier).toBe("plus");
+    expect(model.tier).toBe("pro");
     expect(model.upstreamModel).toBe("x-ai/grok-4.7");
   });
 

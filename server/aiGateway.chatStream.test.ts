@@ -317,11 +317,6 @@ describe("AI gateway chat stream handling", () => {
     // endpoints must never see a parameter they do not implement.
     expect(reasoningParamsForModel("ministral-14b-latest")).toEqual({});
     expect(reasoningParamsForModel("open-nemo-12b")).toEqual({});
-    // NaraRouter's GLM 5.3 Flash free alias keeps the GLM contract; the
-    // non-reasoning Subq Savant 1.5 on the same gateway gets no fields.
-    expect(reasoningParamsForModel("glm-5.3-flash-free")).toEqual({ thinking: { type: "enabled" }, reasoning_effort: "max" });
-    expect(reasoningParamsForModel("subq-savant-1.5")).toEqual({});
-    expect(reasoningParamsForModel("subq-savant-1.5", "high", "think hard")).toEqual({});
   });
 
   it("honors POLLINATIONS_REASONING_EFFORT as the GLM-5.2+ effort lever", () => {

@@ -11,7 +11,7 @@ import { claimReferralBonusUnitForUser, settleReferralBonusForUser } from "./db/
 import { calculateInferenceCredits } from "./credits";
 import { createSseLineFramer, sseDataPayload } from "./sse";
 import { classifyRequestEffort, lastUserText } from "./requestEffort";
-import { getChatModelById, isKimiK3Model, modelIsUnlocked, modelUpgradeMessage, NARAROUTER_MODELS } from "@shared/models";
+import { getChatModelById, isKimiK3Model, modelIsUnlocked, modelUpgradeMessage } from "@shared/models";
 
 const MAX_CONFIGURED_REQUESTS = 1000;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -129,14 +129,6 @@ const COARENA_MODELS = new Set(["gpt-6-1-terra", "gpt-6-2-sol", "gpt-6-luna"]);
 /** APInex's OpenAI-compatible endpoint for models that explicitly use it. */
 const APINEX_API_BASE_URL = "https://api.apinex.bond/v1";
 const APINEX_MODELS = new Set(["free/gemini-4-hydrogen"]);
-/**
- * NaraRouter's OpenAI-compatible endpoint (Bynara AI) for the free-tier
- * GLM 5.3 Flash and Subq Savant 1.5 slots (see NARAROUTER_MODELS in
- * shared/models.ts). Only the models named there leave the Pollinations
- * gateway; like every designated-provider hop, a transient failure still
- * falls back to the Pollinations chain behind it.
- */
-const NARAROUTER_API_BASE_URL = "https://router.bynara.id/v1";
 /**
  * Pollinations' keyless anonymous text lane (the legacy text.pollinations.ai
  * host). It takes no API key and publishes no usage allowance, and the only
@@ -277,12 +269,6 @@ function apinexToken() {
   return token && token.length >= 16 ? token : undefined;
 }
 
-/** The NaraRouter credential (`sk-nry-…`); shorter values are placeholders. */
-function nararouterToken() {
-  const token = process.env.NARAROUTER_API_KEY?.trim();
-  return token && token.length >= 16 ? token : undefined;
-}
-
 /** Validates an https base URL, returning it without a trailing slash (or undefined). */
 function httpsBaseUrl(raw: string) {
   try {
@@ -346,15 +332,6 @@ function providerEndpointFor(model: string | undefined): {
         "configuration"
       );
     return { baseUrl: APINEX_API_BASE_URL, token };
-  }
-  if (model && NARAROUTER_MODELS.has(model)) {
-    const token = nararouterToken();
-    if (!token)
-      throw new AiGatewayClientError(
-        "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
-        "configuration"
-      );
-    return { baseUrl: NARAROUTER_API_BASE_URL, token };
   }
   const baseUrl = configuredGatewayUrl();
   const token = configuredGatewayToken();
@@ -668,11 +645,6 @@ export function reasoningParamsForModel(
   // rejected field is a permanent 400 that never falls back, so its models
   // get the bare OpenAI-compatible body until the provider documents one.
   if (APINEX_MODELS.has(modelId.trim())) return {};
-  // Subq Savant 1.5 (NaraRouter) is non-reasoning: it takes no reasoning
-  // field either, so it gets the bare body rather than a reasoning_effort
-  // the route would reject. GLM 5.3 Flash on the same gateway keeps the
-  // GLM branch below.
-  if (modelId.trim() === "subq-savant-1.5") return {};
   // The id may carry a provider prefix on the wire (the built-in fallback
   // is sent as "z-ai/glm-5.3-flash"), so match the family after it.
   const match = /^(?:[a-z0-9._-]+\/)?glm-(\d+)(?:\.(\d+))?/i.exec(modelId.trim());

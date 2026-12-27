@@ -41,38 +41,6 @@ describe("shared model catalogue - effort options", () => {
     expect(plus.description).not.toMatch(/moonshot|kimi/i);
   });
 
-  it("offers GLM 5.3 Flash and Subq Savant 1.5 as free models without Free labels", () => {
-    const glm = getChatModelById("glm-5.3-flash")!;
-    expect(glm.label).toBe("GLM 5.3 Flash");
-    expect(glm.tier).toBe("free");
-    // The provider alias keeps its "Free" suffix server-side only; the
-    // public projection shows the plain name with no Free label anywhere.
-    expect(glm.upstreamModel).toBe("glm-5.3-flash-free");
-    const publicGlm = toPublicChatModel(glm);
-    expect(publicGlm.label).not.toMatch(/free/i);
-    expect(publicGlm.description).not.toMatch(/glm-5\.3-flash-free/i);
-    expect(modelIsUnlocked(glm.tier, "free")).toBe(true);
-
-    const savant = getChatModelById("subq-savant-1.5")!;
-    expect(savant.label).toBe("Subq Savant 1.5");
-    expect(savant.tier).toBe("free");
-    expect(savant.upstreamModel).toBe("subq-savant-1.5");
-    expect(modelIsUnlocked(savant.tier, "free")).toBe(true);
-    // Non-reasoning upstream: auto alone, in both catalogue views.
-    expect(savant.efforts).toEqual(["auto"]);
-    expect(toPublicChatModel(savant).efforts).toEqual(["auto"]);
-    expect(effortOptionsForModelId("subq-savant-1.5")).toEqual(["auto"]);
-    expect(effortLevelsForUpstreamModel("subq-savant-1.5")).toEqual(["auto"]);
-    // GLM keeps the full reasoning ladder on its NaraRouter route.
-    expect(glm.efforts).toEqual(CHAT_EFFORT_OPTIONS);
-    expect(effortLevelsForUpstreamModel("glm-5.3-flash-free")).toEqual(
-      CHAT_EFFORT_OPTIONS
-    );
-    const pub = PUBLIC_CHAT_MODELS.find(model => model.id === "glm-5.3-flash")!;
-    expect(pub.label).toBe("GLM 5.3 Flash");
-    expect(pub).not.toHaveProperty("upstreamModel");
-  });
-
   it("keeps the client-safe public catalogue in sync with the internal defaults", () => {
     // publicModels.ts is what ships to the browser; models.ts is what the
     // server routes on. Same ids, labels, tiers and capped efforts — the

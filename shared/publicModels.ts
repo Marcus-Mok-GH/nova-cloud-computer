@@ -62,9 +62,6 @@ const NOVA_EFFORTS: EffortId[] = ["auto", "low", "medium", "high", "max"];
 /** Nova Plus offers low/high/max only — its selector must not promise medium. */
 const NOVA_PLUS_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 
-/** Subq Savant 1.5 has no reasoning mode — its selector offers auto alone. */
-const AUTO_ONLY_EFFORTS: EffortId[] = ["auto"];
-
 /**
  * The built-in catalogue as the client may see it: public ids, labels,
  * descriptions, tiers, and pre-capped effort lists. Mirrors
@@ -143,20 +140,6 @@ export const PUBLIC_CHAT_MODELS: PublicChatModel[] = [
     description: "OpenAI's GPT-6 Luna - fast, strong coding and reasoning.",
     tier: "plus",
     efforts: NOVA_EFFORTS,
-  },
-  {
-    id: "glm-5.3-flash",
-    label: "GLM 5.3 Flash",
-    description: "Zhipu's fast GLM 5.3 Flash - strong coding and reasoning, free for everyone.",
-    tier: "free",
-    efforts: NOVA_EFFORTS,
-  },
-  {
-    id: "subq-savant-1.5",
-    label: "Subq Savant 1.5",
-    description: "Subquadratic's Savant 1.5 - very fast, huge context, free for everyone.",
-    tier: "free",
-    efforts: AUTO_ONLY_EFFORTS,
   },
 ];
 

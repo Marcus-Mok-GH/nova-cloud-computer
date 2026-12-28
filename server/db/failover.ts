@@ -196,6 +196,21 @@ export type FailoverPoolOptions = {
   onFailover?: () => void;
   /** Fired once when a query/connect succeeds against the primary again after a failover. */
   onPrimaryRecovered?: () => void;
+  /**
+   * Failback gate: consulted before routing back to a recovered primary
+   * after a failover. While it resolves false the primary stays skipped
+   * (serving continues on the standby) and the chain-sync worker keeps
+   * catching the primary up; once true, the next operation returns to the
+   * primary. Never consulted before the first failover, and any error it
+   * throws is treated as "not caught up" - traffic stays on the standby
+   * rather than risking a stale primary.
+   *
+   * Receives the confirmed serving standby's backend name so the gate can
+   * prove catch-up against that hop's journal directly, instead of
+   * guessing from routing-candidate state (which reports "primary" as
+   * soon as cooldown expires, before any proof exists).
+   */
+  primaryCaughtUp?: (servingBackend: FailoverBackend) => Promise<boolean>;
 };
 
 export const DEFAULT_FAILOVER_COOLDOWN_MS = 60_000;
@@ -214,6 +229,7 @@ export class FailoverPool {
   private readonly cooldownMs: number;
   private readonly onFailover?: () => void;
   private readonly onPrimaryRecovered?: () => void;
+  private readonly primaryCaughtUp?: (servingBackend: FailoverBackend) => Promise<boolean>;
   private failoverActive = false;
   private readonly poolListeners: Array<[string, (...args: unknown[]) => void]> = [];
   /**
@@ -250,6 +266,7 @@ export class FailoverPool {
     this.cooldownMs = Math.max(1, options.cooldownMs);
     this.onFailover = options.onFailover;
     this.onPrimaryRecovered = options.onPrimaryRecovered;
+    this.primaryCaughtUp = options.primaryCaughtUp;
   }
 
   /** True when at least one standby hop exists. */
@@ -277,6 +294,129 @@ export class FailoverPool {
       hop => hop.factory !== null && now >= hop.downUntil
     );
     if (index !== -1) return index;
+    for (let i = this.hops.length - 1; i >= 0; i -= 1) {
+      if (this.hops[i].factory !== null) return i;
+    }
+    return 0;
+  }
+
+  /**
+   * The hop the next operation would actually start from, gate included.
+   * Synchronous and cache-only (never dials): while a failback is gated,
+   * this reports the serving standby, so `/api/health` and the admin
+   * console keep naming the database that holds the newest data instead
+   * of a primary that is still catching up.
+   */
+  get gatedActiveBackend(): FailoverBackend {
+    const now = Date.now();
+    const candidate = this.firstAvailableIndex(now);
+    if (!this.failoverActive || candidate !== 0 || !this.primaryCaughtUp) {
+      return this.hops[candidate].backend;
+    }
+    // A failback is pending (primary is a routing candidate again) but
+    // catch-up has NOT been positively proven yet: either the gate has
+    // never run, or its last verdict was false and is still fresh.
+    // Reporting "primary" here would present an unchecked candidate as
+    // the serving database - and callers (the old gate fast path, the
+    // sync worker's source selection, /api/health) trusted that name as
+    // proof. Report the confirmed serving standby until the gate has
+    // actually passed within the current cooldown window.
+    if (this.gateVerdict !== true) {
+      return this.hops[this.firstAvailableIndexAfter(0, now)].backend;
+    }
+    if (now - this.gateCheckedAt >= this.cooldownMs) {
+      // Stale positive verdict: proof expired with the cooldown window.
+      // Until the gate re-proves catch-up, the standby is still serving.
+      return this.hops[this.firstAvailableIndexAfter(0, now)].backend;
+    }
+    return "primary";
+  }
+
+  /**
+   * The index a new operation should start from, honouring the failback
+   * gate: after a failover, a recovered primary is only handed traffic
+   * again once `primaryCaughtUp` proves it holds every change the serving
+   * standby accepted. Until then the operation starts at the serving hop.
+   * The gate is awaited at most once per operation and its verdict is
+   * cached for the cooldown window so a burst of requests does not stamp
+   * the gate (which dials databases) on every query.
+   */
+  private gateCheckedAt = 0;
+  private gateVerdict = true;
+  /** The single in-flight gate proof, shared by concurrent operations. */
+  private gateInFlight: Promise<boolean> | null = null;
+
+  private async firstAvailableIndexGated(): Promise<number> {
+    const now = Date.now();
+    const candidate = this.firstAvailableIndex(now);
+    if (!this.failoverActive || candidate !== 0 || !this.primaryCaughtUp) {
+      return candidate;
+    }
+    // Serialize the gate check: concurrent operations must share ONE
+    // in-flight proof per cooldown window. Without this, two operations
+    // both pass the cache test, both dial the gate, and whichever settles
+    // LAST wins - a slow stale "not caught up" can overwrite a fresh
+    // "caught up" (or the reverse: an older in-flight proof landing after
+    // a newer one, routing traffic to a primary an even newer check just
+    // rejected). The second caller waits for the first verdict and then
+    // re-evaluates against the updated cache.
+    if (this.gateInFlight) {
+      await this.gateInFlight.catch(() => undefined);
+      // The shared proof just landed: honor a fresh positive verdict
+      // directly instead of re-running the gate (which would dial again
+      // and could flip the answer under this operation).
+      if (this.gateVerdict && Date.now() - this.gateCheckedAt < this.cooldownMs) {
+        return 0;
+      }
+      return this.firstAvailableIndexGated();
+    }
+    if (now - this.gateCheckedAt < this.cooldownMs && !this.gateVerdict) {
+      // Still gated: start at the serving standby instead of the primary.
+      return this.firstAvailableIndexAfter(0, now);
+    }
+    // Fence standby writes at the handoff boundary: once the gate proves
+    // catch-up against the standby journal head sampled inside the gate,
+    // any standby write that commits afterwards would be stranded (new
+    // traffic goes to primary; sync then sources from primary). There is
+    // no cross-connection fence available to this in-process pool, so
+    // the gate callback is responsible for sampling the head as its LAST
+    // proof step and the pool re-checks immediately after it returns:
+    // if the serving hop changed under us, stay gated. A write racing
+    // inside that final re-check remains a documented residual risk
+    // (see docs/database-failover.md) - closing it fully needs a
+    // standby-side write fence, which is tracked as future work.
+    const servingIndexBefore = this.firstAvailableIndexAfter(0, now);
+    const servingBackend = this.hops[servingIndexBefore].backend;
+    this.gateCheckedAt = now;
+    const check = (async () => {
+      let caughtUp = false;
+      try {
+        caughtUp = await this.primaryCaughtUp!(servingBackend);
+      } catch {
+        caughtUp = false;
+      }
+      if (caughtUp && this.firstAvailableIndexAfter(0, Date.now()) !== servingIndexBefore) {
+        caughtUp = false;
+      }
+      this.gateVerdict = caughtUp;
+      this.gateCheckedAt = Date.now();
+      return caughtUp;
+    })();
+    this.gateInFlight = check;
+    try {
+      const caughtUp = await check;
+      if (caughtUp) return 0;
+      return this.firstAvailableIndexAfter(0, now);
+    } finally {
+      if (this.gateInFlight === check) this.gateInFlight = null;
+    }
+  }
+
+  /** First available hop strictly after `index`, or the last hop. */
+  private firstAvailableIndexAfter(index: number, now: number = Date.now()): number {
+    for (let i = index + 1; i < this.hops.length; i += 1) {
+      if (this.hops[i].factory !== null && now >= this.hops[i].downUntil) return i;
+    }
     for (let i = this.hops.length - 1; i >= 0; i -= 1) {
       if (this.hops[i].factory !== null) return i;
     }
@@ -319,7 +459,7 @@ export class FailoverPool {
 
   /** Which backend a query would use right now - reported by /api/health. */
   get activeBackend(): FailoverBackend {
-    return this.hops[this.firstAvailableIndex()].backend;
+    return this.gatedActiveBackend;
   }
 
   /**
@@ -353,7 +493,7 @@ export class FailoverPool {
    */
   private async run<T>(operation: (pool: PoolLike) => Promise<T>): Promise<T> {
     let lastError: unknown;
-    for (let index = this.firstAvailableIndex(); index < this.hops.length; index += 1) {
+    for (let index = await this.firstAvailableIndexGated(); index < this.hops.length; index += 1) {
       if (!this.hops[index].factory) continue;
       try {
         const result = await operation(this.poolAt(index));

@@ -29,10 +29,16 @@ vi.mock("pg", () => ({
 
 const getBackendStates = vi.fn();
 const getActiveBackend = vi.fn();
+const getChainSyncAdminStatus = vi.fn(async () => ({
+  enabled: true,
+  serving: "primary",
+  targets: [],
+}));
 
 vi.mock("./core", () => ({
   getBackendStates: () => getBackendStates(),
   getActiveBackend: () => getActiveBackend(),
+  getChainSyncAdminStatus: () => getChainSyncAdminStatus(),
   getDatabaseTimeoutSettings: () => ({ connectionTimeoutMillis: 4_000 }),
   resolveSsl: () => false,
 }));

@@ -174,7 +174,7 @@ describe("advancePeakQueue", () => {
     const createdAt = new Date("2026-12-23T10:59:00.000Z");
     const startedAt = new Date("2026-12-23T11:00:00.000Z");
     spies.claimNextInferenceQueueItem.mockResolvedValue(
-      queueItem({ channel: "web", chatId: "chat-1", content: "do it", startedAt, createdAt })
+      queueItem({ channel: "web", chatId: "chat-1", content: "do it", startedAt, createdAt, payload: { scheduleUserMessage: "do it", scheduleTimezone: "Asia/Tokyo" } })
     );
     await advancePeakQueue();
     expect(spies.executeWebAgentRun).toHaveBeenCalledWith(
@@ -183,6 +183,8 @@ describe("advancePeakQueue", () => {
         chatId: "chat-1",
         content: "do it",
         stopRequestedAfter: createdAt,
+        scheduleUserMessage: "do it",
+        scheduleTimezone: "Asia/Tokyo",
       })
     );
     expect(spies.completeInferenceQueueItem).toHaveBeenCalledWith(1);
@@ -204,6 +206,9 @@ describe("advancePeakQueue", () => {
     await advancePeakQueue();
     expect(spies.executeTelegramAgentRun).toHaveBeenCalledWith(
       expect.objectContaining({ ownerId: 7, chatId: "chat-2", telegramChatId: "42", token: "bot-token" })
+    );
+    expect(spies.executeTelegramAgentRun).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduleUserMessage: "hi" })
     );
     expect(spies.completeInferenceQueueItem).toHaveBeenCalledWith(1);
   });

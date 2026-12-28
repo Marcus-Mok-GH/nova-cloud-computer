@@ -414,6 +414,41 @@ describe("edit_automation tool", () => {
     expect(updateUserAutomation).not.toHaveBeenCalled();
   });
 
+  it("retries with the fresh runtime when only runner bookkeeping moved", async () => {
+    const freshRuntime = {
+      chatId: "mission-1",
+      lastRunSummary: "fresh summary",
+      lastArtifactId: 9,
+    };
+    getUserAutomation
+      .mockResolvedValueOnce(existingAutomation)
+      .mockResolvedValueOnce({
+        ...existingAutomation,
+        definition: { runtime: freshRuntime },
+        updatedAt: new Date("2026-01-03T00:00:00Z"),
+      });
+    updateUserAutomation
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({
+        ...existingAutomation,
+        name: "Weekday evening report",
+        enabled: true,
+      });
+    const result = await toolEditAutomation(editContext());
+    expect(result.ok).toBe(true);
+    expect(updateUserAutomation).toHaveBeenCalledTimes(2);
+    // The retry re-read the row and re-applied the plan against the fresh
+    // version; withPreservedRuntime (identity-stubbed here) is what overlays
+    // freshRuntime onto the definition in production.
+    expect(withPreservedRuntime).toHaveBeenCalledWith(
+      expect.objectContaining({ runtime: freshRuntime }),
+      expect.anything()
+    );
+    expect(updateUserAutomation.mock.calls[1][3]).toEqual({
+      expectedUpdatedAt: new Date("2026-01-03T00:00:00Z"),
+    });
+  });
+
   it("reports a concurrent change instead of overwriting it", async () => {
     updateUserAutomation.mockResolvedValue(undefined);
     const result = await toolEditAutomation(editContext());
@@ -469,6 +504,30 @@ describe("delete_automation tool", () => {
     expect(result.ok).toBe(false);
     expect(deleteUserAutomation).not.toHaveBeenCalled();
   });
+
+  it("deduplicates repeated ids instead of failing part-way through", async () => {
+    getUserAutomation.mockImplementation(async (_owner: number, id: number) => ({
+      ...existingAutomation,
+      id,
+      name: `Automation ${id}`,
+    }));
+    const result = await toolDeleteAutomation(
+      context({ args: { ids: [42, 42, 43], id: 42 } })
+    );
+    expect(result.ok).toBe(true);
+    expect(deleteUserAutomation).toHaveBeenCalledTimes(2);
+    expect(deleteUserAutomation).toHaveBeenCalledWith(7, 42);
+    expect(deleteUserAutomation).toHaveBeenCalledWith(7, 43);
+  });
+
+  it.each([{ ids: [42, 0] }, { ids: [42, -1] }, { ids: [42, 1.5] }, { id: "42" }])(
+    "deletes nothing when any supplied id is invalid: %o",
+    async args => {
+      const result = await toolDeleteAutomation(context({ args }));
+      expect(result.ok).toBe(false);
+      expect(deleteUserAutomation).not.toHaveBeenCalled();
+    }
+  );
 
   it("works over Telegram but refuses without a channel", async () => {
     const telegram = await toolDeleteAutomation(
@@ -560,6 +619,54 @@ describe("automation tools over Telegram", () => {
       "Asia/Tokyo"
     );
     expect(updateUserAutomation).toHaveBeenCalled();
+  });
+
+  it.each(["UTC", "Etc/UTC", "Asia/Kolkata", "Asia/Tokyo.", "America/New_York."])(
+    "accepts the explicit timezone reply %s without re-asking",
+    async answer => {
+      const result = await toolScheduleAutomation(
+        context({
+          channel: "telegram",
+          scheduleTimezone: undefined,
+          args: { request: answer },
+          scheduleUserMessage: answer,
+          scheduleClarification: {
+            request,
+            clarifications: [],
+            question: "Which timezone should I use for this schedule?",
+          },
+        })
+      );
+      expect(result.ok).toBe(true);
+      expect(planAutomation).toHaveBeenCalledWith(
+        7,
+        `${request}\n\nClarification: ${answer}`,
+        answer.replace(/\.$/, "")
+      );
+    }
+  );
+
+  it("retains an earlier timezone answer across later clarification rounds", async () => {
+    const answer = "A sales report";
+    const result = await toolScheduleAutomation(
+      context({
+        channel: "telegram",
+        scheduleTimezone: undefined,
+        args: { request: answer },
+        scheduleUserMessage: answer,
+        scheduleClarification: {
+          request,
+          clarifications: ["Asia/Tokyo", "At 9am"],
+          question: "What should the report contain?",
+        },
+      })
+    );
+    expect(result.ok).toBe(true);
+    expect(planAutomation).toHaveBeenCalledWith(
+      7,
+      expect.stringContaining("Asia/Tokyo"),
+      "Asia/Tokyo"
+    );
   });
 
   it("asks for a timezone over Telegram when an edit has none to reuse", async () => {

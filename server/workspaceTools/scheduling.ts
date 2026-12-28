@@ -34,11 +34,26 @@ const TIMEZONE_QUESTION =
 
 /**
  * Best-effort IANA zone named in free text ("Tokyo", "Europe/London",
- * "my timezone is America/New_York"). Exact full-name matches win; otherwise
- * a city segment that maps to exactly one supported zone is accepted.
+ * "my timezone is America/New_York."). Explicit zone-like tokens are
+ * validated with the formatter first - including names the supported-values
+ * enumeration omits (UTC, Etc/UTC, Asia/Kolkata) - with trailing punctuation
+ * stripped. Otherwise a city segment that maps to exactly one supported
+ * zone is accepted.
  * Returns undefined when nothing unambiguous is named - never guess.
  */
 function inferTimezoneFromText(text: string): string | undefined {
+  const tokenCandidates = text
+    .split(/[\s,;:()[\]]+/)
+    .map(token =>
+      token
+        .replace(/^[^\w/+.-]+/, "")
+        .replace(/[^\w/+.-]+$/, "")
+        .replace(/\.+$/, "")
+    )
+    .filter(token => /^[A-Za-z][A-Za-z0-9_+\-.]*(\/[A-Za-z0-9_+\-.]+){0,2}$/.test(token));
+  for (const token of tokenCandidates) {
+    if (validTimezone(token)) return token;
+  }
   const supported =
     typeof Intl.supportedValuesOf === "function"
       ? Intl.supportedValuesOf("timeZone")
@@ -65,9 +80,15 @@ function resolvedTimezone(
     if (candidate && validTimezone(candidate)) return candidate;
   }
   if (ctx.channel === "telegram") {
-    const fromReply = ctx.scheduleClarification?.clarifications.at(-1);
-    if (fromReply) {
-      const inferred = inferTimezoneFromText(fromReply);
+    // A timezone answered in an earlier clarification round stays valid for
+    // later rounds (the planner may ask about the time next), so scan every
+    // retained answer, newest first, plus the original request.
+    const retained = [
+      ...(ctx.scheduleClarification?.clarifications ?? []).reverse(),
+      ctx.scheduleClarification?.request ?? "",
+    ];
+    for (const answer of retained) {
+      const inferred = inferTimezoneFromText(answer);
       if (inferred) return inferred;
     }
     const inferredFromRequest = inferTimezoneFromText(
@@ -78,8 +99,14 @@ function resolvedTimezone(
   return undefined;
 }
 
-/** The automation ids the model passed, as positive integers (empty = none/invalid). */
-function automationIds(ctx: ToolCtx): number[] {
+/**
+ * The automation ids the model passed, deduplicated. Returns null when any
+ * supplied entry is not a positive integer: the caller must then fail the
+ * whole request without touching anything, so a request like
+ * `{ids: [42, 0]}` can never delete the valid half. An absent id/ids pair
+ * yields an empty list.
+ */
+function automationIds(ctx: ToolCtx): number[] | null {
   // delete_automation takes one `id` or several `ids`; edit_automation one
   // `id`. Combine both spellings so either shape resolves.
   const rawIds = ctx.args.ids;
@@ -87,10 +114,26 @@ function automationIds(ctx: ToolCtx): number[] {
     ...(Array.isArray(rawIds) ? rawIds : rawIds === undefined ? [] : [rawIds]),
     ...(ctx.args.id === undefined ? [] : [ctx.args.id]),
   ];
-  return values.filter(
-    (value): value is number =>
+  const valid = values.every(
+    value =>
       typeof value === "number" && Number.isInteger(value) && value > 0
   );
+  if (!valid) return null;
+  return Array.from(new Set(values as number[]));
+}
+
+function automationInvalidIdsResult(verb: string): ToolExecution {
+  return {
+    ok: false,
+    result:
+      `No automation was ${verb}: every id must be a positive whole number. ` +
+      `Call list_automations to see the valid ids and retry; nothing was changed.`,
+    action: {
+      kind: "tool" as const,
+      name: "automation",
+      operation: "failed" as const,
+    },
+  };
 }
 
 function automationNotFound(
@@ -310,6 +353,7 @@ export async function toolEditAutomation(ctx: ToolCtx): Promise<ToolExecution> {
     return automationToolsWebOnlyResult("edited");
   }
   const ids = automationIds(ctx);
+  if (ids === null) return automationInvalidIdsResult("edited");
   if (ids.length !== 1) {
     return {
       ok: false,
@@ -414,6 +458,11 @@ export async function toolEditAutomation(ctx: ToolCtx): Promise<ToolExecution> {
   // keeps the runner's runtime block, and because a schedule edit stamps
   // wall-clock semantics it goes through withWallClockSchedule rather than
   // the definition-only preservation, exactly as a schedule save does.
+  // The runtime overlay is re-applied from a fresh read at write time (see
+  // preserveLatestRuntime below): the runner may have finished a run while
+  // the planner was thinking, and its bookkeeping must survive this edit
+  // even though its writes reuse the claim timestamp the version guard
+  // matched on.
   const definition = withWallClockSchedule(
     withPreservedRuntime(existing.definition ?? {}, plan.definition ?? {})
   );
@@ -435,6 +484,51 @@ export async function toolEditAutomation(ctx: ToolCtx): Promise<ToolExecution> {
     { expectedUpdatedAt: existing.updatedAt ?? undefined }
   );
   if (!updated) {
+    // The version guard rejected the write: either a concurrent edit moved
+    // the row (retry against the current version) or only the runner's
+    // bookkeeping moved under the same timestamp. Re-read once: if the
+    // schedule-relevant fields are unchanged, retry with the fresh runtime
+    // overlaid so the runner's latest summary/artifact survive.
+    const fresh = await getUserAutomation(ctx.ownerId, id).catch(
+      () => undefined
+    );
+    const onlyRuntimeMoved =
+      fresh &&
+      fresh.scheduleCron === existing.scheduleCron &&
+      fresh.scheduleTimezone === existing.scheduleTimezone &&
+      fresh.frequency === existing.frequency &&
+      fresh.instructions === existing.instructions &&
+      fresh.executionPrompt === existing.executionPrompt &&
+      fresh.enabled === existing.enabled;
+    if (onlyRuntimeMoved) {
+      const freshDefinition = withWallClockSchedule(
+        withPreservedRuntime(fresh.definition ?? {}, plan.definition ?? {})
+      );
+      const retried = await updateUserAutomation(
+        ctx.ownerId,
+        id,
+        {
+          name: plan.name || fresh.name,
+          instructions: plan.instructions?.trim()
+            ? plan.instructions
+            : fresh.instructions,
+          frequency: plan.frequency,
+          scheduleCron: plan.scheduleCron,
+          scheduleTimezone: plan.scheduleTimezone,
+          executionPrompt: plan.executionPrompt,
+          args: plan.args ?? fresh.args ?? {},
+          definition: freshDefinition,
+        },
+        { expectedUpdatedAt: fresh.updatedAt ?? undefined }
+      );
+      if (retried) {
+        return {
+          ok: true,
+          result: `Edited “${retried.name}” (id ${retried.id}): ${plan.scheduleHuman}, ${retried.scheduleTimezone}. It is ${retried.enabled ? "still enabled" : "still paused"}; the change applies from its next scheduled run.`,
+          action: { kind: "tool" as const, name: retried.name, operation: "updated" as const },
+        };
+      }
+    }
     return {
       ok: false,
       result:
@@ -455,6 +549,7 @@ export async function toolDeleteAutomation(ctx: ToolCtx): Promise<ToolExecution>
     return automationToolsWebOnlyResult("deleted");
   }
   const ids = automationIds(ctx);
+  if (ids === null) return automationInvalidIdsResult("deleted");
   if (!ids.length) {
     return {
       ok: false,

@@ -183,6 +183,8 @@ async function dispatchWebItem(item: InferenceQueueItem, payload: InferenceQueue
       uploadContext: payload.uploadContext,
       imageAttachments: payload.images,
       planApprovalRevision: payload.planApprovalRevision,
+      scheduleUserMessage: payload.scheduleUserMessage,
+      scheduleTimezone: payload.scheduleTimezone,
       requestStartedAtMs: Date.now(),
       stopRequestedAfter: item.createdAt,
     });

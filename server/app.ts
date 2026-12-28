@@ -605,7 +605,7 @@ app.post("/api/chat/stream", async (req: express.Request, res: express.Response)
       // place instead of holding the SSE connection open. The worker runs the
       // turn later and persists the reply, which the polling client picks up.
       if (shouldQueue()) {
-        const item = await enqueueInferenceQueueItem({ ownerId: user.id, channel: "web", chatId: chatIdValue, content: agentContent, payload: { uploadContext, ...(images.length ? { images } : {}), ...(planApprovalRevision ? { planApprovalRevision } : {}) } });
+        const item = await enqueueInferenceQueueItem({ ownerId: user.id, channel: "web", chatId: chatIdValue, content: agentContent, payload: { uploadContext, ...(images.length ? { images } : {}), ...(planApprovalRevision ? { planApprovalRevision } : {}), ...(hasContent ? { scheduleUserMessage: content } : {}), ...(typeof req.body?.timezone === "string" ? { scheduleTimezone: req.body.timezone } : {}) } });
         const position = await getInferenceQueuePosition(item.id);
         writeEvent({ type: "queued", queueId: item.id, queuePosition: position, message: queuePositionMessage(position) });
         res.write("data: [DONE]\n\n");

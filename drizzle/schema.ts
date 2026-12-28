@@ -393,8 +393,10 @@ export type InferenceQueuePayload = {
   planApprovalRevision?: string;
   /** Telegram: the chat id the deferred reply is pushed to. */
   notifyChatId?: string;
-  /** Telegram: exact clean user message so deferred runs keep the automation guard inputs. */
+  /** Web/Telegram: exact clean user message so deferred runs keep the automation guard inputs. */
   scheduleUserMessage?: string;
+  /** Web: browser IANA timezone captured at admission for deferred automation runs. */
+  scheduleTimezone?: string;
   /** Inference API: the requested model id. */
   modelId?: string;
   /** Inference API: the BYOK row selected at admission, so a later active-model change cannot reroute the request. */

@@ -124,7 +124,7 @@ export const tr: Translations = {
   "settings.rules.saved": "Çalışma alanı ayarları kaydedildi",
   "settings.location.eyebrow": "Konum",
   "settings.location.title": "Nova'a konumunuzu paylaşın",
-  "settings.location.body": "Onaylarsanız, Nova şehir bilginizi kullanarak yanıtlarını yerel bağlama uyarlayabilir - hava durumu, yakın mekanlar, yerel saatler. Sadece onayladığınız yer ismi kaydedilir; kesin koordinatlarınız hiç kaydedilmez. Her zaman kapatabilirsiniz.",
+  "settings.location.body": "Eğer kabul ederseniz, Nova şehir bilginizi kullanarak yanıtlarını yerel bağlama uygun hale getirir - hava durumu, yakın mekanlar, yerel saatler. Sadece onayladığınız yer ismi kaydedilir; kesin koordinatlar asla kaydedilmez. Her zaman kapatabilirsiniz. \"Mevcut konumunu kullan\" seçeneği, konumunuzu (yaklaşık 1 km yuvarlak) OpenStreetMap'in Nominatim hizmetine gönderir; yer ismi tanımlanmadan önce onaylamanız sağlanır.",
   "settings.location.detect": "Mevcut konumumu kullan",
   "settings.location.detecting": "Sizi buluyor…",
   "settings.location.label": "Konumunuz",

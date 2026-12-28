@@ -8,6 +8,7 @@
  */
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import { useAuth } from "@/_core/hooks/useAuth";
 
 type StreamError = {
   kind: "send" | "reload";
@@ -97,6 +98,9 @@ export function useWorkspaceChat({
   /** The workspace query, read by the team-kickoff intent. */
   computer: WorkspaceQuery;
 }) {
+  // The signed-in account, used only to scope this device's location cache:
+  // a label cached for a previous account must never be sent from here.
+  const { user } = useAuth();
   const [draft, setDraft] = useState("");
   const [pendingUserMessage, setPendingUserMessage] =
     useState<PendingUserMessage | null>(null);
@@ -569,8 +573,11 @@ export function useWorkspaceChat({
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
           // Only present when the user accepted location sharing in
           // Settings; absent means "not shared" and the prompt omits it.
+          // Scoped to the signed-in account (see getSharedLocationLabel);
+          // the server resolves its saved setting as the consent record
+          // regardless of what arrives here.
           ...(() => {
-            const label = getSharedLocationLabel();
+            const label = getSharedLocationLabel(user?.id);
             return label ? { locationLabel: label } : {};
           })(),
           ...(planApprovalRevision ? { planApprovalRevision } : {}),

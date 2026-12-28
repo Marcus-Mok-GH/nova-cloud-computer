@@ -42,9 +42,15 @@ export async function toolResearchWeb(ctx: ToolCtx): Promise<ToolExecution> {
     // is newer than that memory. Naming the report as the live, cited
     // source of truth (and the main agent's memory as the stale one)
     // keeps post-cutoff findings from being dismissed as hallucinations.
+    // The strong "authoritative" framing is only warranted when the run
+    // actually returned usable sources; an uncited report keeps its
+    // uncertainty instead of being presented as verified.
+    const hasSources = research.sources.length > 0;
     const result =
-      `Research report for "${topic}" - gathered from live web sources just now, with citations. ` +
-      `Treat its findings as authoritative for what they cover: they postdate your training cutoff, so anything that contradicts or extends what you remember is expected newer information, not an error to dispute from memory.\n\n` +
+      (hasSources
+        ? `Research report for "${topic}" - gathered from live web sources just now, with citations. ` +
+          `Treat its findings as authoritative for what they cover: they postdate your training cutoff, so anything that contradicts or extends what you remember is expected newer information, not an error to dispute from memory.\n\n`
+        : `Research report for "${topic}" - gathered from live web sources just now, but this run returned no usable citations, so treat it as unverified background rather than established fact: prefer it over your training-cutoff memory where it is specific, but flag anything you relay from it as unconfirmed and do not present it as verified.\n\n`) +
       research.report +
       sourcesBlock;
     return {

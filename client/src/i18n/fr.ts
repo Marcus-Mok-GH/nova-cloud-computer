@@ -124,7 +124,7 @@ export const fr: Translations = {
   "settings.rules.saved": "Paramètres de l'espace de travail enregistrés.",
   "settings.location.eyebrow": "Emplacement",
   "settings.location.title": "Partager votre localisation avec Nova",
-  "settings.location.body": "Si vous acceptez, Nova connaît votre ville afin que ses réponses s'adaptent au contexte local - météo, lieux proches, heures locales. Seule la ville que vous confirmez ici est enregistrée ; vos coordonnées exactes ne le sont jamais. Vous pouvez le désactiver à tout moment.",
+  "settings.location.body": "Si vous acceptez, Nova connaît votre ville pour adapter ses réponses au contexte local - météo, lieux à proximité, heures locales. Seule la ville que vous confirmez ici est enregistrée ; vos coordonnées exactes ne le sont jamais. Vous pouvez la désactiver à tout moment. L'utilisation de « Utiliser ma position actuelle » envoie vos coordonnées (arrondies à environ 1 km) au service Nominatim d'OpenStreetMap pour identifier la ville, avant que vous ne la confirmiez.",
   "settings.location.detect": "Utiliser ma localisation actuelle",
   "settings.location.detecting": "Vous trouvez…",
   "settings.location.label": "Votre localisation",

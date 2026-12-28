@@ -124,7 +124,7 @@ export const ko: Translations = {
   "settings.rules.saved": "작업공간 설정이 저장되었습니다.",
   "settings.location.eyebrow": "위치",
   "settings.location.title": "Nova와 위치 공유하기",
-  "settings.location.body": "수락하면 Nova가 귀하의 도시를 알고 현지 상황에 맞는 답변을 제공합니다 - 날씨, 주변 장소, 현지 시간 등. 확인한 장소 이름만 저장되며 정확한 좌표는 저장되지 않습니다. 언제든 끄면 비활성화할 수 있습니다.",
+  "settings.location.body": "수락하면 Nova가 귀하의 도시를 알고 지역적 맥락에 맞는 답변을 제공합니다 - 날씨, 주변 장소, 지역 시간. 확인한 장소 이름만 저장되며, 정확한 좌표는 저장되지 않습니다. 언제든 끄면 비활성화됩니다. \"내 현재 위치 사용\"을 누르면 좌표(약 1km 단위로 반올림)가 OpenStreetMap의 Nominatim 서비스에 전송되어 장소 이름을 확인한 후, 확인하시게 됩니다.",
   "settings.location.detect": "내 현재 위치 사용",
   "settings.location.detecting": "위치를 찾는 중…",
   "settings.location.label": "내 위치",

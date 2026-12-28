@@ -124,7 +124,7 @@ export const nl: Translations = {
   "settings.rules.saved": "Werkruimte-instellingen opgeslagen.",
   "settings.location.eyebrow": "Locatie",
   "settings.location.title": "Deel je locatie met Nova",
-  "settings.location.body": "Als je accepteert, weet Nova waar je woont, zodat antwoorden passen bij de lokale context - weer, nabije plekken, lokale tijden. Alleen de locatie die je hier bevestigt, wordt opgeslagen; je exacte coördinaten worden nooit opgeslagen. Je kunt het uitschakelen om het altijd te verwijderen.",
+  "settings.location.body": "Als u akkoord gaat, weet Nova waar u bent, zodat antwoorden passen bij de lokale context - weer, nabije plekken, lokale tijden. Alleen de plaatsnaam die u hier bevestigt, wordt opgeslagen; uw exacte coördinaten worden niet opgeslagen. U kunt het altijd uitschakelen om het te verwijderen. Het gebruik van \"Gebruik mijn huidige locatie\" stuurt uw coördinaten (afgerond op ongeveer 1 km) naar de OpenStreetMap Nominatim-service om de plaatsnaam te identificeren, voordat u deze bevestigt.",
   "settings.location.detect": "Mijn huidige locatie gebruiken",
   "settings.location.detecting": "Je zoeken…",
   "settings.location.label": "Je locatie",

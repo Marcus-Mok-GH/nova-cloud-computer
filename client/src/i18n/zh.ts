@@ -124,7 +124,7 @@ export const zh: Translations = {
   "settings.rules.saved": "工作区设置已保存",
   "settings.location.eyebrow": "位置",
   "settings.location.title": "与 Nova 共享位置",
-  "settings.location.body": "如果您接受，Nova 将知道您的城市，以便将回复调整为符合本地语境 - 天气、附近地点、本地时间。只有您确认的地点名称会被保存；绝对坐标永远不会被存储。随时关闭以移除它。",
+  "settings.location.body": "如果您接受，Nova 会知道您的城市，以便让回复更符合本地语境——如天气、附近场所、本地时间。仅确认的地名会被保存；绝不会存储您的精确坐标。随时关闭此功能即可移除。使用“使用我的当前位置”会将您的坐标（约精确到 1 公里）发送至 OpenStreetMap 的 Nominatim 服务，以识别地名，随后您再确认地名。",
   "settings.location.detect": "使用我的当前位置",
   "settings.location.detecting": "正在定位您…",
   "settings.location.label": "您的位置",

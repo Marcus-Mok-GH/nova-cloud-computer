@@ -124,7 +124,7 @@ export const de: Translations = {
   "settings.rules.saved": "Arbeitsbereichseinstellungen gespeichert.",
   "settings.location.eyebrow": "Ort",
   "settings.location.title": "Ihre Standortfreigabe mit Nova teilen",
-  "settings.location.body": "Wenn Sie zustimmen, weiß Nova, in welcher Stadt Sie sich befinden, damit ihre Antworten den lokalen Kontext berücksichtigen - Wetter, nahegelegene Orte, lokale Zeiten. Nur der bestätigte Ortsname wird gespeichert; Ihre genauen Koordinaten werden nie gespeichert. Sie können es jederzeit deaktivieren.",
+  "settings.location.body": "Wenn Sie zustimmen, kennt Nova Ihren Standort, damit Antworten besser zum lokalen Kontext passen – Wetter, nahegelegene Orte, lokale Zeiten. Nur der bestätigte Ortsname wird gespeichert; die exakten Koordinaten werden nie gespeichert. Sie können es jederzeit deaktivieren. Mit „Aktuellen Standort verwenden“ werden Ihre Koordinaten (gerundet auf ca. 1 km) an den OpenStreetMap-Nominatim-Service gesendet, um den Ortsnamen zu ermitteln, bevor Sie ihn bestätigen.",
   "settings.location.detect": "Mein aktuellen Standort verwenden",
   "settings.location.detecting": "Sie finden mich…",
   "settings.location.label": "Ihr Standort",

@@ -124,7 +124,7 @@ export const pl: Translations = {
   "settings.rules.saved": "Ustawienia miejsca pracy zapisane.",
   "settings.location.eyebrow": "Lokalizacja",
   "settings.location.title": "Udostępnij swoją lokalizację z Nova",
-  "settings.location.body": "Jeśli zaakceptujesz, Nova wie, w jakim mieście jesteś, dzięki czemu jej odpowiedzi będą dopasowane do kontekstu lokalnego – pogoda, miejsca w pobliżu, lokalne godziny. Tylko nazwa miejsca, którą potwierdzisz tutaj, jest zapisywana; Twoje dokładne współrzędne nigdy nie są zapisywane. Możesz je wyłączyć w każdej chwili.",
+  "settings.location.body": "Jeśli zaakceptujesz, Nova wie o Twoim mieście, dzięki czemu odpowiedzi będą dopasowane do kontekstu lokalnego – pogoda, miejsca w pobliżu, lokalne godziny. Tylko nazwa miejsca, którą potwierdzisz, jest zapisywana; Twoich dokładnych współrzędnych nigdy nie zapisywano. Możesz to wyłączyć w każdej chwili. Użycie „Użyj mojej obecnej lokalizacji” wysyła Twoje współrzędne (zaokrąglone do ok. 1 km) do usługi Nominatim w OpenStreetMap, aby zidentyfikować nazwę miejsca, zanim ją potwierdzisz.",
   "settings.location.detect": "Użyj mojej obecnej lokalizacji",
   "settings.location.detecting": "Wyszukiwanie Twojej lokalizacji…",
   "settings.location.label": "Twoja lokalizacja",

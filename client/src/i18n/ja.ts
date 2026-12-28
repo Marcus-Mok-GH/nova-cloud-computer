@@ -124,7 +124,7 @@ export const ja: Translations = {
   "settings.rules.saved": "ワークスペース設定を保存しました。",
   "settings.location.eyebrow": "場所",
   "settings.location.title": "Novaに位置情報を共有する",
-  "settings.location.body": "承諾すると、Novaはあなたの都市を把握し、天気や近くの場所、ローカルタイムに合わせて返答を調整します。確認した場所の名前のみが保存されます。正確な座標は保存されません。必要に応じていつでも無効化できます。",
+  "settings.location.body": "承諾後，Nova 會了解您的城市，以便根據當地情境調整回覆 - 天氣、附近場所、當地時間。僅會儲存您確認的地點名稱；絕不儲存您的精確座標。隨時關閉以移除該設定。使用「使用我的當前位置」會將您的座標（約精確至 1 km）發送至 OpenStreetMap 的 Nominatim 服務，以識別地點名稱，然後您再確認它。",
   "settings.location.detect": "現在地を使用する",
   "settings.location.detecting": "位置を特定中…",
   "settings.location.label": "あなたの場所",

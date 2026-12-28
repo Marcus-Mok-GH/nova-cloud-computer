@@ -124,7 +124,7 @@ export const id: Translations = {
   "settings.rules.saved": "Pengaturan ruang kerja disimpan.",
   "settings.location.eyebrow": "Lokasi",
   "settings.location.title": "Bagikan lokasi Anda dengan Nova",
-  "settings.location.body": "Jika Anda menerima, Nova mengetahui kota Anda sehingga balasanannya disesuaikan dengan konteks lokal - cuaca, tempat terdekat, waktu lokal. Hanya nama tempat yang Anda konfirmasikan yang disimpan; koordinat Anda sebenarnya tidak pernah disimpan. Matikan kapan saja untuk menghapusnya.",
+  "settings.location.body": "Jika Anda menerima, Nova mengetahui kota Anda agar responsenya sesuai konteks lokal - cuaca, tempat-tempat dekat, waktu lokal. Hanya nama tempat yang Anda konfirmasi yang disimpan; koordinat Anda tidak pernah disimpan. Matikan kapan saja untuk menghapusnya. Menggunakan \"Gunakan lokasi saat ini\" mengirimkan koordinat Anda (dibulatkan sekitar 1 km) ke layanan Nominatim OpenStreetMap untuk mengidentifikasi nama tempat, sebelum Anda mengkonfirmasikannya.",
   "settings.location.detect": "Gunakan lokasi saat ini",
   "settings.location.detecting": "Mencari Anda…",
   "settings.location.label": "Lokasi Anda",

@@ -147,7 +147,7 @@ export const en = {
   // Settings: shared location (General tab)
   "settings.location.eyebrow": "Location",
   "settings.location.title": "Share your location with Nova",
-  "settings.location.body": "If you accept, Nova knows your city so its replies fit local context - weather, nearby places, local times. Only the place name you confirm here is saved; your exact coordinates are never stored. Turn it off any time to remove it.",
+  "settings.location.body": "If you accept, Nova knows your city so its replies fit local context - weather, nearby places, local times. Only the place name you confirm here is saved; your exact coordinates are never stored. Turn it off any time to remove it. Using \"Use my current location\" sends your coordinates (rounded to about 1 km) to OpenStreetMap's Nominatim service to identify the place name, before you confirm it.",
   "settings.location.detect": "Use my current location",
   "settings.location.detecting": "Finding you…",
   "settings.location.label": "Your location",

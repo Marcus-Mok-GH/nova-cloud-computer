@@ -8,12 +8,14 @@
 import React, { useEffect, useState } from "react";
 import { Loader2, MapPin } from "lucide-react";
 import { toast } from "sonner";
+import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useTranslation } from "@/contexts/LanguageContext";
 import {
   detectLocationLabel,
+  reconcileSharedLocationLabel,
   setSharedLocationLabel,
 } from "@/lib/locationLabel";
 import { trpc } from "@/lib/trpc";
@@ -21,6 +23,7 @@ import { trpc } from "@/lib/trpc";
 export default function LocationCard() {
   const utils = trpc.useUtils();
   const { t } = useTranslation();
+  const { user } = useAuth();
   const settings = trpc.workspace.modelSettings.useQuery(undefined, {
     retry: false,
   });
@@ -30,11 +33,14 @@ export default function LocationCard() {
   useEffect(() => {
     if (!settings.data) return;
     setLabel(settings.data.locationLabel ?? "");
-  }, [settings.data]);
+    // The server value is the consent record: align this device's cache
+    // with it so a revocation made elsewhere stops this device sending.
+    reconcileSharedLocationLabel(settings.data.locationLabel ?? null, user?.id);
+  }, [settings.data, user?.id]);
 
   const save = trpc.workspace.updateSettings.useMutation({
     onSuccess: async (_data, variables) => {
-      setSharedLocationLabel(variables.locationLabel ?? null);
+      setSharedLocationLabel(variables.locationLabel ?? null, user?.id);
       await utils.workspace.modelSettings.invalidate();
       toast.success(
         variables.locationLabel

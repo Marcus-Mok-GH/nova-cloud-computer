@@ -124,7 +124,7 @@ export const vi: Translations = {
   "settings.rules.saved": "Cài đặt không gian làm việc đã được lưu.",
   "settings.location.eyebrow": "Vị trí",
   "settings.location.title": "Chia sẻ vị trí của bạn với Nova",
-  "settings.location.body": "Nếu bạn đồng ý, Nova sẽ biết thành phố của bạn để các câu trả lời phù hợp với bối cảnh địa phương - thời tiết, các địa điểm gần đây, giờ địa phương. Chỉ tên địa điểm bạn xác nhận ở đây được lưu; tọa độ chính xác của bạn không bao giờ được lưu. Bạn có thể tắt bất cứ lúc nào để xóa nó.",
+  "settings.location.body": "Nếu bạn đồng ý, Nova biết địa chỉ của bạn để trả lời phù hợp bối cảnh địa phương - thời tiết, địa điểm gần đây, giờ địa phương. Chỉ tên địa chỉ bạn xác nhận ở đây được lưu; tọa độ chính xác của bạn không bao giờ được lưu trữ. Bạn có thể tắt bất cứ lúc nào để xóa nó. Sử dụng \"Sử dụng vị trí hiện tại\" sẽ gửi tọa độ của bạn (làm tròn khoảng 1 km) đến dịch vụ Nominatim của OpenStreetMap để xác định tên địa chỉ, trước khi bạn xác nhận.",
   "settings.location.detect": "Sử dụng vị trí hiện tại của tôi",
   "settings.location.detecting": "Tìm bạn…",
   "settings.location.label": "Vị trí của bạn",

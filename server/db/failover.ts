@@ -343,12 +343,32 @@ export class FailoverPool {
    */
   private gateCheckedAt = 0;
   private gateVerdict = true;
+  /** The single in-flight gate proof, shared by concurrent operations. */
+  private gateInFlight: Promise<boolean> | null = null;
 
   private async firstAvailableIndexGated(): Promise<number> {
     const now = Date.now();
     const candidate = this.firstAvailableIndex(now);
     if (!this.failoverActive || candidate !== 0 || !this.primaryCaughtUp) {
       return candidate;
+    }
+    // Serialize the gate check: concurrent operations must share ONE
+    // in-flight proof per cooldown window. Without this, two operations
+    // both pass the cache test, both dial the gate, and whichever settles
+    // LAST wins - a slow stale "not caught up" can overwrite a fresh
+    // "caught up" (or the reverse: an older in-flight proof landing after
+    // a newer one, routing traffic to a primary an even newer check just
+    // rejected). The second caller waits for the first verdict and then
+    // re-evaluates against the updated cache.
+    if (this.gateInFlight) {
+      await this.gateInFlight.catch(() => undefined);
+      // The shared proof just landed: honor a fresh positive verdict
+      // directly instead of re-running the gate (which would dial again
+      // and could flip the answer under this operation).
+      if (this.gateVerdict && Date.now() - this.gateCheckedAt < this.cooldownMs) {
+        return 0;
+      }
+      return this.firstAvailableIndexGated();
     }
     if (now - this.gateCheckedAt < this.cooldownMs && !this.gateVerdict) {
       // Still gated: start at the serving standby instead of the primary.
@@ -368,18 +388,28 @@ export class FailoverPool {
     const servingIndexBefore = this.firstAvailableIndexAfter(0, now);
     const servingBackend = this.hops[servingIndexBefore].backend;
     this.gateCheckedAt = now;
-    let caughtUp = false;
+    const check = (async () => {
+      let caughtUp = false;
+      try {
+        caughtUp = await this.primaryCaughtUp!(servingBackend);
+      } catch {
+        caughtUp = false;
+      }
+      if (caughtUp && this.firstAvailableIndexAfter(0, Date.now()) !== servingIndexBefore) {
+        caughtUp = false;
+      }
+      this.gateVerdict = caughtUp;
+      this.gateCheckedAt = Date.now();
+      return caughtUp;
+    })();
+    this.gateInFlight = check;
     try {
-      caughtUp = await this.primaryCaughtUp(servingBackend);
-    } catch {
-      caughtUp = false;
+      const caughtUp = await check;
+      if (caughtUp) return 0;
+      return this.firstAvailableIndexAfter(0, now);
+    } finally {
+      if (this.gateInFlight === check) this.gateInFlight = null;
     }
-    if (caughtUp && this.firstAvailableIndexAfter(0, Date.now()) !== servingIndexBefore) {
-      caughtUp = false;
-    }
-    this.gateVerdict = caughtUp;
-    if (caughtUp) return 0;
-    return this.firstAvailableIndexAfter(0, now);
   }
 
   /** First available hop strictly after `index`, or the last hop. */

@@ -234,6 +234,10 @@ async function withChainSyncClients<T>(
       _chainSyncConnectBackoffUntil.delete(pair.backend);
     } else {
       _chainSyncConnectBackoffUntil.set(pair.backend, Date.now() + CHAIN_SYNC_CONNECT_BACKOFF_MS);
+      // Close the half-open client now: the finally below ends only the
+      // settled set, and a failed-connect client left open leaks its
+      // socket (and its error listener) for the life of the process.
+      void pair.client.end().catch(() => undefined);
     }
   });
   const hops: ChainSyncHop[] = pairs

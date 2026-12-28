@@ -682,4 +682,34 @@ describe("FailoverPool with a long standby chain (BACKUP..BACKUP5)", () => {
     expect(gate).toHaveBeenCalledWith("backup");
     expect(pool.activeBackend).toBe("backup");
   });
+
+  it("shares one in-flight gate proof across concurrent operations", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool();
+    let resolveGate: (v: boolean) => void = () => undefined;
+    const gate = vi.fn(
+      () => new Promise<boolean>(resolve => { resolveGate = resolve; })
+    );
+    const pool = new FailoverPool({
+      primary,
+      standbys: [{ backend: "backup", create: () => backup }],
+      cooldownMs: 60_000,
+      primaryCaughtUp: gate,
+    });
+
+    await pool.query("select 1"); // failover: backup serving
+    vi.advanceTimersByTime(60_001);
+    primary.query.mockResolvedValue({ rows: [{ ok: 1 }] });
+
+    // Two operations race the same cooldown window while the gate proof
+    // is still pending: only one proof may run, and both operations must
+    // observe its verdict.
+    const first = pool.query("select 2");
+    const second = pool.query("select 3");
+    expect(gate).toHaveBeenCalledTimes(1);
+    resolveGate(true);
+    await Promise.all([first, second]);
+    expect(gate).toHaveBeenCalledTimes(1);
+    expect(pool.activeBackend).toBe("primary");
+  });
 });

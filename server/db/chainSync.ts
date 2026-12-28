@@ -1554,7 +1554,15 @@ export async function pruneServingJournal(
       if (state.originBackend !== servingBackend) return;
       cursors.push(state.cursor);
     }
-    const floor = cursors.length ? Math.min(...cursors) : 0;
+    let floor = cursors.length ? Math.min(...cursors) : 0;
+    // Never prune past the contiguous commit-safe head: an entry inside
+    // the lag window may still belong to an uncommitted transaction, and
+    // a lagging target's cursor can sit ABOVE such an entry (it replayed
+    // the safe prefix before the straggler committed). Pruning that entry
+    // would leave the target believing it applied a change it never saw -
+    // and with no gap to trigger a sweep (its cursor is past minSeq).
+    const safeHead = await journalSafeHead(serving, 0).catch(() => null);
+    if (safeHead !== null) floor = Math.min(floor, safeHead);
     // Normal path: delete everything every origin-matching target has
     // passed, once the backlog exceeds the retention window.
     const passed = await serving.query(

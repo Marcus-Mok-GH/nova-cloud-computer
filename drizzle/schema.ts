@@ -42,7 +42,8 @@ personalisationEnabled: boolean("personalisationEnabled").default(false).notNull
 // workspace_personalities. Kept as a plain string so a deleted row simply
 // falls back to Default rather than breaking the workspace.
 activePersonalityId: varchar("activePersonalityId", { length: 40 }).default("default").notNull(), // The IANA timezone last seen from the user's browser (or named over Telegram). Automation schedules are wall-clock in a timezone, so Telegram runs reuse this saved zone instead of guessing one. NULL until a web chat supplies it or the user names one.
-timezone: varchar("timezone", { length: 80 }), createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull(), updatedAt: timestamp("updatedAt", { withTimezone: true }).defaultNow().notNull() }, table => [uniqueIndex("workspace_settings_workspace_unique").on(table.workspaceId)]);
+timezone: varchar("timezone", { length: 80 }), // The coarse location label the user explicitly shared in Settings (e.g. "Lisbon, Portugal") - shown to the agent for local context. NULL unless the user opts in; raw coordinates are never stored. Clearing the setting removes the label.
+locationLabel: varchar("locationLabel", { length: 120 }), createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull(), updatedAt: timestamp("updatedAt", { withTimezone: true }).defaultNow().notNull() }, table => [uniqueIndex("workspace_settings_workspace_unique").on(table.workspaceId)]);
 /**
  * User-defined personalities: the named presets the composer picker selects
  * and Settings manages. Default (Nova's own voice) is not a row here - it is
@@ -397,6 +398,8 @@ export type InferenceQueuePayload = {
   scheduleUserMessage?: string;
   /** Web: browser IANA timezone captured at admission for deferred automation runs. */
   scheduleTimezone?: string;
+  /** Web: location label the user shared in Settings, captured at admission (absent = not shared). */
+  locationLabel?: string;
   /** Inference API: the requested model id. */
   modelId?: string;
   /** Inference API: the BYOK row selected at admission, so a later active-model change cannot reroute the request. */

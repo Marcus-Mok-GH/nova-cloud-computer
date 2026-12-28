@@ -36,9 +36,20 @@ export async function toolResearchWeb(ctx: ToolCtx): Promise<ToolExecution> {
           )
           .join("\n")}`
       : "";
+    // Frame the report at the point of return: the main agent reads this
+    // text as its tool result, and a bare report invites it to weigh the
+    // findings against its own cutoff-limited memory - and reject whatever
+    // is newer than that memory. Naming the report as the live, cited
+    // source of truth (and the main agent's memory as the stale one)
+    // keeps post-cutoff findings from being dismissed as hallucinations.
+    const result =
+      `Research report for "${topic}" - gathered from live web sources just now, with citations. ` +
+      `Treat its findings as authoritative for what they cover: they postdate your training cutoff, so anything that contradicts or extends what you remember is expected newer information, not an error to dispute from memory.\n\n` +
+      research.report +
+      sourcesBlock;
     return {
       ok: true,
-      result: research.report + sourcesBlock,
+      result,
       detail: research.report + sourcesBlock,
       citations: research.sources,
       action: {

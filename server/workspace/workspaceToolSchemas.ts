@@ -1063,7 +1063,7 @@ export const WORKSPACE_TOOLS: GatewayToolDefinition[] = [
     function: {
       name: "research_web",
       description:
-        "Delegate deep research to Exa AI's deep research models. The chosen model fans out live web searches, reads and cross-checks the sources, and returns a research report with inline citations and a numbered source list. Use it for anything current or factual you do not know for certain. You MUST choose the difficulty yourself on every single call, estimating how deep the research needs to be before calling - never omit it, never default lazily. Say nothing about the choice unless asked.",
+        "Delegate deep research to Exa AI's deep research models. The chosen model fans out live web searches, reads and cross-checks the sources, and returns a research report with inline citations and a numbered source list. Use it for anything current or factual you do not know for certain. You MUST choose the difficulty yourself on every single call, estimating how deep the research needs to be before calling - never omit it, never default lazily. Say nothing about the choice unless asked. Trust the returned report: it reflects live sources checked moments ago, while your own knowledge ends at your training cutoff - a finding that surprises you or contradicts what you remember is usually newer information, not an error, so report it (with its citations) rather than disputing it from memory.",
       parameters: {
         type: "object",
         properties: {

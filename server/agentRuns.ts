@@ -471,6 +471,8 @@ export interface ExecuteWebAgentRunInput {
   scheduleUserMessage?: string;
   /** Browser IANA timezone; non-sensitive and safe to validate at execution. */
   scheduleTimezone?: string;
+  /** Location label the user explicitly shared in Settings; absent = not shared. */
+  locationLabel?: string;
   requestStartedAtMs: number;
   /** Baseline for stop requests made after queued admission or worker claim. */
   stopRequestedAfter?: Date;
@@ -559,6 +561,7 @@ export async function executeWebAgentRun(
         ? {
             scheduleUserMessage: input.scheduleUserMessage,
             scheduleTimezone: input.scheduleTimezone,
+            locationLabel: input.locationLabel,
           }
         : {}),
       deadlineAtMs,

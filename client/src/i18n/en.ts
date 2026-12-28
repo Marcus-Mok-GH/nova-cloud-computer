@@ -144,6 +144,21 @@ export const en = {
   "settings.rules.save": "Save rules",
   "settings.rules.saved": "Workspace settings saved.",
 
+  // Settings: shared location (General tab)
+  "settings.location.eyebrow": "Location",
+  "settings.location.title": "Share your location with Nova",
+  "settings.location.body": "If you accept, Nova knows your city so its replies fit local context - weather, nearby places, local times. Only the place name you confirm here is saved; your exact coordinates are never stored. Turn it off any time to remove it.",
+  "settings.location.detect": "Use my current location",
+  "settings.location.detecting": "Finding you…",
+  "settings.location.label": "Your location",
+  "settings.location.placeholder": "e.g. Lisbon, Portugal",
+  "settings.location.save": "Save location",
+  "settings.location.clear": "Stop sharing",
+  "settings.location.saved": "Location saved. Nova will use it for local context.",
+  "settings.location.cleared": "Location sharing is off. Nova no longer sees your location.",
+  "settings.location.detectFailed": "Could not detect your location. Type your city and country instead.",
+  "settings.location.timezoneNote": "Nova also shows the current date and time in your timezone in every conversation.",
+
   // Settings: language picker (General tab)
   "settings.language.eyebrow": "Language",
   "settings.language.title": "App language",

@@ -39,6 +39,7 @@ import {
   getPreferredLanguageForUser,
   getWorkspaceComputer,
   getWorkspaceTimezoneForUser,
+  getWorkspaceLocationLabelForUser,
   listChatMessagesForUser,
   renameChatIfDefaultForUser,
   setWorkspaceTimezoneForUser,
@@ -253,6 +254,7 @@ import {
   formatPersonalisationForPrompt,
   formatPersonalityForPrompt,
   formatLanguageForPrompt,
+  formatCurrentTimeForPrompt,
   WORKSPACE_AGENT_PROMPT,
   agentIdentityPromptBlock,
 } from "./workspacePrompt";
@@ -833,6 +835,21 @@ ${
         // Timezone resolution must never block the run.
       }
     }
+    // The location label the user explicitly shared in Settings, for the
+    // prompt's current-time line. A live web request may carry a fresher
+    // accepted label; otherwise the saved one applies (Telegram runs have
+    // no browser to supply one). Absent means "not shared" - the prompt
+    // then carries time alone. Best-effort like the timezone above.
+    let sharedLocationLabel: string | null =
+      options.locationLabel?.trim() || null;
+    if (!sharedLocationLabel) {
+      try {
+        sharedLocationLabel =
+          (await getWorkspaceLocationLabelForUser(ownerId))?.trim() || null;
+      } catch {
+        sharedLocationLabel = null;
+      }
+    }
     const pendingScheduleClarification =
       (options.channel === "web" || options.channel === "telegram") &&
       options.scheduleUserMessage !== undefined
@@ -1106,6 +1123,13 @@ ${
             options.channel === "telegram"
               ? "Telegram - the user only sees the messages you send, not your tool activity. Telegram renders plain text only: never use markdown formatting of any kind (no headings, bold, italics, strikethrough, code blocks, tables, or [label](url) links) - write plain sentences, paste raw URLs, and use plain hyphens or numbers when a list helps"
               : "the Nova web app - the user sees your tool activity live as you work"
+          )
+          .replace(
+            "{{now}}",
+            formatCurrentTimeForPrompt({
+              timezone: effectiveScheduleTimezone,
+              locationLabel: sharedLocationLabel,
+            })
           )
           .replace(
             "{{progress_updates}}",

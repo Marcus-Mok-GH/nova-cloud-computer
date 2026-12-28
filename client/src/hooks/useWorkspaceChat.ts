@@ -29,6 +29,7 @@ import {
   type ChatFileUpload,
 } from "@/lib/fileAttachments";
 import { consumeChatAway, markChatAway } from "@/lib/awayChats";
+import { getSharedLocationLabel } from "@/lib/locationLabel";
 import { canStopChatWork, messagesIntervalMs, runStatusIntervalMs } from "@/lib/chatPolling";
 import {
   EMPTY_CHAT_LEDGER,
@@ -566,6 +567,12 @@ export function useWorkspaceChat({
           chatId: targetChatId,
           content,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+          // Only present when the user accepted location sharing in
+          // Settings; absent means "not shared" and the prompt omits it.
+          ...(() => {
+            const label = getSharedLocationLabel();
+            return label ? { locationLabel: label } : {};
+          })(),
           ...(planApprovalRevision ? { planApprovalRevision } : {}),
           ...(images.length ? { images } : {}),
           ...(files.length ? { files } : {}),

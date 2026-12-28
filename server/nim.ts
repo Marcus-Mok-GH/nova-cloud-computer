@@ -12,6 +12,7 @@
 
 import { sleep } from "@shared/timing";
 import { ENV } from "./_core/env";
+import { createSseLineFramer, sseDataPayload } from "./sse";
 
 /**
  * A deterministic configuration failure - a missing key, a missing model ID
@@ -94,6 +95,15 @@ export type NimChatOptions = {
    * and discard its work. Unbounded when omitted.
    */
   deadlineAtMs?: number;
+  /**
+   * Live streaming callbacks. When either is set the request asks the
+   * endpoint for SSE deltas and forwards reasoning/content chunks as they
+   * arrive, so callers can show a specialist thinking in real time. An
+   * endpoint that ignores `stream: true` still resolves through the
+   * buffered body, with its reasoning/content delivered once at the end.
+   */
+  onReasoning?: (chunk: string) => void;
+  onChunk?: (chunk: string) => void;
 };
 
 export type NimAgentToolCall = {
@@ -253,11 +263,16 @@ async function postNimChat(
     apiUrl?: string;
     apiKey?: string;
     deadlineAtMs?: number;
+    onReasoning?: (chunk: string) => void;
+    onChunk?: (chunk: string) => void;
   } = {}
-): Promise<{ message?: { content?: unknown; tool_calls?: unknown } }> {
+): Promise<{
+  message?: { content?: unknown; tool_calls?: unknown; reasoning_content?: unknown };
+}> {
   const target = resolveNimTarget(options);
   const endpoint = nimChatEndpoint(target);
   const { deadlineAtMs } = options;
+  const streaming = Boolean(options.onReasoning || options.onChunk);
   // Rate limits and pool overloads are routine on the shared NIM fleet;
   // a specialist that exits on the first 429 fails otherwise-completable
   // tasks. Retry transient failures with backoff, and give a request that
@@ -304,6 +319,7 @@ async function postNimChat(
           temperature: 0.2,
           ...nimReasoningParamsForModel(target.model),
           ...body,
+          ...(streaming ? { stream: true } : {}),
         }),
         // An unbounded attempt (no caller timeout, no deadline) runs without
         // an abort timer: AbortSignal.timeout only accepts finite delays.
@@ -327,6 +343,70 @@ async function postNimChat(
       throw error;
     }
     if (response.ok) {
+      if (streaming) {
+        // A stream that breaks mid-answer keeps whatever it already
+        // delivered: reasoning that was fully received still returns as a
+        // reply, and a partial analysis that the retry cannot resume is
+        // handed back instead of being thrown away as an empty attempt.
+        let streamed: { text: string; reasoning: string };
+        let streamError: unknown;
+        try {
+          streamed = await readNimStreamedChat(response, options);
+        } catch (error) {
+          streamError = error;
+          const partial = error as { partialText?: string; partialReasoning?: string };
+          streamed = {
+            text: partial.partialText ?? "",
+            reasoning: partial.partialReasoning ?? "",
+          };
+        }
+        if (streamError !== undefined) {
+          // Anything already delivered is kept as the reply, exactly as a
+          // cleanly finished stream would be: a retry cannot resume a
+          // broken stream, and re-running it would duplicate the deltas
+          // the live panel already showed. Only an attempt that produced
+          // nothing at all is retried (or surfaced) below.
+          if (streamed.text || streamed.reasoning) {
+            return {
+              message: {
+                content: streamed.text,
+                reasoning_content: streamed.reasoning || undefined,
+              },
+            };
+          }
+          if (attempt >= MAX_NIM_ATTEMPTS || retryWaitTotalMs >= MAX_RETRY_WAIT_MS) {
+            throw streamError;
+          }
+          const wait = RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
+          if (!canRetryAfter(wait)) {
+            throw streamError;
+          }
+          retryWaitTotalMs += wait;
+          await sleep(wait);
+          continue;
+        }
+        // A streamed attempt that produced nothing (empty completion, a
+        // dropped stream) is retried like any transient failure while the
+        // attempt budget lasts, instead of failing the specialist outright.
+        if (streamed.text || streamed.reasoning) {
+          return {
+            message: {
+              content: streamed.text,
+              reasoning_content: streamed.reasoning || undefined,
+            },
+          };
+        }
+        if (attempt >= MAX_NIM_ATTEMPTS || retryWaitTotalMs >= MAX_RETRY_WAIT_MS) {
+          return { message: { content: streamed.text } };
+        }
+        const wait = RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
+        if (!canRetryAfter(wait)) {
+          return { message: { content: streamed.text } };
+        }
+        retryWaitTotalMs += wait;
+        await sleep(wait);
+        continue;
+      }
       const payload = (await response.json().catch(() => null)) as {
         choices?: { message?: { content?: unknown; tool_calls?: unknown; reasoning_content?: unknown } }[];
       } | null;
@@ -377,6 +457,108 @@ function extractReasoning(message: {
     : "";
 }
 
+/** One streamed reasoning/content delta, as an OpenAI-compatible chunk. */
+function streamDeltaText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    return value
+      .map(part =>
+        part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string"
+          ? (part as { text: string }).text
+          : ""
+      )
+      .join("");
+  }
+  return "";
+}
+
+/**
+ * Reads one streamed (SSE) plain-chat completion, forwarding reasoning and
+ * content deltas to the caller's live callbacks as they arrive. Falls back
+ * to the buffered JSON body when the endpoint ignores `stream: true` and
+ * answers with a plain completion, delivering its reasoning/content once.
+ */
+async function readNimStreamedChat(
+  response: Response,
+  options: {
+    onReasoning?: (chunk: string) => void;
+    onChunk?: (chunk: string) => void;
+  }
+): Promise<{ text: string; reasoning: string }> {
+  const isEventStream =
+    response.body !== null &&
+    (response.headers.get("content-type") ?? "").includes("text/event-stream");
+  if (!isEventStream) {
+    const payload = (await response.json().catch(() => null)) as {
+      choices?: { message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown } }[];
+    } | null;
+    const message = payload?.choices?.[0]?.message ?? {};
+    const text = extractText(message.content);
+    const reasoning =
+      streamDeltaText(message.reasoning_content) ||
+      streamDeltaText(message.reasoning);
+    if (reasoning) options.onReasoning?.(reasoning);
+    if (text) options.onChunk?.(text);
+    return { text, reasoning };
+  }
+  let text = "";
+  let reasoning = "";
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const handleLine = (line: string) => {
+    const data = sseDataPayload(line);
+    if (data === null || data === "[DONE]") return;
+    try {
+      const event = JSON.parse(data) as {
+        choices?: Array<{
+          delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown };
+        }>;
+      };
+      const delta = event.choices?.[0]?.delta;
+      if (!delta) return;
+      const reasoningChunk =
+        streamDeltaText(delta.reasoning_content) ||
+        streamDeltaText(delta.reasoning);
+      if (reasoningChunk) {
+        reasoning += reasoningChunk;
+        options.onReasoning?.(reasoningChunk);
+      }
+      const contentChunk = streamDeltaText(delta.content);
+      if (contentChunk) {
+        text += contentChunk;
+        options.onChunk?.(contentChunk);
+      }
+    } catch {
+      // A malformed fragment never kills the specialist: skip the line.
+    }
+  };
+  const framer = createSseLineFramer(handleLine, {
+    maxLineLength: 1_048_576,
+    lineLengthError: () =>
+      new Error("The coding specialist stream exceeded the maximum SSE line length."),
+  });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      framer.push(decoder.decode(value, { stream: true }));
+    }
+  } catch (error) {
+    // A stream that breaks mid-answer still carries whatever it already
+    // delivered. Attach the partial text so the caller can retry from it
+    // (or return it) instead of discarding a half-finished analysis.
+    const partial = error instanceof Error ? error : new Error(String(error));
+    (partial as Error & { partialText?: string; partialReasoning?: string }).partialText = text;
+    (partial as Error & { partialText?: string; partialReasoning?: string }).partialReasoning = reasoning;
+    throw partial;
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  const trailing = framer.pending();
+  if (trailing) handleLine(trailing);
+  return { text, reasoning };
+}
+
 /**
  * Runs one NVIDIA NIM chat completion to completion and returns the model's
  * text. Rejects when the key is missing, the request fails, or the model
@@ -398,6 +580,8 @@ export async function runNimChat(options: NimChatOptions): Promise<string> {
         apiUrl: options.apiUrl,
         apiKey: options.apiKey,
         deadlineAtMs: options.deadlineAtMs,
+        onReasoning: options.onReasoning,
+        onChunk: options.onChunk,
       }
     );
     const text = extractText(message.message?.content);

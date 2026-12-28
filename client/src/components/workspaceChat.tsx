@@ -48,7 +48,6 @@ import {
 import type { ChatComposerAttachment } from "@/lib/fileAttachments";
 import {
   formatMessageTime,
-  toolActivityActor,
 } from "@/lib/chatMessages";
 import type {
   TurnRenderItem,
@@ -56,7 +55,6 @@ import type {
   MessageCitation,
 } from "@/lib/chatMessages";
 import { citationHost } from "@shared/citations";
-import { ownerAccentVar, useInOwnerBlock } from "@/lib/ownerBlock";
 
 /**
  * One message's actions - copy, read aloud, regenerate - revealed when the
@@ -109,34 +107,6 @@ export function TurnTimestamp({
         {time}
       </span>
     </div>
-  );
-}
-
-/**
- * Names who made a tool call. Nova's own calls are the thread's default
- * voice and render nothing; every sub-agent is named in place, so an
- * editor's "Write File" cannot be mistaken for Nova's own step. Exact steps
- * the server tagged carry their actor's label; ownerless legacy rows fall
- * back to their tool name, which is how those rows were emitted.
- */
-export function ToolOwnerBadge({ activity }: { activity: ToolActivity }) {
-  const actor = toolActivityActor(activity);
-  const inOwnerBlock = useInOwnerBlock();
-  if (actor.owner === "nova" || inOwnerBlock) return null;
-  const accent = ownerAccentVar(actor.owner);
-  return (
-    <span
-      data-testid="tool-owner-badge"
-      title={actor.description}
-      className="shrink-0 rounded-full border px-1.5 py-px text-[9.5px] font-bold tracking-wide"
-      style={{
-        color: accent,
-        borderColor: `color-mix(in oklch, ${accent} 35%, transparent)`,
-        background: `color-mix(in oklch, ${accent} 12%, transparent)`,
-      }}
-    >
-      {actor.label}
-    </span>
   );
 }
 

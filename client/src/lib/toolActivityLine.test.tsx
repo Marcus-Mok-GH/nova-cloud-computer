@@ -20,6 +20,7 @@ import {
   ToolActivityLine,
   ToolActivityPanel,
   ToolRunGroup,
+  VmTaskToolActivity,
   isPanelToolActivity,
   toolChipContainerClass,
   toolLineText,
@@ -108,7 +109,8 @@ describe("toolLineText", () => {
     ).toBe("Send Telegram Message: hello world");
     expect(
       toolLineText(activity("run_vm_task", '{"task":"install deps"}'))
-    ).toBe("Run VM Task: install deps");
+    ).toBe("Subagent: install deps");
+    expect(toolLineText(activity("run_vm_task", "{}"))).toBe("Subagent");
   });
 
   it("formats editor one-liners with the task, including legacy code_task rows", () => {
@@ -408,7 +410,11 @@ describe("ResearchToolActivity", () => {
         activity: research("running"),
       })
     );
-    expect(html).toContain("Exa deep research is starting its web searches…");
+    expect(html).toContain("Surfing the web, far and wide...");
+    // The brief shows the topic Nova handed over, as plain text.
+    expect(html).toContain('data-testid="delegation-brief"');
+    expect(html).not.toContain("Nova asked");
+    expect(html).toContain("python versions");
   });
 });
 
@@ -451,15 +457,32 @@ describe("ThinkerToolActivity", () => {
     expect(html).toContain("reasoning through the question");
   });
 
-  it("shows the full question and context in the panel header", () => {
+  it("streams the thinker's live reasoning and output text while it runs", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ThinkerToolActivity, {
+        activity: thinker(
+          "running",
+          "Weighing the cache options…\n\nYes - add a short TTL."
+        ),
+      })
+    );
+    expect(html).toContain('data-testid="thinker-live-stream"');
+    expect(html).toContain("Weighing the cache options…");
+    expect(html).toContain("Yes - add a short TTL.");
+    // The question still heads the panel above the live text.
+    expect(html).toContain("Should we add a cache?");
+  });
+
+  it("shows the brief and context as plain text in the panel", () => {
     const html = renderToStaticMarkup(
       React.createElement(ThinkerToolActivity, {
         activity: thinker("running"),
       })
     );
-    expect(html).toContain("Question");
+    // The brief owns the question now, with no label above it.
+    expect(html).not.toContain("Nova asked");
     expect(html).toContain("Should we add a cache?");
-    expect(html).toContain("Context");
+    expect(html).not.toContain("Context Nova supplied");
     expect(html).toContain("500 rps");
     // A short context needs no expand toggle.
     expect(html).not.toContain("Show more");
@@ -477,15 +500,16 @@ describe("ThinkerToolActivity", () => {
     expect(html).toContain('aria-expanded="false"');
   });
 
-  it("omits the context block when only the question was provided", () => {
+  it("omits the context strip when no context was supplied", () => {
     const html = renderToStaticMarkup(
       React.createElement(ThinkerPromptHeader, {
         question: "Is this plan sound?",
         context: "",
       })
     );
-    expect(html).toContain("Is this plan sound?");
-    expect(html).not.toContain("Context");
+    // The question lives in the brief, not this strip.
+    expect(html).not.toContain("Is this plan sound?");
+    expect(html).not.toContain("Context Nova supplied");
   });
 
   it("renders no header at all when neither the question nor the context survived", () => {
@@ -616,7 +640,7 @@ describe("CodeTaskToolActivity", () => {
       })
     );
     expect(html).toContain("code-task-detail-panel"); // open by default
-    expect(html).toContain("Specialist");
+    expect(html).not.toContain("What Editor returned");
     expect(html).toContain("Editor: write a traffic-jam game in HTML");
     expect(html).toContain('aria-expanded="true"');
   });
@@ -632,6 +656,115 @@ describe("CodeTaskToolActivity", () => {
     );
     expect(html).toContain("code-task-detail-panel"); // open by default
     expect(html).toContain("NIM is down.");
+  });
+
+  const editorStep = (
+    id: string,
+    name: string,
+    args: string,
+    state: ToolActivity["state"] = "completed"
+  ): ToolActivity => ({
+    id,
+    name,
+    state,
+    args: { arguments: args },
+    owner: "coding-specialist",
+  });
+
+  it("lists the tool calls the editor made above its result", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CodeTaskToolActivity, {
+        activity: codeTask(
+          "completed",
+          "<!DOCTYPE html>\n<html><body>game</body></html>"
+        ),
+        editorSteps: [
+          editorStep("es1", "list_files", "{}"),
+          editorStep("es2", "write_file", '{"path":"index.html"}'),
+          editorStep("es3", "run_command", '{"command":"npm test"}'),
+        ],
+      })
+    );
+    expect(html).toContain('data-testid="editor-steps"');
+    expect(html).toContain("List Files");
+    expect(html).toContain("Write File index.html");
+    expect(html).toContain("Run Command: npm test");
+    // The steps sit above the returned code, inside the same panel. (The
+    // header line also carries the task text, so compare within the panel.)
+    const panel = html.slice(html.indexOf("code-task-detail-panel"));
+    expect(panel.indexOf("Write File index.html")).toBeLessThan(
+      panel.indexOf("&lt;body&gt;game&lt;/body&gt;")
+    );
+  });
+
+  it("shows the steps gathered so far while the editor still runs", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CodeTaskToolActivity, {
+        activity: codeTask(
+          "running",
+          "The editor is working on your task - 30s elapsed…"
+        ),
+        editorSteps: [
+          editorStep("es1", "write_file", '{"path":"index.html"}'),
+          editorStep(
+            "es2",
+            "run_command",
+            '{"command":"npm test"}',
+            "running"
+          ),
+        ],
+      })
+    );
+    expect(html).toContain('data-testid="editor-steps"');
+    expect(html).toContain("Write File index.html");
+    expect(html).toContain("Run Command: npm test");
+    expect(html).toContain("30s elapsed");
+  });
+
+  it("gathers the editor's following steps into its panel in a run", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ToolRunGroup, {
+        activities: [
+          codeTask("completed", "console.log(1)"),
+          editorStep("es1", "list_files", "{}"),
+          editorStep("es2", "write_file", '{"path":"index.html"}'),
+          editorStep("es3", "run_command", '{"command":"npm test"}'),
+          activity("read_file", '{"file":"b.txt"}', "completed"),
+        ],
+      })
+    );
+    // Nova's own step after the delegation stays a plain row.
+    expect(html).toContain("Read File b.txt");
+    // The editor's calls render once, inside its panel.
+    expect(html).toContain('data-testid="editor-steps"');
+    expect(html).toContain("Write File index.html");
+    expect(html).toContain("Run Command: npm test");
+    expect(html).toContain("console.log(1)");
+    expect(html).not.toContain('data-testid="owner-block"');
+    expect(html).not.toContain('data-testid="tool-owner-badge"');
+  });
+
+  it("keeps a failed editor step inside its panel instead of pinning it separately", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ToolRunGroup, {
+        activities: [
+          activity("read_file", '{"file":"notes.txt"}', "completed"),
+          codeTask("completed", "<html>game</html>"),
+          editorStep("es1", "list_files", "{}"),
+          editorStep("es2", "write_file", '{"path":"index.html"}'),
+          editorStep("es3", "run_command", '{"command":"npm test"}', "failed"),
+        ],
+      })
+    );
+    // The failed step belongs to the Editor delegation, so the run does not
+    // split it out into its own "Didn't work" section.
+    expect(html).not.toContain("Didn’t work");
+    expect(html).toContain('data-testid="editor-steps"');
+    expect(html).toContain("Run Command: npm test");
+    expect(html).toContain("&lt;html&gt;game&lt;/html&gt;");
+    // The failed step renders exactly once, inside the panel. (Count the
+    // visible label spans, not the title attributes that repeat the text.)
+    expect(html.split(">Run Command: npm test<").length - 1).toBe(1);
   });
 
   it("survives malformed arguments without crashing", () => {
@@ -900,7 +1033,7 @@ describe("sub-agent progress log streaming", () => {
       args: { arguments: '{"topic":"GLM pool congestion"}' },
       detail: "Writing the report...",
       progressLog: [
-        "Deep research is starting its web searches...",
+        "Surfing the web, far and wide...",
         'Searched the live web - found 3 new sources (e.g. "GLM status")',
         "Evidence gathered from 3 sources - writing the report...",
       ],
@@ -908,7 +1041,7 @@ describe("sub-agent progress log streaming", () => {
     const html = renderToStaticMarkup(
       <ResearchToolActivity activity={running} />
     );
-    expect(html).toContain("Deep research is starting its web searches...");
+    expect(html).toContain("Surfing the web, far and wide...");
     expect(html).toContain("found 3 new sources");
     expect(html).toContain("Evidence gathered from 3 sources");
   });
@@ -919,12 +1052,12 @@ describe("sub-agent progress log streaming", () => {
       name: "research_web",
       state: "running",
       args: { arguments: '{"topic":"q"}' },
-      detail: "Exa deep research is starting its web searches...",
+      detail: "Surfing the web, far and wide...",
     };
     const html = renderToStaticMarkup(
       <ResearchToolActivity activity={running} />
     );
-    expect(html).toContain("Exa deep research is starting its web searches...");
+    expect(html).toContain("Surfing the web, far and wide...");
   });
 });
 
@@ -1193,23 +1326,25 @@ describe("generate_image activity", () => {
   });
 });
 
-describe("OwnerBlock state", () => {
+describe("sub-agent steps render as plain rows", () => {
   const specialist = (state: ToolActivity["state"]): ToolActivity => ({
     ...activity("write_file", '{"path":"src/a.js","content":"x"}', state),
     owner: "coding-specialist",
   });
 
-  it("names the specialist and says whether it is still working", () => {
+  it("shows no badge, block or label around a specialist's steps", () => {
     const working = renderToStaticMarkup(
       React.createElement(LiveActivityCard, {
         activities: [specialist("running")],
         working: true,
       })
     );
-    expect(working).toContain("Coding specialist");
-    expect(working).toContain("· working");
-    expect(working).toContain('data-working="true"');
-    expect(working).toContain('data-testid="owner-block-state"');
+    // Just the step's own line, like any of Nova's steps.
+    expect(working).toContain("Write File src/a.js");
+    expect(working).not.toContain('data-testid="owner-block"');
+    expect(working).not.toContain('data-testid="tool-owner-badge"');
+    expect(working).not.toContain("Coding specialist");
+    expect(working).not.toContain("is working on it");
 
     const settled = renderToStaticMarkup(
       React.createElement(LiveActivityCard, {
@@ -1217,17 +1352,126 @@ describe("OwnerBlock state", () => {
         working: false,
       })
     );
-    expect(settled).toContain("· done");
-    expect(settled).toContain('data-working="false"');
+    expect(settled).toContain("Write File src/a.js");
+    expect(settled).not.toContain('data-testid="owner-block"');
+    expect(settled).not.toContain('data-testid="tool-owner-badge"');
   });
 
-  it("reads as working while any step of the delegated stretch runs", () => {
+  it("renders a mixed stretch in order without grouping", () => {
     const html = renderToStaticMarkup(
       React.createElement(ToolRunGroup, {
-        activities: [specialist("completed"), specialist("running")],
+        activities: [
+          activity("read_file", '{"file":"a.txt"}', "completed"),
+          specialist("completed"),
+          specialist("running"),
+        ],
       })
     );
-    expect(html).toContain('data-working="true"');
-    expect(html).toContain("· working");
+    expect(html).toContain("Read File a.txt");
+    expect(html).toContain("Write File src/a.js");
+    expect(html).not.toContain('data-testid="owner-block"');
+    expect(html).not.toContain('data-testid="tool-owner-badge"');
+  });
+
+  it("labels the background preparer as a sub-agent, not Nova", () => {
+    expect(toolLineText(activity("preparing_next_turn", "{}"))).toBe(
+      "Preparer (sub-agent): Refresh Workspace Instructions"
+    );
+  });
+});
+
+describe("delegation panels", () => {
+  const vmTask = (
+    state: ToolActivity["state"],
+    detail?: string
+  ): ToolActivity => ({
+    id: "vm1",
+    name: "run_vm_task",
+    state,
+    args: { arguments: '{"task":"install the dependencies and run the build"}' },
+    detail,
+  });
+
+  it("renders run_vm_task as a panel with a plain brief", () => {
+    expect(isPanelToolActivity("run_vm_task")).toBe(true);
+    const html = renderToStaticMarkup(
+      React.createElement(VmTaskToolActivity, {
+        activity: vmTask("running"),
+      })
+    );
+    expect(html).toContain('data-testid="vm-task-tool-activity"');
+    expect(html).toContain("vm-task-detail-panel");
+    expect(html).toContain('data-testid="delegation-brief"');
+    expect(html).not.toContain("Nova asked");
+    expect(html).not.toContain("Sandbox");
+    expect(html).toContain("install the dependencies and run the build");
+    expect(html).toContain("The sandbox sub-agent is starting the task…");
+    expect(html).not.toContain('data-testid="tool-owner-badge"');
+  });
+
+  it("shows the result with no label once it settles", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(VmTaskToolActivity, {
+        activity: vmTask("completed", "Dependencies installed; build passed."),
+      })
+    );
+    expect(html).not.toContain("What Sandbox reported");
+    expect(html).toContain("Dependencies installed; build passed.");
+    expect(html).toContain('aria-expanded="true"');
+  });
+
+  it("shows the failure reason when Sandbox fails", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(VmTaskToolActivity, {
+        activity: vmTask("failed", "The sandbox VM did not start."),
+      })
+    );
+    expect(html).toContain("The sandbox VM did not start.");
+  });
+
+  it("renders every specialist's panel with just its brief as plain text", () => {
+    const cases: Array<[ToolActivity, string]> = [
+      [
+        activity(
+          "editor",
+          '{"task":"write a debounce helper"}',
+          "completed"
+        ),
+        "write a debounce helper",
+      ],
+      [
+        activity(
+          "research_web",
+          '{"topic":"solid-state batteries"}',
+          "completed"
+        ),
+        "solid-state batteries",
+      ],
+      [
+        activity(
+          "thinker",
+          '{"question":"should we add a cache?"}',
+          "completed"
+        ),
+        "should we add a cache?",
+      ],
+      [
+        activity(
+          "run_vm_task",
+          '{"task":"install the dependencies"}',
+          "completed"
+        ),
+        "install the dependencies",
+      ],
+    ];
+    for (const [item, brief] of cases) {
+      const html = renderToStaticMarkup(
+        React.createElement(ToolActivityPanel, { activity: item })
+      );
+      expect(html).toContain('data-testid="delegation-brief"');
+      expect(html).toContain(brief);
+      expect(html).not.toContain("Nova asked");
+      expect(html).not.toContain('data-testid="tool-owner-badge"');
+    }
   });
 });

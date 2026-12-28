@@ -35,6 +35,14 @@ export type ThinkerResult = {
   model: string;
 };
 
+/** Live streaming callbacks while the thinker works. */
+export type ThinkerStreamCallbacks = {
+  /** Private reasoning deltas (reasoning_content), as they arrive. */
+  onReasoning?: (chunk: string) => void;
+  /** Analysis content deltas, as they arrive. */
+  onChunk?: (chunk: string) => void;
+};
+
 /**
  * Delegates one hard reasoning task to the thinker and returns its complete
  * analysis.
@@ -42,12 +50,15 @@ export type ThinkerResult = {
  *   completely, including what a good answer needs to resolve.
  * @param context Optional supporting material - the code, data, constraints,
  *   prior reasoning or conversation state the question depends on.
+ * @param stream Live callbacks forwarding reasoning/content deltas as the
+ *   model produces them, so the caller can show the thinker thinking.
  * Rejects when the task is empty or the thinker's provider is not configured
  * (the operator must set COARENA_API_KEY or the explicit THINKER_* overrides).
  */
 export async function runThinkerTask(
   question: string,
-  context?: string
+  context?: string,
+  stream?: ThinkerStreamCallbacks
 ): Promise<ThinkerResult> {
   const trimmed = question.trim();
   if (!trimmed) throw new Error("A thinking task is required.");
@@ -66,6 +77,8 @@ export async function runThinkerTask(
     model: ENV.thinkerModel,
     apiUrl: ENV.thinkerApiUrl,
     apiKey: ENV.thinkerApiKey,
+    onReasoning: stream?.onReasoning,
+    onChunk: stream?.onChunk,
   });
   return { analysis: analysis.trim(), model: ENV.thinkerModel };
 }

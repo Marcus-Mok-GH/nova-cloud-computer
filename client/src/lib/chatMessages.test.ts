@@ -409,6 +409,33 @@ describe("mergeToolActivity", () => {
     expect(done.state).toBe("completed");
     expect(done.progressLog).toBeUndefined();
   });
+
+  it("overwrites a running thinker's accumulated live text instead of logging deltas", async () => {
+    const { mergeToolActivity } = await import("./chatMessages");
+    const thinker: ToolActivity = {
+      id: "th1",
+      name: "thinker",
+      state: "running",
+      args: {},
+    };
+    const step1 = mergeToolActivity(thinker, {
+      ...thinker,
+      detail: "The thinker sub-agent is reasoning through the question…",
+    });
+    const step2 = mergeToolActivity(step1, {
+      ...thinker,
+      detail: "First thoughts…",
+    });
+    const step3 = mergeToolActivity(step2, {
+      ...thinker,
+      detail: "First thoughts… then the analysis.",
+    });
+    expect(step1.progressLog).toBeUndefined();
+    expect(step2.detail).toBe("First thoughts…");
+    expect(step2.progressLog).toBeUndefined();
+    expect(step3.detail).toBe("First thoughts… then the analysis.");
+    expect(step3.progressLog).toBeUndefined();
+  });
 });
 
 describe("appendLiveTextDelta", () => {
@@ -688,6 +715,82 @@ describe("buildTurnItems", () => {
     expect(runs[0]).toMatchObject({
       live: false,
       activities: [expect.objectContaining({ state: "completed" })],
+    });
+  });
+
+  it("keeps the live thinker stream ahead of a slower running ledger row", () => {
+    // The thinker publishes accumulated text on a fast beat; a poll can
+    // deliver an older running row whose shorter detail would roll the
+    // panel back if it won.
+    const ledgerRow: PersistedChatMessage = {
+      id: 2,
+      role: "assistant",
+      content: `${TOOL_ACTIVITY_MESSAGE_PREFIX}${JSON.stringify({
+        id: "thinker-1",
+        name: "thinker",
+        state: "running",
+        args: {},
+        detail: "First thoughts…",
+      })}`,
+    };
+    const items = buildTurnItems({
+      messages: [userRow, ledgerRow],
+      liveEvents: upsertLiveToolEvent([], {
+        id: "thinker-1",
+        name: "thinker",
+        state: "running",
+        args: {},
+        detail: "First thoughts… then the analysis.",
+      }),
+      pendingUserContent: "Tidy my files",
+      userCommitted: true,
+    });
+    const runs = items.filter(item => item.kind === "toolRun");
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      live: false,
+      activities: [
+        expect.objectContaining({
+          detail: "First thoughts… then the analysis.",
+        }),
+      ],
+    });
+  });
+
+  it("prefers the settled thinker ledger row over a stale live copy", () => {
+    const ledgerRow: PersistedChatMessage = {
+      id: 2,
+      role: "assistant",
+      content: `${TOOL_ACTIVITY_MESSAGE_PREFIX}${JSON.stringify({
+        id: "thinker-1",
+        name: "thinker",
+        state: "completed",
+        args: {},
+        detail: "The complete analysis, settled.",
+      })}`,
+    };
+    const items = buildTurnItems({
+      messages: [userRow, ledgerRow],
+      liveEvents: upsertLiveToolEvent([], {
+        id: "thinker-1",
+        name: "thinker",
+        state: "running",
+        args: {},
+        detail: "The complete analysis, settled, plus stale live text",
+      }),
+      pendingUserContent: "Tidy my files",
+      userCommitted: true,
+    });
+    const runs = items.filter(item => item.kind === "toolRun");
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      live: false,
+      activities: [
+        expect.objectContaining({
+          state: "completed",
+          detail: "The complete analysis, settled.",
+        }),
+      ],
     });
   });
 

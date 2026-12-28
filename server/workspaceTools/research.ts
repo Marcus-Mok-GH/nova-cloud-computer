@@ -25,7 +25,7 @@ export async function toolResearchWeb(ctx: ToolCtx): Promise<ToolExecution> {
       `Deep research is still working - ${elapsed}s elapsed…`,
   });
   const note = nudge.note;
-  note(`Deep research is starting its web searches…`);
+  note(`Surfing the web, far and wide...`);
   try {
     const research = await runResearch(topic, difficulty, instructions, note);
     const sourcesBlock = research.sources.length

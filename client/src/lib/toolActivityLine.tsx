@@ -6,9 +6,6 @@ import {
   XCircle,
 } from "lucide-react";
 import type { ToolActivity } from "@/lib/chatMessages";
-import { toolActivityActor } from "@/lib/chatMessages";
-import { OwnerBlock } from "@/lib/ownerBlock";
-import { ToolOwnerBadge } from "@/components/workspaceChat";
 import { MarkdownText } from "@/lib/markdown";
 import { WorkingAnimation } from "@/components/WorkingAnimation";
 import { pluralize } from "@shared/text";
@@ -113,6 +110,60 @@ function PanelLabel({
     >
       {children}
     </p>
+  );
+}
+
+/**
+ * The brief Nova handed the sub-agent: the task for the Editor and the
+ * Sandbox, the topic for Research, the question for the Thinker.
+ */
+function delegationBrief(activity: ToolActivity): string {
+  const args = parseToolArgs(activity);
+  switch (activity.name) {
+    case "research_web":
+      return trimmedArg(args, "topic");
+    case "thinker":
+      return trimmedArg(args, "question");
+    default:
+      return trimmedArg(args, "task");
+  }
+}
+
+/**
+ * The brief at the top of a delegation panel, as plain text: what Nova
+ * handed the sub-agent. The panel's one-line header already says who it
+ * went to and shows the brief truncated, so the panel simply shows it in
+ * full - no label, no heading. A long brief clamps to a few lines with a
+ * Show more toggle, so a wall of task text never buries the work below it.
+ */
+function DelegationBrief({ activity }: { activity: ToolActivity }) {
+  const [expanded, setExpanded] = useState(false);
+  const brief = delegationBrief(activity);
+  if (!brief) return null;
+  const longBrief = brief.length > 220;
+  return (
+    <div className="shrink-0 px-3.5 pt-2.5" data-testid="delegation-brief">
+      <p
+        className={`break-words whitespace-pre-wrap text-sm leading-6 text-muted-foreground ${
+          longBrief && !expanded ? "line-clamp-3" : ""
+        }`}
+      >
+        {brief}
+      </p>
+      {longBrief ? (
+        <button
+          type="button"
+          onClick={() => setExpanded(previous => !previous)}
+          aria-expanded={expanded}
+          className="mt-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground transition-opacity hover:opacity-80"
+        >
+          {expanded ? "Show less" : "Show more"}
+          <ChevronDown
+            className={`size-3 transition-transform ${expanded ? "rotate-180" : ""}`}
+          />
+        </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -318,54 +369,92 @@ function PlainToolActivity({ activity }: { activity: ToolActivity }) {
   );
 }
 
-/** One row of a tool run: a panel for the specialists, a one-liner otherwise. */
-function ActivityRow({ activity }: { activity: ToolActivity }) {
+/**
+ * One row of a tool run: a panel for the specialists, a one-liner otherwise.
+ * An Editor row carries the tool calls the Editor made while it worked, so
+ * they render inside its panel instead of as loose rows after it.
+ */
+function ActivityRow({
+  activity,
+  editorSteps,
+}: {
+  activity: ToolActivity;
+  editorSteps?: ToolActivity[];
+}) {
   return isPanelToolActivity(activity.name) ? (
-    <ToolActivityPanel activity={activity} />
+    <ToolActivityPanel activity={activity} editorSteps={editorSteps} />
   ) : (
     <PlainToolActivity activity={activity} />
   );
 }
 
-/** Group a run's steps by the actor who made them, keeping the run's order. */
-function groupByConsecutiveOwner(activities: ToolActivity[]) {
-  const groups: { owner: string; items: ToolActivity[] }[] = [];
-  for (const activity of activities) {
-    const owner = toolActivityActor(activity).owner;
-    const last = groups[groups.length - 1];
-    if (last && last.owner === owner) last.items.push(activity);
-    else groups.push({ owner, items: [activity] });
+/**
+ * Whether an activity is an Editor delegation (legacy rows use code_task).
+ */
+function isEditorActivity(activity: ToolActivity): boolean {
+  return activity.name === "editor" || activity.name === "code_task";
+}
+
+/** One display unit: a step on its own, or an Editor delegation plus the
+ * tool calls the Editor made while it worked. */
+type ActivityGroup = {
+  activity: ToolActivity;
+  editorSteps: ToolActivity[];
+};
+
+/**
+ * Folds a flat activity list into display units. The Editor is the one
+ * specialist that calls tools itself, so the steps it made right after its
+ * delegation row belong to that row - brief, steps, then result in one
+ * place - instead of trailing after it as loose rows. Grouping first, and
+ * slicing/filtering by group afterwards, keeps an Editor and its steps
+ * together when a run shows only recent steps or pins its failures.
+ */
+function groupActivities(activities: ToolActivity[]): ActivityGroup[] {
+  const groups: ActivityGroup[] = [];
+  for (let index = 0; index < activities.length; index += 1) {
+    const activity = activities[index];
+    if (isEditorActivity(activity)) {
+      const editorSteps: ToolActivity[] = [];
+      while (
+        index + 1 < activities.length &&
+        activities[index + 1].owner === "coding-specialist"
+      ) {
+        index += 1;
+        editorSteps.push(activities[index]);
+      }
+      groups.push({ activity, editorSteps });
+    } else {
+      groups.push({ activity, editorSteps: [] });
+    }
   }
   return groups;
 }
 
-/**
- * Renders a run's steps, but any stretch made by a sub-agent is wrapped in
- * its color-coded owner block while Nova's own steps stay plain rows. This is
- * the "who is calling the tool" signal: Nova's work is the quiet default, and
- * a specialist's work is a labeled, tinted block set in from the margin.
- */
-function OwnerGroupedRows({ activities }: { activities: ToolActivity[] }) {
-  const groups = groupByConsecutiveOwner(activities);
+/** Renders display units as rows: an Editor unit carries its steps. */
+function GroupedRows({ groups }: { groups: ActivityGroup[] }) {
   return (
     <>
-      {groups.map((group, index) =>
-        group.owner === "nova" ? (
-          <React.Fragment key={`nova-${index}`}>
-            {group.items.map((activity) => (
-              <ActivityRow key={activity.id} activity={activity} />
-            ))}
-          </React.Fragment>
-        ) : (
-          <OwnerBlock key={group.owner} activities={group.items}>
-            {group.items.map((activity) => (
-              <ActivityRow key={activity.id} activity={activity} />
-            ))}
-          </OwnerBlock>
-        ),
-      )}
+      {groups.map(group => (
+        <ActivityRow
+          key={group.activity.id}
+          activity={group.activity}
+          editorSteps={
+            isEditorActivity(group.activity) ? group.editorSteps : undefined
+          }
+        />
+      ))}
     </>
   );
+}
+
+/**
+ * Renders a run's steps as plain rows, with each Editor's own tool calls
+ * gathered into its panel. Every other step, Nova's or a specialist's,
+ * stays a plain row in order.
+ */
+function OwnerGroupedRows({ activities }: { activities: ToolActivity[] }) {
+  return <GroupedRows groups={groupActivities(activities)} />;
 }
 
 /* ------------------------------------------------------------------ *
@@ -438,7 +527,7 @@ export function toolOwnerLabel(
     case "thinker-agent":
       return "Thinker (sub-agent)";
     case "vm-agent":
-      return "Sandbox (sub-agent)";
+      return "Subagent";
     case "nova":
     case undefined:
       return null;
@@ -558,7 +647,7 @@ export function toolLineText(activity: ToolActivity): string {
     case "present_file":
       return withArg("Show File", file);
     case "run_vm_task":
-      return task ? `Run VM Task: ${brief(task)}` : "Run VM Task";
+      return task ? `Subagent: ${brief(task)}` : "Subagent";
     case "research_web":
       return topic ? `Deep Research: ${brief(topic)}` : "Deep Research";
     case "thinker": {
@@ -582,6 +671,13 @@ export function toolLineText(activity: ToolActivity): string {
     }
     case "wake_sandbox":
       return "Wake Workspace";
+    case "preparing_next_turn":
+      // The background preparer sub-agent (server/agentsInit.ts): after a
+      // turn that touched the workspace it refreshes AGENTS.md so the next
+      // session starts oriented. Named as a sub-agent here - it has no owner
+      // block (it is one activity, not a stretch of steps), so the line
+      // itself carries who ran it.
+      return "Preparer (sub-agent): Refresh Workspace Instructions";
     case "read_memory":
       return "Read Memory";
     case "search_memories":
@@ -656,7 +752,6 @@ export function ToolActivityLine({ activity }: { activity: ToolActivity }) {
       ? "text-foreground"
       : "text-muted-foreground dark:text-muted-foreground";
   const line = toolLineText(activity);
-  const ownerBadge = <ToolOwnerBadge activity={activity} />;
   return (
     <div
       data-testid="tool-activity-line"
@@ -671,7 +766,6 @@ export function ToolActivityLine({ activity }: { activity: ToolActivity }) {
             className={`size-3.5 shrink-0 ${stateClass}`}
           />
         )}
-        {ownerBadge}
         <span className="min-w-0 truncate">{line}</span>
       </span>
     </div>
@@ -881,12 +975,16 @@ export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }
 
 const PANEL_COMPONENTS: Record<
   string,
-  React.ComponentType<{ activity: ToolActivity }>
+  React.ComponentType<{
+    activity: ToolActivity;
+    editorSteps?: ToolActivity[];
+  }>
 > = {
   editor: CodeTaskToolActivity,
   code_task: CodeTaskToolActivity,
   research_web: ResearchToolActivity,
   thinker: ThinkerToolActivity,
+  run_vm_task: VmTaskToolActivity,
   thinking: ThinkingToolActivity,
   solve_equation: SolveEquationToolActivity,
   edit_file: EditFileToolActivity,
@@ -903,10 +1001,62 @@ export function isPanelToolActivity(name: string): boolean {
   return Object.hasOwn(PANEL_COMPONENTS, name);
 }
 
-/** Renders the matching panel component for a panel-style activity. */
-export function ToolActivityPanel({ activity }: { activity: ToolActivity }) {
+/**
+ * Renders the matching panel component for a panel-style activity.
+ * `editorSteps` are the tool calls the Editor made under this delegation;
+ * only the Editor panel reads them.
+ */
+export function ToolActivityPanel({
+  activity,
+  editorSteps,
+}: {
+  activity: ToolActivity;
+  editorSteps?: ToolActivity[];
+}) {
   const Panel = PANEL_COMPONENTS[activity.name] ?? ThinkingToolActivity;
-  return <Panel activity={activity} />;
+  return <Panel activity={activity} editorSteps={editorSteps} />;
+}
+
+/**
+ * run_vm_task calls get the same handoff treatment as the other
+ * specialists: Nova hands a hands-on task to the Sandbox sub-agent, whose
+ * steps stream inside the panel while it runs; once it settles the panel
+ * holds what it reported back (or why it failed). Before this panel the
+ * delegation rendered as a bare one-liner with its result buried in a
+ * generic detail expander - the only specialist with no visible handoff.
+ */
+export function VmTaskToolActivity({ activity }: { activity: ToolActivity }) {
+  const running = activity.state === "running";
+  return (
+    <CollapsibleToolPanel
+      testId="vm-task-tool-activity"
+      panelTestId="vm-task-detail-panel"
+      activity={activity}
+      panelClassName={framedPanelClass("max-h-80")}
+    >
+      <DelegationBrief activity={activity} />
+      <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-2.5">
+        {running ? (
+          <RunningProgress
+            activity={activity}
+            fallback="The sandbox sub-agent is starting the task…"
+          />
+        ) : activity.state === "failed" ? (
+          <FailedDetail
+            activity={activity}
+            fallback="The sandbox task failed."
+          />
+        ) : activity.detail ? (
+          <MarkdownDetail detail={activity.detail} fallback="Done." />
+        ) : (
+          <SummaryNote
+            activity={activity}
+            fallback="The sandbox task finished."
+          />
+        )}
+      </div>
+    </CollapsibleToolPanel>
+  );
 }
 
 /**
@@ -924,22 +1074,25 @@ export function ResearchToolActivity({ activity }: { activity: ToolActivity }) {
       activity={activity}
       panelClassName={RESEARCH_PANEL_CLASS}
     >
-      {running ? (
-        <RunningProgress
-          activity={activity}
-          fallback="Exa deep research is starting its web searches…"
-        />
-      ) : (
-        <MarkdownDetail
-          detail={activity.detail}
-          fallback={
-            activity.summary ||
-            (activity.state === "failed"
-              ? "The research failed."
-              : "The research response is no longer available.")
-          }
-        />
-      )}
+      <DelegationBrief activity={activity} />
+      <div className="px-3.5 py-2.5">
+        {running ? (
+          <RunningProgress
+            activity={activity}
+            fallback="Surfing the web, far and wide..."
+          />
+        ) : (
+          <MarkdownDetail
+            detail={activity.detail}
+            fallback={
+              activity.summary ||
+              (activity.state === "failed"
+                ? "The research failed."
+                : "The research response is no longer available.")
+            }
+          />
+        )}
+      </div>
     </CollapsibleToolPanel>
   );
 }
@@ -965,55 +1118,45 @@ export function ThinkerDetail({ activity }: { activity: ToolActivity }) {
 }
 
 /**
- * The question the main agent handed the thinker, plus the context it
- * supplied, as a header inside the panel. The question is always shown in
- * full (the one-liner header truncates it); a long context is clamped to a
- * few lines with a Show more/less toggle so it never buries the analysis.
+ * The context the main agent supplied alongside its question, as plain
+ * text inside the panel under the brief (which already shows the question
+ * in full). A long context is clamped to a few lines with a Show more/less
+ * toggle so it never buries the analysis. Kept as its own export because
+ * earlier rows and tests render it directly; the `question` prop is
+ * accepted for compatibility and ignored - the brief owns the question now.
  */
 export function ThinkerPromptHeader({
   question,
   context,
 }: {
-  question: string;
+  question?: string;
   context: string;
 }) {
+  void question;
   const [expanded, setExpanded] = useState(false);
-  if (!question && !context) return null;
+  if (!context) return null;
   const longContext = context.length > 160;
   return (
-    <div className={PANEL_HEADER_CLASS}>
-      {question ? (
-        <div>
-          <PanelLabel>Question</PanelLabel>
-          <p className="break-words whitespace-pre-wrap text-sm leading-6 text-foreground">
-            {question}
-          </p>
-        </div>
-      ) : null}
-      {context ? (
-        <div className={question ? "mt-2.5" : ""}>
-          <PanelLabel>Context</PanelLabel>
-          <p
-            className={`break-words whitespace-pre-wrap text-xs leading-5 text-muted-foreground ${
-              longContext && !expanded ? "line-clamp-3" : ""
-            }`}
-          >
-            {context}
-          </p>
-          {longContext ? (
-            <button
-              type="button"
-              onClick={() => setExpanded(previous => !previous)}
-              aria-expanded={expanded}
-              className="mt-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground transition-opacity hover:opacity-80"
-            >
-              {expanded ? "Show less" : "Show more"}
-              <ChevronDown
-                className={`size-3 transition-transform ${expanded ? "rotate-180" : ""}`}
-              />
-            </button>
-          ) : null}
-        </div>
+    <div className="shrink-0 px-3.5 pt-1.5">
+      <p
+        className={`break-words whitespace-pre-wrap text-xs leading-5 text-muted-foreground ${
+          longContext && !expanded ? "line-clamp-3" : ""
+        }`}
+      >
+        {context}
+      </p>
+      {longContext ? (
+        <button
+          type="button"
+          onClick={() => setExpanded(previous => !previous)}
+          aria-expanded={expanded}
+          className="mt-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground transition-opacity hover:opacity-80"
+        >
+          {expanded ? "Show less" : "Show more"}
+          <ChevronDown
+            className={`size-3 transition-transform ${expanded ? "rotate-180" : ""}`}
+          />
+        </button>
       ) : null}
     </div>
   );
@@ -1021,8 +1164,10 @@ export function ThinkerPromptHeader({
 
 /**
  * thinker calls get the same dropdown treatment as the other specialists:
- * while the thinker reasons, the panel streams the live progress notes; once
- * it finishes, the panel holds the complete analysis it returned - the
+ * while the thinker works, its reasoning and then its analysis stream into
+ * the panel as live text (the server publishes the accumulated text, like
+ * Nova's own thinking block), so the user can watch it think in real time;
+ * once it finishes, the panel holds the complete analysis it returned - the
  * reasoning, the trade-offs and the conclusions - rendered as Markdown. The
  * question and context it was handed sit in a header above that body. It
  * starts open while running so the process is visible.
@@ -1030,8 +1175,14 @@ export function ThinkerPromptHeader({
 export function ThinkerToolActivity({ activity }: { activity: ToolActivity }) {
   const running = activity.state === "running";
   const args = parseToolArgs(activity);
-  const question = trimmedArg(args, "question");
   const context = trimmedArg(args, "context");
+  const detailRef = useRef<HTMLDivElement>(null);
+  // Follow the live stream to its newest text while the thinker runs, the
+  // same way the thinking block does; a settled panel stays put when
+  // re-opened for reading.
+  useEffect(() => {
+    if (running) scrollPanelToBottom(detailRef.current);
+  }, [running, activity.detail]);
   return (
     <CollapsibleToolPanel
       testId="thinker-tool-activity"
@@ -1039,13 +1190,23 @@ export function ThinkerToolActivity({ activity }: { activity: ToolActivity }) {
       activity={activity}
       panelClassName={framedPanelClass("max-h-96")}
     >
-      <ThinkerPromptHeader question={question} context={context} />
-      <div className={PANEL_SCROLL_CLASS}>
+      <DelegationBrief activity={activity} />
+      <ThinkerPromptHeader context={context} />
+      <div ref={detailRef} className={PANEL_SCROLL_CLASS}>
         {running ? (
-          <RunningProgress
-            activity={activity}
-            fallback="The thinker sub-agent is reasoning through the question…"
-          />
+          activity.detail ? (
+            <div
+              data-testid="thinker-live-stream"
+              className="break-words whitespace-pre-wrap text-sm leading-6 text-foreground"
+            >
+              {activity.detail}
+            </div>
+          ) : (
+            <RunningProgress
+              activity={activity}
+              fallback="The thinker sub-agent is reasoning through the question…"
+            />
+          )
         ) : (
           <ThinkerDetail activity={activity} />
         )}
@@ -1056,17 +1217,22 @@ export function ThinkerToolActivity({ activity }: { activity: ToolActivity }) {
 
 /**
  * editor calls (persisted as code_task before the rename) get the same
- * dropdown treatment as research_web: while the editor sub-agent works, the
- * panel shows the full task it was handed plus the live progress notes; once
- * it finishes, the panel holds the complete code the editor returned (or the
- * failure reason if it went down). It starts open while running so the user
- * sees what the editor is doing.
+ * dropdown treatment as research_web, plus the Editor's own tool calls:
+ * unlike the other specialists it works by calling tools, so the panel
+ * lists each call it made - in order, as plain one-liners - between the
+ * brief and the result. While it runs, the streamed progress notes show
+ * instead; once it settles, the panel holds the steps, then the complete
+ * code it returned (or the failure reason if it went down). It starts open
+ * while running so the user sees what the editor is doing.
  */
-export function CodeTaskToolActivity({ activity }: { activity: ToolActivity }) {
+export function CodeTaskToolActivity({
+  activity,
+  editorSteps = [],
+}: {
+  activity: ToolActivity;
+  editorSteps?: ToolActivity[];
+}) {
   const running = activity.state === "running";
-  const args = parseToolArgs(activity);
-  const task = trimmedArg(args, "task");
-  const language = trimmedArg(args, "language");
   return (
     <CollapsibleToolPanel
       testId="code-task-tool-activity"
@@ -1074,30 +1240,56 @@ export function CodeTaskToolActivity({ activity }: { activity: ToolActivity }) {
       activity={activity}
       panelClassName={framedPanelClass("max-h-80")}
     >
-      {task && (
-        <div className={PANEL_HEADER_CLASS}>
-          <PanelLabel>Task{language ? ` · ${language}` : ""}</PanelLabel>
-          <p className="break-words text-sm leading-6 text-foreground">
-            {task}
-          </p>
-        </div>
-      )}
+      <DelegationBrief activity={activity} />
       <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-2.5">
         {running ? (
-          <RunningProgress
-            activity={activity}
-            fallback="The editor is reading the task…"
-          />
+          <>
+            {editorSteps.length > 0 ? (
+              <div
+                data-testid="editor-steps"
+                className="mb-2.5 flex flex-col gap-1"
+              >
+                {editorSteps.map(step => (
+                  <ToolActivityLine key={step.id} activity={step} />
+                ))}
+              </div>
+            ) : null}
+            <RunningProgress
+              activity={activity}
+              fallback="The editor is reading the task…"
+            />
+          </>
         ) : activity.state === "failed" ? (
-          <FailedDetail
-            activity={activity}
-            fallback="The editor task failed."
-          />
+          <>
+            {editorSteps.length > 0 ? (
+              <div
+                data-testid="editor-steps"
+                className="mb-2.5 flex flex-col gap-1"
+              >
+                {editorSteps.map(step => (
+                  <ToolActivityLine key={step.id} activity={step} />
+                ))}
+              </div>
+            ) : null}
+            <FailedDetail
+              activity={activity}
+              fallback="The editor task failed."
+            />
+          </>
         ) : activity.detail ? (
-          <div className="min-w-0">
-            <PanelLabel>Specialist's code</PanelLabel>
+          <>
+            {editorSteps.length > 0 ? (
+              <div
+                data-testid="editor-steps"
+                className="mb-2.5 flex flex-col gap-1"
+              >
+                {editorSteps.map(step => (
+                  <ToolActivityLine key={step.id} activity={step} />
+                ))}
+              </div>
+            ) : null}
             <MonoPre>{activity.detail}</MonoPre>
-          </div>
+          </>
         ) : (
           <SummaryNote
             activity={activity}
@@ -1337,7 +1529,7 @@ const CATEGORY_LABELS: Record<string, (count: string) => string> = {
   list_workspace: count => `${count} file listing${count === "1" ? "" : "s"}`,
   run_command: count => `${count} command${count === "1" ? "" : "s"} run`,
   run_bash: count => `${count} command${count === "1" ? "" : "s"} run`,
-  run_vm_task: count => `${count} VM task${count === "1" ? "" : "s"} run`,
+  run_vm_task: count => `${count} subagent run${count === "1" ? "" : "s"}`,
   create_folder: count => `${count} folder${count === "1" ? "" : "s"} created`,
   delete_folder: count => `${count} folder${count === "1" ? "" : "s"} deleted`,
   rename_folder: count => `${count} folder${count === "1" ? "" : "s"} renamed`,
@@ -1430,18 +1622,23 @@ const RECENT_STEPS = 5;
 function StepsDetail({ activities }: { activities: ToolActivity[] }) {
   const [showAll, setShowAll] = useState(false);
   const summary = summarizeActivities(activities);
-  const failedActivities = activities.filter(
-    activity => activity.state === "failed"
+  // Group first: an Editor delegation and the tool calls it made are one
+  // unit, so a failed step inside it must not be pinned separately from
+  // its panel, and a recent-steps slice must not cut a delegation in half.
+  // Only a group whose own activity failed is pinned: an Editor that
+  // recovered from a failed internal step (e.g. a test run) completed, so
+  // its panel stays in chronological place with the failed step inside it.
+  const groups = groupActivities(activities);
+  const failedGroups = groups.filter(
+    group => group.activity.state === "failed"
   );
-  const hiddenCount = Math.max(0, activities.length - RECENT_STEPS);
-  const recent = showAll ? activities : activities.slice(-RECENT_STEPS);
+  const failedIds = new Set(failedGroups.flatMap(group => group.activity.id));
+  const hiddenCount = Math.max(0, groups.length - RECENT_STEPS);
+  const recentGroups = showAll ? groups : groups.slice(-RECENT_STEPS);
   const recentShown =
-    showAll || failedActivities.length === 0
-      ? recent
-      : recent.filter(
-          activity =>
-            !failedActivities.some(failed => failed.id === activity.id)
-        );
+    showAll || failedGroups.length === 0
+      ? recentGroups
+      : recentGroups.filter(group => !failedIds.has(group.activity.id));
   return (
     <div className="flex w-full min-w-0 flex-col gap-2.5">
       {activities.length >= 4 && summary.categories ? (
@@ -1452,12 +1649,12 @@ function StepsDetail({ activities }: { activities: ToolActivity[] }) {
           {summary.categories}
         </p>
       ) : null}
-      {!showAll && failedActivities.length > 0 ? (
+      {!showAll && failedGroups.length > 0 ? (
         <div className="flex w-full min-w-0 flex-col gap-2">
           <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-red-600 dark:text-red-400">
             Didn&#8217;t work
           </p>
-          <OwnerGroupedRows activities={failedActivities} />
+          <GroupedRows groups={failedGroups} />
         </div>
       ) : null}
       {hiddenCount > 0 && !showAll ? (
@@ -1471,7 +1668,7 @@ function StepsDetail({ activities }: { activities: ToolActivity[] }) {
         </button>
       ) : null}
       <div className="flex min-w-0 flex-col gap-2">
-        <OwnerGroupedRows activities={recentShown} />
+        <GroupedRows groups={recentShown} />
       </div>
       {showAll && hiddenCount > 0 ? (
         <button
@@ -1572,11 +1769,12 @@ export function LiveActivityCard({
   working: boolean;
 }) {
   const [showAll, setShowAll] = useState(false);
-  const hiddenCount = Math.max(0, activities.length - LIVE_RECENT_STEPS);
+  // Group first so the recent-steps slice never cuts an Editor delegation
+  // away from the tool calls it made.
+  const groups = groupActivities(activities);
+  const hiddenCount = Math.max(0, groups.length - LIVE_RECENT_STEPS);
   const visible =
-    showAll || hiddenCount === 0
-      ? activities
-      : activities.slice(-LIVE_RECENT_STEPS);
+    showAll || hiddenCount === 0 ? groups : groups.slice(-LIVE_RECENT_STEPS);
   const summary = summarizeActivities(activities);
   const failed = summary.failed;
   const label = working
@@ -1626,7 +1824,7 @@ export function LiveActivityCard({
       <div className="tool-panel-anim">
         <div className="tool-panel-anim-body">
           <div className="flex min-w-0 flex-col gap-2 px-1">
-            <OwnerGroupedRows activities={visible} />
+            <GroupedRows groups={visible} />
           </div>
         </div>
       </div>

@@ -134,6 +134,19 @@ const KIMI_K3_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 export const NARAROUTER_MODELS = new Set(["glm-5.3-flash-free", "subq-savant-1.5"]);
 
 /**
+ * Upstream ids served through LLMFlux (llmflux.dev, an OpenAI-compatible
+ * gateway) instead of Pollinations. LLMFlux publishes no static catalogue —
+ * enabled ids come from its authenticated `GET /v1/models` — so these are
+ * the exact ids the deployment must have enabled on its LLMFlux account
+ * (see LLMFLUX_MODELS in server/aiGateway.ts, which routes only these ids
+ * there). Claude Opus 5.5 is Nova's Pro slot and Claude Sonnet 5.6 its Plus
+ * there). Claude Opus 5.5 and Claude Sonnet 5.6 are Nova's Pro slots.
+ * Anthropic routes take no OpenAI `reasoning_effort` field, so both
+ * offer `auto` alone (see effortLevelsForUpstreamModel).
+ */
+export const LLMFLUX_MODELS = new Set(["claude-opus-5-5", "claude-sonnet-5-6"]);
+
+/**
  * Subq Savant 1.5's native reasoning levels. SubQ documents Savant 1.5 as
  * always reasoning: its Chat Completions API accepts `reasoning_effort`
  * low | high | max (default high; `none` is rejected), and NaraRouter
@@ -175,6 +188,7 @@ export function effortLevelsForUpstreamModel(
   const upstream = upstreamModel?.trim();
   if (!upstream) return [...CHAT_EFFORT_OPTIONS];
   if (upstream === "free/gemini-4-hydrogen") return [...AUTO_ONLY_EFFORTS];
+  if (LLMFLUX_MODELS.has(upstream)) return [...AUTO_ONLY_EFFORTS];
   if (isSubqSavantModel(upstream)) return [...SAVANT_EFFORTS];
   if (isKimiK3Model(upstream)) return [...KIMI_K3_EFFORTS];
   return [...CHAT_EFFORT_OPTIONS];
@@ -312,6 +326,26 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
     // upstream accepting low/high/max (see SAVANT_EFFORTS).
     upstreamModel: "subq-savant-1.5",
     efforts: SAVANT_EFFORTS,
+  },
+  {
+    id: "claude-opus-5-5",
+    label: "Claude Opus 5.5",
+    description: "Anthropic's Claude Opus 5.5 - deepest reasoning and coding.",
+    tier: "pro",
+    // LLMFlux's exact catalogue id (see LLMFLUX_MODELS above). The route
+    // takes no reasoning_effort field, so the selector offers auto alone.
+    upstreamModel: "claude-opus-5-5",
+    efforts: AUTO_ONLY_EFFORTS,
+  },
+  {
+    id: "claude-sonnet-5-6",
+    label: "Claude Sonnet 5.6",
+    description: "Anthropic's Claude Sonnet 5.6 - fast, strong coding and reasoning.",
+    tier: "pro",
+    // LLMFlux's exact catalogue id (see LLMFLUX_MODELS above). The route
+    // takes no reasoning_effort field, so the selector offers auto alone.
+    upstreamModel: "claude-sonnet-5-6",
+    efforts: AUTO_ONLY_EFFORTS,
   },
 ];
 

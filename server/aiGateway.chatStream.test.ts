@@ -317,6 +317,11 @@ describe("AI gateway chat stream handling", () => {
     // endpoints must never see a parameter they do not implement.
     expect(reasoningParamsForModel("ministral-14b-latest")).toEqual({});
     expect(reasoningParamsForModel("open-nemo-12b")).toEqual({});
+    // LLMFlux forwards the body to its Anthropic upstream untranslated, so
+    // its Claude routes get no reasoning_effort at any selected level.
+    expect(reasoningParamsForModel("claude-opus-5-5")).toEqual({});
+    expect(reasoningParamsForModel("claude-opus-5-5", "max", "think hard")).toEqual({});
+    expect(reasoningParamsForModel("claude-sonnet-5-6", "high")).toEqual({});
     // NaraRouter's GLM 5.3 Flash free alias keeps the GLM contract. Subq
     // Savant 1.5 on the same gateway always reasons upstream: with no text
     // and no explicit level it keeps Savant's own high default (no field),

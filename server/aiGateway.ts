@@ -11,7 +11,7 @@ import { claimReferralBonusUnitForUser, settleReferralBonusForUser } from "./db/
 import { calculateInferenceCredits } from "./credits";
 import { createSseLineFramer, sseDataPayload } from "./sse";
 import { classifyRequestEffort, lastUserText } from "./requestEffort";
-import { getChatModelById, isKimiK3Model, modelIsUnlocked, modelUpgradeMessage, NARAROUTER_MODELS } from "@shared/models";
+import { getChatModelById, isKimiK3Model, LLMFLUX_MODELS, modelIsUnlocked, modelUpgradeMessage, NARAROUTER_MODELS } from "@shared/models";
 
 const MAX_CONFIGURED_REQUESTS = 1000;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -145,6 +145,16 @@ const APINEX_MODELS = new Set(["free/gemini-4-hydrogen"]);
  * credential instead of silently sending request context to NaraRouter.
  */
 const NARAROUTER_API_BASE_URL = "https://router.bynara.id/v1";
+/**
+ * LLMFlux's OpenAI-compatible endpoint for the Claude Opus 5.5 (Pro) and
+ * Claude Sonnet 5.6 (Pro) slots (see LLMFLUX_MODELS in shared/models.ts).
+ * Only the models named there leave the Pollinations gateway; like every
+ * designated-provider hop, a transient failure still falls back to the
+ * Pollinations chain behind it. LLMFlux forwards the request body to its
+ * upstream without translating provider fields, so these routes are sent
+ * no `reasoning_effort` (see reasoningParamsForModel).
+ */
+const LLMFLUX_API_BASE_URL = "https://api.llmflux.dev/v1";
 /**
  * Pollinations' keyless anonymous text lane (the legacy text.pollinations.ai
  * host). It takes no API key and publishes no usage allowance, and the only
@@ -307,6 +317,12 @@ function bynaraToken() {
   return token && token.length >= 16 ? token : undefined;
 }
 
+/** The LLMFlux credential from LLMFLUX_API_KEY; shorter values are placeholders. */
+function llmfluxToken() {
+  const token = process.env.LLMFLUX_API_KEY?.trim();
+  return token && token.length >= 16 ? token : undefined;
+}
+
 /** Validates an https base URL, returning it without a trailing slash (or undefined). */
 function httpsBaseUrl(raw: string) {
   try {
@@ -352,7 +368,7 @@ function requestBodyModel(init: RequestInit): string | undefined {
  * `POLLINATIONS_FALLBACK_MODEL` with a NaraRouter alias cannot silently
  * send unentitled request context to NaraRouter.
  */
-export type GatewayProviderKind = "pollinations" | "coarena" | "apinex" | "nararouter";
+export type GatewayProviderKind = "pollinations" | "coarena" | "apinex" | "nararouter" | "llmflux";
 
 function providerKindForHop(
   model: string | undefined,
@@ -360,6 +376,7 @@ function providerKindForHop(
 ): GatewayProviderKind {
   if (model && COARENA_MODELS.has(model)) return "coarena";
   if (model && APINEX_MODELS.has(model)) return "apinex";
+  if (model && LLMFLUX_MODELS.has(model)) return "llmflux";
   if (model && nararouterEntitledHop && NARAROUTER_MODELS.has(model)) return "nararouter";
   return "pollinations";
 }
@@ -380,6 +397,8 @@ function hopCredentialConfigured(
       return !!coarenaToken();
     case "apinex":
       return !!apinexToken();
+    case "llmflux":
+      return !!llmfluxToken();
     case "nararouter":
       return !!bynaraToken();
     default:
@@ -439,6 +458,15 @@ function providerEndpointFor(
         "configuration"
       );
     return { baseUrl: APINEX_API_BASE_URL, token };
+  }
+  if (model && LLMFLUX_MODELS.has(model)) {
+    const token = llmfluxToken();
+    if (!token)
+      throw new AiGatewayClientError(
+        "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
+        "configuration"
+      );
+    return { baseUrl: LLMFLUX_API_BASE_URL, token };
   }
   if (model && nararouterEntitledHop && NARAROUTER_MODELS.has(model)) {
     const token = bynaraToken();
@@ -742,6 +770,11 @@ export async function getAiGatewayStatus(ownerId: number) {
     // so operators can tell a missing BYNARA_API_KEY_1 from a Pollinations
     // outage in the status surfaces that read this shape.
     nararouterConfigured: !!bynaraToken(),
+    // Whether the LLMFlux slots (Claude Opus 5.5 / Sonnet 5.6) have their
+    // server-only credential. Local configuration only — no probe — so
+    // operators can tell a missing LLMFLUX_API_KEY from a Pollinations
+    // outage in the status surfaces that read this shape.
+    llmfluxConfigured: !!llmfluxToken(),
     allowance: {
       usedRequests: allowance.usedRequests,
       maxRequests,
@@ -796,6 +829,11 @@ export function reasoningParamsForModel(
   // rejected field is a permanent 400 that never falls back, so its models
   // get the bare OpenAI-compatible body until the provider documents one.
   if (APINEX_MODELS.has(modelId.trim())) return {};
+  // LLMFlux forwards the body to its Anthropic upstream without translating
+  // provider fields, and Anthropic routes take no OpenAI reasoning_effort —
+  // sending one risks the same permanent 400, so these models get the bare
+  // OpenAI-compatible body (their selector offers auto alone to match).
+  if (LLMFLUX_MODELS.has(modelId.trim())) return {};
   // Subq Savant 1.5 (NaraRouter) always reasons upstream: SubQ accepts
   // reasoning_effort low | high | max (default high; `none` rejected) and
   // NaraRouter forwards the field, clamping unsupported levels instead of

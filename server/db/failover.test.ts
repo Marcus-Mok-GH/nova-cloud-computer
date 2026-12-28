@@ -533,6 +533,51 @@ describe("FailoverPool with a long standby chain (BACKUP..BACKUP5)", () => {
     expect(backup2.query).not.toHaveBeenCalled();
   });
 
+  it("fails over past a standby that is behind the latest migration (42703)", async () => {
+    // A standby restored from an older snapshot lacks the columns the
+    // newest migrations added, so Drizzle selects fail with 42703 while a
+    // bare health probe still succeeds. That hop must not poison the
+    // chain: the next standby answers instead.
+    const undefinedColumn = () =>
+      Object.assign(new Error('column "timezone" does not exist'), { code: "42703" });
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool({ query: vi.fn().mockRejectedValue(undefinedColumn()) });
+    const backup2 = makePool();
+    const pool = new FailoverPool({
+      primary,
+      standbys: [
+        { backend: "backup", create: () => backup },
+        { backend: "backup2", create: () => backup2 },
+      ],
+      cooldownMs: 60_000,
+    });
+
+    const result = await pool.query("select ...");
+
+    expect(result).toEqual({ rows: [{ ok: 1 }] });
+    expect(backup2.query).toHaveBeenCalledTimes(1);
+    expect(pool.activeBackend).toBe("backup2");
+    // The drifted hop is marked down for the cooldown, like any other
+    // unusable backend, so it is not retried on the very next query.
+    expect(pool.backendStates.find(state => state.backend === "backup")?.down).toBe(true);
+  });
+
+  it("still surfaces 42703 when the drifted standby is the last hop", async () => {
+    const undefinedColumn = Object.assign(new Error('column "timezone" does not exist'), {
+      code: "42703",
+    });
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool({ query: vi.fn().mockRejectedValue(undefinedColumn) });
+    const pool = new FailoverPool({
+      primary,
+      standbys: [{ backend: "backup", create: () => backup }],
+      cooldownMs: 60_000,
+    });
+
+    await expect(pool.query("select ...")).rejects.toMatchObject({ code: "42703" });
+    expect(backup.query).toHaveBeenCalledTimes(1);
+  });
+
   it("fires onFailover once and onPrimaryRecovered once across a full outage and recovery", async () => {
     const onFailover = vi.fn();
     const onPrimaryRecovered = vi.fn();

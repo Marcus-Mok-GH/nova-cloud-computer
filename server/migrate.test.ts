@@ -2,28 +2,44 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { querySpy, clientConfigSpy } = vi.hoisted(() => ({
+const { querySpy, clientConfigSpy, clientStatements } = vi.hoisted(() => ({
   querySpy: vi.fn(async (_statement: string, _params?: unknown[]) => ({ rows: [] as unknown[] })),
   clientConfigSpy: vi.fn(),
+  // Every statement tagged with the connection string of the client that
+  // issued it, so a test can prove WHICH database received the DDL - not
+  // just that some client did. The mock class below records into this.
+  clientStatements: [] as Array<{ connectionString: string; statement: string }>,
 }));
 
 // The migrator builds its own `pg.Client`; intercept that class so every
-// statement it issues is observable while `connect`/`end` stay inert.
+// statement it issues is observable (tagged by client) while `connect`/`end`
+// stay inert.
 vi.mock("pg", () => {
   class Client {
+    private readonly connectionString: string;
+
     constructor(config: unknown) {
       clientConfigSpy(config);
+      this.connectionString =
+        (config as { connectionString?: string })?.connectionString ?? "";
     }
 
-    query = (statement: string, params?: unknown[]) => querySpy(statement, params);
+    query = (statement: string, params?: unknown[]) => {
+      clientStatements.push({ connectionString: this.connectionString, statement: String(statement) });
+      return querySpy(statement, params);
+    };
     connect = async () => undefined;
     end = async () => undefined;
   }
   return { default: { Client }, Client };
 });
 
-const { ensureDatabaseSchema, resetSchemaBootstrapForTests, resolveMigrationsFolder } =
-  await import("./migrate");
+const {
+  ensureDatabaseSchema,
+  migrationTargetUrls,
+  resetSchemaBootstrapForTests,
+  resolveMigrationsFolder,
+} = await import("./migrate");
 
 function journalEntryCount(): number {
   const folder = resolveMigrationsFolder();
@@ -35,19 +51,54 @@ function statements() {
   return querySpy.mock.calls.map(call => String(call[0]));
 }
 
+/** Statements issued to clients whose connection string contains `needle`. */
+function statementsFor(needle: string) {
+  return clientStatements
+    .filter(entry => entry.connectionString.includes(needle))
+    .map(entry => entry.statement);
+}
+
 describe("automatic database schema bootstrap", () => {
   const originalDatabaseUrl = process.env.DATABASE_URL;
   const originalUnpooledUrl = process.env.DATABASE_URL_UNPOOLED;
   const originalAutoMigrate = process.env.NOVA_AUTO_MIGRATE;
+  // Every chain variable the migrator reads. Tests that configure a standby
+  // must not leak it into later tests (or into other suites sharing the
+  // worker), so each test starts and ends with the whole set cleared.
+  const chainEnvKeys = [
+    "BACKUP_DATABASE_URL",
+    "BACKUP_DATABASE_URL_UNPOOLED",
+    "BACKUP2_DATABASE_URL",
+    "BACKUP2_DATABASE_URL_UNPOOLED",
+    "BACKUP3_DATABASE_URL",
+    "BACKUP3_DATABASE_URL_UNPOOLED",
+    "BACKUP4_DATABASE_URL",
+    "BACKUP4_DATABASE_URL_UNPOOLED",
+    "BACKUP5_DATABASE_URL",
+    "BACKUP5_DATABASE_URL_UNPOOLED",
+    "BACKUP6_DATABASE_URL",
+    "BACKUP6_DATABASE_URL_UNPOOLED",
+    "BACKUP7_DATABASE_URL",
+    "BACKUP7_DATABASE_URL_UNPOOLED",
+    "BACKUP8_DATABASE_URL",
+    "BACKUP8_DATABASE_URL_UNPOOLED",
+    "BACKUP9_DATABASE_URL",
+    "BACKUP9_DATABASE_URL_UNPOOLED",
+    "BACKUP10_DATABASE_URL",
+    "BACKUP10_DATABASE_URL_UNPOOLED",
+  ];
+  const originalChainEnv = Object.fromEntries(chainEnvKeys.map(key => [key, process.env[key]]));
 
   beforeEach(() => {
     querySpy.mockClear();
     clientConfigSpy.mockClear();
+    clientStatements.length = 0;
     querySpy.mockResolvedValue({ rows: [] });
     resetSchemaBootstrapForTests();
     delete process.env.DATABASE_URL;
     delete process.env.DATABASE_URL_UNPOOLED;
     delete process.env.NOVA_AUTO_MIGRATE;
+    for (const key of chainEnvKeys) delete process.env[key];
   });
 
   afterEach(() => {
@@ -58,6 +109,11 @@ describe("automatic database schema bootstrap", () => {
     else process.env.DATABASE_URL_UNPOOLED = originalUnpooledUrl;
     if (originalAutoMigrate === undefined) delete process.env.NOVA_AUTO_MIGRATE;
     else process.env.NOVA_AUTO_MIGRATE = originalAutoMigrate;
+    for (const key of chainEnvKeys) {
+      const value = originalChainEnv[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
 
   it("finds the committed migration folder from the project root", () => {
@@ -279,6 +335,98 @@ describe("automatic database schema bootstrap", () => {
     process.env.DATABASE_URL = "postgresql://user:password@localhost:5432/nova";
     querySpy.mockRejectedValueOnce(new Error("database unreachable"));
     await expect(ensureDatabaseSchema()).resolves.toBe(false);
+  });
+
+  it("orders migration targets primary-first, then the serving standby, then the rest of the chain", () => {
+    const chain = [
+      { backend: "primary" as const, url: "pool-primary", directUrl: "direct-primary" },
+      { backend: "backup" as const, url: "pool-backup", directUrl: "direct-backup" },
+      { backend: "backup6" as const, url: "pool-backup6", directUrl: "direct-backup6" },
+      { backend: "backup7" as const, url: "pool-backup7", directUrl: "direct-backup7" },
+    ];
+    const env = {
+      DATABASE_URL: "pool-primary",
+      DATABASE_URL_UNPOOLED: "direct-primary",
+    } as NodeJS.ProcessEnv;
+
+    // The pool is serving from backup6: it must be migrated right after
+    // the (unreachable) primary, ahead of the untouched hops.
+    expect(migrationTargetUrls(chain, "backup6", env)).toEqual([
+      { backend: "primary", url: "direct-primary" },
+      { backend: "backup6", url: "direct-backup6" },
+      { backend: "backup", url: "direct-backup" },
+      { backend: "backup7", url: "direct-backup7" },
+    ]);
+    // Healthy primary: chain order, de-duplicated.
+    expect(migrationTargetUrls(chain, "primary", env)).toEqual([
+      { backend: "primary", url: "direct-primary" },
+      { backend: "backup", url: "direct-backup" },
+      { backend: "backup6", url: "direct-backup6" },
+      { backend: "backup7", url: "direct-backup7" },
+    ]);
+    // No chain configured at all: just the primary URL.
+    expect(migrationTargetUrls([], "primary", env)).toEqual([
+      { backend: "primary", url: "direct-primary" },
+    ]);
+    expect(migrationTargetUrls([], "primary", {} as NodeJS.ProcessEnv)).toEqual([]);
+  });
+
+  it("applies migrations to the serving standby when the primary is quota-exhausted", async () => {
+    // The production shape of the bug: the primary refuses with the Neon
+    // plan-quota message, so migrating only the primary logs a failure on
+    // every request while the standby serving traffic stays behind the
+    // newest migrations (42703 on workspace_settings.timezone).
+    process.env.DATABASE_URL = "postgresql://user:password@localhost:5432/nova-primary";
+    process.env.BACKUP_DATABASE_URL = "postgresql://user:password@localhost:5432/nova-backup";
+    process.env.BACKUP_DATABASE_URL_UNPOOLED =
+      "postgresql://user:password@localhost:5432/nova-backup-direct";
+
+    const quotaError = new Error(
+      "Your account or project has exceeded the quota. Upgrade your plan to increase limits."
+    );
+    querySpy.mockImplementation(async (statement: string) => ({
+      rows: statement.startsWith("SELECT created_at") ? [{ created_at: 0 }] : [],
+    }));
+    // The mock Client's connect() is inert, so the quota refusal has to
+    // surface on the primary client's first query instead: wrap the
+    // shared spy so only primary-tagged statements throw. Attribution is
+    // per-client (recorded by the mock class), never call-order based.
+    const innerQuery = querySpy.getMockImplementation();
+    querySpy.mockImplementation(async (statement: string, params?: unknown[]) => {
+      const current = clientStatements[clientStatements.length - 1];
+      if (current?.connectionString.includes("nova-primary")) throw quotaError;
+      return innerQuery ? innerQuery(statement, params) : { rows: [] };
+    });
+
+    await expect(ensureDatabaseSchema()).resolves.toBe(true);
+    // The primary was tried first and refused (its client recorded the
+    // attempt); the standby's direct URL then received the full
+    // idempotent migration set, recorded under its own connection string.
+    expect(statementsFor("nova-primary").length).toBeGreaterThan(0);
+    const standbyStatements = statementsFor("nova-backup-direct");
+    expect(standbyStatements.length).toBeGreaterThan(0);
+    expect(
+      standbyStatements.filter(statement =>
+        statement.startsWith('INSERT INTO "drizzle"."__drizzle_migrations"')
+      )
+    ).toHaveLength(journalEntryCount());
+  });
+
+  it("does not spray migrations at standbys after a non-transient primary failure", async () => {
+    process.env.DATABASE_URL = "postgresql://user:password@localhost:5432/nova-primary";
+    process.env.BACKUP_DATABASE_URL = "postgresql://user:password@localhost:5432/nova-backup";
+    const permissionError = Object.assign(new Error("permission denied for schema drizzle"), {
+      code: "42501",
+    });
+    querySpy.mockRejectedValue(permissionError);
+
+    await expect(ensureDatabaseSchema()).resolves.toBe(false);
+    // The standby was never even dialled, let alone sent DDL.
+    expect(statementsFor("nova-backup")).toEqual([]);
+    const clients = clientConfigSpy.mock.calls.map(
+      call => (call[0] as { connectionString?: string })?.connectionString ?? ""
+    );
+    expect(clients.some(url => url.includes("nova-backup"))).toBe(false);
   });
 
   it("retries after a transient failure instead of caching it for the process", async () => {

@@ -1,11 +1,24 @@
 import type pg from "pg";
 
 /**
- * Postgres SQLSTATEs and Node socket errors worth failing over: the
- * connection or its backend went away, the server is starting up /
- * shutting down, or the pooler refused a slot. Anything else (constraint
- * violation, syntax error, permission denied) is a real answer from
- * Postgres and never triggers a failover.
+ * Postgres SQLSTATEs and Node socket errors that mean "this backend cannot
+ * answer right now": the connection or its backend went away, the server
+ * is starting up / shutting down, or the pooler refused a slot. Anything
+ * else (constraint violation, syntax error, permission denied) is a real
+ * answer from Postgres.
+ *
+ * `42703` (undefined_column) is deliberately NOT in this set. It is not a
+ * transient condition - retrying the same query against the same database
+ * will fail identically - so `withDatabaseReadRetry` must not loop on it.
+ * But for the failover pool it means "this hop is unusable": a standby
+ * provisioned before the newest migration landed answers every Drizzle
+ * select with 42703 because the code names columns the standby does not
+ * have yet, while the health probe (`select 1`) still passes. Treating
+ * that as a final answer would strand the whole chain on the first
+ * lagging standby, so `FailoverPool.run` - and only the pool - also fails
+ * over on it (see `isFailoverWorthyDatabaseError`). The drift itself is
+ * healed by the runtime migrator (see `server/migrate.ts`), which now
+ * applies pending migrations to the serving standby as well.
  */
 const TRANSIENT_DATABASE_CODES = new Set([
   "08000", // connection_exception
@@ -42,19 +55,49 @@ const TRANSIENT_DATABASE_CODES = new Set([
 const PLAN_QUOTA_EXHAUSTED_PATTERN =
   /has exceeded the [a-z ]{0,32}quota\.?\s*Upgrade your plan/i;
 
-/** True when the error (or anything in its cause chain) is worth failing over. */
-export function isTransientDatabaseError(error: unknown): boolean {
+function errorChainHasCode(error: unknown, codes: ReadonlySet<string>): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < 5; depth += 1) {
     if (!(current instanceof Error)) return false;
     const code = (current as Error & { code?: unknown }).code;
-    if (typeof code === "string" && TRANSIENT_DATABASE_CODES.has(code)) {
-      return true;
-    }
+    if (typeof code === "string" && codes.has(code)) return true;
+    current = (current as Error & { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
+ * True when the error (or anything in its cause chain) is a connection /
+ * quota failure: the backend cannot answer right now, but the same query
+ * may succeed on retry or on another hop. This is the predicate the
+ * read-retry helper and the migration fall-through use.
+ */
+export function isTransientDatabaseError(error: unknown): boolean {
+  if (errorChainHasCode(error, TRANSIENT_DATABASE_CODES)) return true;
+  let current: unknown = error;
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (!(current instanceof Error)) return false;
     if (PLAN_QUOTA_EXHAUSTED_PATTERN.test(current.message)) return true;
     current = (current as Error & { cause?: unknown }).cause;
   }
   return false;
+}
+
+/** SQLSTATE for "column does not exist" - the signature of a lagging standby. */
+const UNDEFINED_COLUMN_CODES = new Set(["42703"]);
+
+/**
+ * True when a hop's answer means "do not trust this hop for this query":
+ * either it cannot answer at all (transient), or it answered with an
+ * undefined-column error because its schema predates the newest
+ * migration. Only the failover pool uses this; same-database retry loops
+ * keep using `isTransientDatabaseError` so a genuine missing-column bug
+ * is reported once, not retried three times.
+ */
+export function isFailoverWorthyDatabaseError(error: unknown): boolean {
+  return (
+    isTransientDatabaseError(error) || errorChainHasCode(error, UNDEFINED_COLUMN_CODES)
+  );
 }
 
 /**
@@ -80,7 +123,11 @@ export function isTransientDatabaseError(error: unknown): boolean {
  *  - after the cooldown the next operation tries the primary again, so a
  *    recovered primary resumes traffic without any manual switch;
  *  - non-transient errors (constraint violations, bad SQL) are real answers
- *    from Postgres - they never trigger a failover, on either side;
+ *    from Postgres - they never trigger a failover, on either side. The one
+ *    exception is `42703` (undefined column): a standby that predates the
+ *    newest migration answers with it while still looking healthy to a
+ *    bare `select 1` probe, so it is treated as an unusable hop and the
+ *    chain moves on;
  *  - hops are tried in order (primary, backup, backup2, backup3, ...); a hop
  *    that is cooling down is skipped, but the LAST configured hop always
  *    answers even while cooling, so the chain can never black-hole
@@ -299,7 +346,10 @@ export class FailoverPool {
   /**
    * Runs one operation down the chain: from the first available hop, each
    * transient failure moves on to the next hop, and a non-transient error is
-   * the answer and is thrown straight away.
+   * the answer and is thrown straight away. A lagging standby's
+   * undefined-column error (42703) counts as transient here (see the code
+   * list above), so a schema-drifted hop is skipped - and marked down for
+   * the cooldown - instead of poisoning every query that reaches it.
    */
   private async run<T>(operation: (pool: PoolLike) => Promise<T>): Promise<T> {
     let lastError: unknown;
@@ -310,7 +360,7 @@ export class FailoverPool {
         this.markUp(index);
         return result;
       } catch (error) {
-        if (!isTransientDatabaseError(error)) throw error;
+        if (!isFailoverWorthyDatabaseError(error)) throw error;
         this.markDown(index, error);
         lastError = error;
       }

@@ -19,7 +19,11 @@ import type { FailoverBackend } from "./failover";
  * Each standby also accepts a `<NAME>_UNPOOLED` variable (for example
  * `BACKUP3_DATABASE_URL_UNPOOLED`): DDL needs a direct session, while app
  * traffic prefers the managed pooler, exactly like `DATABASE_URL` vs
- * `DATABASE_URL_UNPOOLED` on the primary.
+ * `DATABASE_URL_UNPOOLED` on the primary. The runtime migrator uses these
+ * direct URLs to heal a lagging standby: when the primary is unreachable
+ * it applies pending migrations to the hop currently serving traffic
+ * (see `server/migrate.ts`), so a standby restored from an older snapshot
+ * catches up instead of answering 42703 to current code.
  *
  * This module is import-light on purpose: it is used by the pool (`core.ts`)
  * and by the admin status view (`status.ts`), which must agree on what is

@@ -2,7 +2,14 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
-import { getDatabaseTimeoutSettings, resolveSsl } from "./db/core";
+import {
+  getActiveBackend,
+  getDatabaseTimeoutSettings,
+  isTransientDatabaseError,
+  resolveSsl,
+} from "./db/core";
+import type { ChainHop } from "./db/chain";
+import { configuredChainUrls } from "./db/chain";
 
 /**
  * Automatic schema bootstrap.
@@ -19,6 +26,21 @@ import { getDatabaseTimeoutSettings, resolveSsl } from "./db/core";
  * the application pool) instead of `drizzle-orm/neon-http/migrator`, which
  * maps every result with `rows.map(...)` and throws on DDL statements that
  * return no rows.
+ *
+ * Failover awareness: when the primary is quota-exhausted or otherwise
+ * unreachable and a standby is serving traffic, migrations must land on
+ * that standby. Standbys are provisioned from a snapshot (or restored
+ * data) and routinely lag the newest migrations - e.g. `backup6` created
+ * after the primary died, restored from an older backup, is missing the
+ * columns migrations 0078/0079 added, so every Drizzle select that names
+ * them fails with `42703` while a bare `select 1` health probe still
+ * passes. Migrating only the primary in that state just logs
+ * "[Database] Automatic migration failed" on every request and never
+ * heals the serving database. So: try the primary first; on a transient
+ * (connection/quota) failure, apply the same idempotent migration set to
+ * the currently active standby (and, if it is also unreachable, walk the
+ * remaining configured hops in failover order). A non-transient failure
+ * (bad SQL, permission denied) is never masked by trying another hop.
  */
 
 const MIGRATIONS_SCHEMA = "drizzle";
@@ -79,6 +101,42 @@ type MigrationQuery = (
   params?: unknown[]
 ) => Promise<pg.QueryResult<Record<string, unknown>>>;
 
+/**
+ * The ordered, de-duplicated list of migration targets (direct,
+ * DDL-capable URLs, each tagged with its hop name for logging), best
+ * first: the primary, then the standby the failover pool is currently
+ * routing to, then every remaining configured hop in chain order. Pure
+ * and injectable so the ordering policy is unit-testable without a
+ * database.
+ */
+export type MigrationTarget = { backend: string; url: string };
+
+export function migrationTargetUrls(
+  chain: ChainHop[],
+  activeBackend: string,
+  env: NodeJS.ProcessEnv = process.env
+): MigrationTarget[] {
+  const primaryUrl =
+    env.DATABASE_URL_UNPOOLED?.trim() || env.DATABASE_URL?.trim() || undefined;
+  const ordered: MigrationTarget[] = [];
+  const seen = new Set<string>();
+  const push = (backend: string, url: string | undefined) => {
+    const trimmed = url?.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    ordered.push({ backend, url: trimmed });
+  };
+
+  push("primary", primaryUrl);
+  // The serving standby next: it is the database the app is actually
+  // reading and writing right now, so it is the one that must not lag.
+  const active = chain.find(hop => hop.backend === activeBackend);
+  if (active && active.backend !== "primary") push(active.backend, active.directUrl);
+  for (const hop of chain) push(hop.backend, hop.directUrl);
+
+  return ordered;
+}
+
 async function applyMigrations(query: MigrationQuery, migrations: MigrationFile[]): Promise<void> {
   await query(`CREATE SCHEMA IF NOT EXISTS "${MIGRATIONS_SCHEMA}"`);
   await query(
@@ -134,23 +192,10 @@ export function ensureDatabaseSchema(): Promise<boolean> {
   return schemaBootstrap;
 }
 
-async function runMigrations(): Promise<boolean> {
-  if ((process.env.NOVA_AUTO_MIGRATE ?? "").trim().toLowerCase() === "off") {
-    console.log("[Database] Automatic migrations disabled (NOVA_AUTO_MIGRATE=off).");
-    return false;
-  }
-  const databaseUrl =
-    process.env.DATABASE_URL_UNPOOLED?.trim() || process.env.DATABASE_URL?.trim();
-  if (!databaseUrl) {
-    console.log("[Database] Skipping automatic migrations: no database URL configured.");
-    return false;
-  }
-  const migrationsFolder = resolveMigrationsFolder();
-  if (!migrationsFolder) {
-    console.log("[Database] Skipping automatic migrations: no migration files found.");
-    return false;
-  }
-  const migrations = readMigrationFiles(migrationsFolder);
+async function applyMigrationsToUrl(
+  databaseUrl: string,
+  migrations: MigrationFile[]
+): Promise<void> {
   const client = new pg.Client({
     connectionString: databaseUrl,
     ssl: resolveSsl(databaseUrl),
@@ -162,8 +207,51 @@ async function runMigrations(): Promise<boolean> {
   } finally {
     await client.end().catch(() => undefined);
   }
-  console.log("[Database] Schema is up to date.");
-  return true;
+}
+
+async function runMigrations(): Promise<boolean> {
+  if ((process.env.NOVA_AUTO_MIGRATE ?? "").trim().toLowerCase() === "off") {
+    console.log("[Database] Automatic migrations disabled (NOVA_AUTO_MIGRATE=off).");
+    return false;
+  }
+  const chain = configuredChainUrls();
+  const targets = migrationTargetUrls(chain, getActiveBackend());
+  if (targets.length === 0) {
+    console.log("[Database] Skipping automatic migrations: no database URL configured.");
+    return false;
+  }
+  const migrationsFolder = resolveMigrationsFolder();
+  if (!migrationsFolder) {
+    console.log("[Database] Skipping automatic migrations: no migration files found.");
+    return false;
+  }
+  const migrations = readMigrationFiles(migrationsFolder);
+
+  let lastError: unknown;
+  for (let index = 0; index < targets.length; index += 1) {
+    const target = targets[index];
+    try {
+      await applyMigrationsToUrl(target.url, migrations);
+      if (index > 0) {
+        console.log(
+          `[Database] Primary unreachable for migrations; applied schema to ${target.backend} instead.`
+        );
+      } else {
+        console.log("[Database] Schema is up to date.");
+      }
+      return true;
+    } catch (error) {
+      lastError = error;
+      // Only connection / quota failures (the primary is down) fall
+      // through to the next hop. Any other error - bad SQL, permission
+      // denied - is a real defect: stop and surface it instead of
+      // spraying the same broken DDL at every database.
+      if (!isTransientDatabaseError(error)) throw error;
+    }
+  }
+  // Every configured hop is transiently unreachable: preserve the
+  // historical behaviour (log once via the caller, retry next request).
+  throw lastError ?? new Error("No database hop is configured.");
 }
 
 /** Clears the once-per-process cache so tests can exercise each branch. */

@@ -19,8 +19,9 @@
 
 import pg from "pg";
 import { configuredChainUrls } from "./chain";
-import { getActiveBackend, getBackendStates, resolveSsl } from "./core";
+import { getActiveBackend, getBackendStates, getChainSyncAdminStatus, resolveSsl } from "./core";
 import type { FailoverBackend, FailoverBackendState } from "./failover";
+import type { ChainSyncStatus } from "./chainSync";
 
 const PROBE_TIMEOUT_MS = 4_000;
 
@@ -51,6 +52,8 @@ export type DatabaseStatus = {
   failoverAvailable: boolean;
   backends: DatabaseBackendStatus[];
   reconciliation: DatabaseReconciliationStatus;
+  /** Runtime chain sync: per-hop journal lag against the serving database. */
+  chainSync: ChainSyncStatus;
 };
 
 /** Connection strings for the configured chain, in failover order. */
@@ -178,6 +181,11 @@ export async function getDatabaseStatus(
     failoverAvailable: urls.length > 1,
     backends,
     reconciliation: await readReconciliation(),
+    chainSync: await getChainSyncAdminStatus().catch(() => ({
+      enabled: false,
+      serving: activeBackend,
+      targets: [],
+    })),
   };
 }
 

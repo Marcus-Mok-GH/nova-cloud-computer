@@ -1,6 +1,6 @@
 import express from "express";
 import { NOVA_SIGNATURE_HEADER, verifySelfCallSignature } from "./selfCall";
-import { getDb, pingDatabase } from "./db";
+import { getDb, kickChainSync, pingDatabase } from "./db";
 import { getWorkspaceComputer } from "./db";
 import { collectServiceStatus } from "./status";
 import { inferenceApiRouter } from "./inferenceApi";
@@ -75,6 +75,11 @@ export { kickRunningProcessRecovery } from "./runningProcesses";
 // enabled automation rows and runs whatever is due, so scheduled work keeps
 // progressing even between the scheduler's own interval ticks.
 export { kickSchedulerTick } from "./scheduler";
+// Re-exported so the co-deployed Vercel function can kick chain sync on any
+// API traffic: serverless instances have no long-lived loop, so ordinary
+// requests are what keep the serving database's journal replaying to the
+// fallbacks between invocations.
+export { kickChainSync } from "./db/core";
 export { handleWhopWebhook, isWhopConfigured } from "./whop";
 import { MAX_PROCESS_RESUME_ATTEMPTS, PROCESS_STALE_AFTER_MS, resumeRunningProcess } from "./runningProcesses";
 import type { RunningProcess } from "../drizzle/schema";
@@ -773,6 +778,10 @@ app.post("/api/telegram/webhook/:token", (req, res) => { const token = req.param
  */
 app.get("/api/health", async (_req: express.Request, res: express.Response) => {
   const database = await pingDatabase(HEALTH_DATABASE_PROBE_TIMEOUT_MS);
+  // Serverless instances have no long-lived loop: let request traffic drive
+  // chain-sync ticks (throttled inside kickChainSync) so fallbacks stay
+  // current even when this process only lives for one request.
+  if (database.ok) kickChainSync();
   if (
     !database.ok &&
     Date.now() - lastHealthDatabaseWarningAt >= HEALTH_DATABASE_WARNING_INTERVAL_MS

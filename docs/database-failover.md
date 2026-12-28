@@ -33,6 +33,64 @@ automatically. `/api/health` and the admin console name the hop that answered:
   (`"primary" | "backup" | "backup2" | ... | "backup10"`). Anything other than
   `primary` means the primary is down and the named hop is serving.
 
+## Automatic runtime chain sync (`server/db/chainSync.ts`)
+
+Failover alone keeps the app *up*; chain sync keeps every fallback *current*.
+While the app runs, whichever hop is serving propagates its changes to every
+other reachable hop, so the next hop in the chain always holds a
+serving-capable copy — and after the monthly quota cycle resets, the previous
+month's serving database syncs everyone else first, and only then does the
+primary resume serving. No manual dump/load.
+
+How it works:
+
+- Every hop carries a change journal (`db_sync_journal`) written by AFTER-row
+  triggers on every user table (migration `0080_chain_sync_journal`, also
+  installed idempotently at runtime by `ensureChainSyncSchema`). Each row
+  change appends one journal entry in the same transaction as the change
+  itself, so the journal can never miss or reorder a committed write.
+- A sync worker (interval loop in the long-running server; throttled
+  opportunistic ticks from normal API traffic and `/api/health` on
+  serverless) replays the serving hop's journal to each other reachable hop:
+  batches of 500 entries in one transaction per target, coalesced to the
+  latest change per key, inserts/updates parents-first and deletes
+  children-first (FK topological order). Each target records its cursor
+  (`db_sync_state.last_applied_seq`, plus which serving hop — the *origin* —
+  it was advanced against) in the same transaction, so a crash mid-batch
+  replays idempotently (upserts by primary key).
+- Replay writes are journal-suppressed on the target (transaction-local
+  `nova.chain_sync_replay` flag checked by the trigger function), so a
+  target's journal only ever records changes that originated on that target
+  while it was serving — no echo loops.
+- When a hop returns after being unreachable, or its cursor belongs to a
+  different serving hop's journal, or the serving journal was pruned past
+  it, the worker falls back to a full catch-up sweep for that hop: every
+  table reconciled value-by-value (newer row wins by timestamp, missing rows
+  inserted, target-only rows deleted only when the source journal proves the
+  delete), sequences reset, cursor pinned to the serving journal head with
+  the correct origin.
+- **Failback gating:** the pool consults `isPrimaryCaughtUp` before routing
+  back to a recovered primary. The gate passes only when the primary's
+  cursor was advanced against the *current* serving hop's journal and covers
+  its head. While gated, traffic keeps serving from the standby and
+  `/api/health` keeps naming the standby. This is what makes the monthly
+  cycle safe: last month's serving database syncs everyone, then the primary
+  resumes — with no data loss and no manual step.
+- Dead hops are skipped and retried with backoff (pool cooldown + a 5-minute
+  connect backoff), so a quota-suspended hop is not dialed on every tick.
+  The serving journal is pruned once every origin-matching target has passed
+  a row, with a hard retention cap (200k rows kept, pruned oldest-first past
+  800k) so a permanently dead hop cannot grow it without bound — a lagging
+  hop simply sweeps on return.
+- The admin console's Database tab shows per-hop journal lag
+  (`chainSync` in `admin.databaseStatus`), read from the serving hop only —
+  rendering it never dials a fallback.
+
+Chain sync supersedes the legacy two-way reconciler for data movement: while
+chain sync is on (the default), `NOVA_DB_RECONCILE=on` no longer schedules
+the old primary↔backup reconciliation (the two writers would conflict). Set
+`NOVA_DB_CHAIN_SYNC=off` to fall back to the old behaviour.
+
 ## Why the standby does not double the egress usage
 
 The 5 GB transfer allowance is **per Neon project**, not per account. Keep the
@@ -111,11 +169,20 @@ npx vercel env add NEON_AUTH_BACKUP3_BASE_URL production
   existing sessions keep working on a cold hop.
 - **Cooling off writes.** The standby is read-mostly: while failed over, the
   app writes to it. Those writes do **not** flow back to the primary
-  automatically.
+  automatically *by logical replication* — chain sync (above) is what flows
+  them back, by replaying the serving hop's journal to the primary before
+  failback.
 
 ## Failback procedure
 
-When the primary is healthy again (new billing cycle / upgraded plan):
+With chain sync on (the default), failback is automatic: when the primary
+comes back, the pool's failback gate holds traffic on the serving standby
+while the worker replays/sweeps the standby's journal onto the primary, and
+traffic returns only once the primary provably holds every change. Nothing
+to run.
+
+With `NOVA_DB_CHAIN_SYNC=off` (legacy mode), when the primary is healthy
+again (new billing cycle / upgraded plan):
 
 1. Let the app switch back on its own (cooldown expiry probes the primary) or
    redeploy to force a fresh pool.
@@ -200,6 +267,9 @@ The admin console's Database tab (`/app/admin/database`, tRPC
 - **Reconciliation** - `db_reconciliation_state` rows with their epoch and
   `last_verified_at`, plus whether `NOVA_DB_RECONCILE=on`. Without it a
   failback does not merge the two databases automatically.
+- **Chain sync** - per-hop journal lag against the serving database
+  (`lastAppliedSeq`, `journalHead`, `lag`, `caughtUp`, `lastError`), read
+  from the serving hop's mirrored cursors.
 
 The endpoint is admin-only (`adminProcedure`) because the hostnames describe
 the infrastructure. `/api/health` stays the public surface and keeps answering
@@ -217,6 +287,8 @@ only `ok` plus the active backend name.
 | `BACKUP3_DATABASE_URL` … `BACKUP10_DATABASE_URL` | Further standbys (pooled), each with an optional `_UNPOOLED` direct URL for DDL. Each one appends a hop. |
 | `NEON_AUTH_BACKUP_BASE_URL`, `NEON_AUTH_BACKUP2_BASE_URL` … `NEON_AUTH_BACKUP10_BASE_URL` | Each standby's own Neon Auth endpoint, in chain order. |
 | `NOVA_DB_FAILOVER_COOLDOWN_MS` | How long to stay on the standby before re-probing the primary (default 60000). |
+| `NOVA_DB_CHAIN_SYNC` | `off` disables runtime chain sync (and re-enables the legacy reconciler). Anything else leaves it on. |
+| `NOVA_DB_SYNC_INTERVAL_MS` | Chain-sync tick cadence for the long-running server loop and the serverless kick throttle (default 15000). |
 See `docs/database-role-flip.md` for the deliberate, permanent role swap
 (promote the standby to primary, re-point replication) and for recovering
 when the pair froze before the standby caught up.

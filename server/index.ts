@@ -7,7 +7,7 @@ import { ENV } from "./_core/env";
 import { ensureDatabaseSchema } from "./migrate";
 import { configureTelegramWebhook } from "./telegram";
 import { drainSchedulerWork, startScheduler } from "./scheduler";
-import { closeDatabase } from "./db/core";
+import { closeDatabase, startChainSync, stopChainSync } from "./db/core";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,12 +32,18 @@ async function startServer() {
   // external scheduling service is required. The stop function is kept so
   // shutdown can halt new ticks before draining the in-flight ones.
   const stopScheduler = startScheduler();
+  // Chain-wide runtime sync: the serving database's change journal is
+  // replayed to every other reachable hop on an interval, so each fallback
+  // always holds a serving-capable copy (and failback waits for catch-up).
+  const stopChainSyncLoop = startChainSync();
   const server = createServer(app);
   let shutdownStarted = false;
   const shutdown = (signal: string) => {
     if (shutdownStarted) return;
     shutdownStarted = true;
     stopScheduler();
+    stopChainSyncLoop();
+    stopChainSync();
     console.log(`[Nova] ${signal} received; closing HTTP server and database pool.`);
     server.close(error => {
       if (error) {

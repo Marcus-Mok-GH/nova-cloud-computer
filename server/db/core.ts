@@ -4,6 +4,19 @@ import pg from "pg";
 import { configuredChainUrls, configuredStandbyUrls } from "./chain";
 import { FailoverPool, failoverCooldownMsFromEnv, isTransientDatabaseError, type FailoverBackend, type FailoverBackendState } from "./failover";
 import { ensureReconciliationState, reconcileDatabases, verifyReconciliation } from "./reconciliation";
+import {
+  chainSyncEnabled,
+  chainSyncIntervalMsFromEnv,
+  ensureChainSyncSchema,
+  getChainSyncStatus,
+  isPrimaryCaughtUp,
+  pruneServingJournal,
+  recordServingEpoch,
+  runChainSyncTick,
+  type ChainSyncHop,
+  type ChainSyncStatus,
+  type SyncTransactionalClient,
+} from "./chainSync";
 
 export { isTransientDatabaseError };
 
@@ -123,8 +136,250 @@ export function resolveDirectUrls(): { primary: string | null; backup: string | 
   return { primary: primary?.directUrl ?? null, backup: backup?.directUrl ?? null };
 }
 
-function reconciliationEnabled(): boolean {
+export function reconciliationEnabled(): boolean {
+  // Chain sync supersedes the legacy two-way reconciler for data movement:
+  // running both would let the reconciler write rows the journal has not
+  // seen (and vice versa). When chain sync is on (the default), the
+  // reconciler stays off even if NOVA_DB_RECONCILE=on was left in the
+  // environment; set NOVA_DB_CHAIN_SYNC=off to fall back to it.
+  if (chainSyncEnabled()) return false;
   return (process.env.NOVA_DB_RECONCILE ?? "").trim().toLowerCase() === "on";
+}
+
+// ---------------------------------------------------------------------------
+// Chain-wide runtime sync worker.
+//
+// The serving database (whichever hop the pool routes to) is the source of
+// truth; this worker replays its change journal to every other reachable
+// hop so all fallbacks always hold a serving-capable copy. It runs on an
+// interval in the long-running server and opportunistically (throttled)
+// from request traffic on serverless instances, where no process lives
+// long enough for a pure timer loop. The failback gate below keeps the
+// pool on the standby until the primary has caught up, which is what
+// makes the monthly cycle safe: last month's serving database syncs
+// everyone, then the primary resumes.
+// ---------------------------------------------------------------------------
+
+let _chainSyncTimer: ReturnType<typeof setInterval> | null = null;
+let _chainSyncRun: Promise<void> | null = null;
+/** Backends whose journal schema is installed in this process (per-hop: a
+ * hop that was down at first tick must still get its schema later). */
+const _chainSyncSchemaReadyFor = new Set<string>();
+let _chainSyncEpochBackend: string | null = null;
+let _chainSyncLastTickAt = 0;
+/**
+ * Per-hop connect backoff: a quota-suspended hop must not be dialed on
+ * every 15s tick (each attempt wakes/bills a Neon compute). A hop that
+ * fails to connect is skipped until its backoff expires; the pool's own
+ * cooldown view is honoured too via `getBackendStates`.
+ */
+const _chainSyncConnectBackoffUntil = new Map<string, number>();
+const CHAIN_SYNC_CONNECT_BACKOFF_MS = 5 * 60_000;
+
+function chainSyncClient(url: string, backend: string): pg.Client & SyncTransactionalClient {
+  const client = new pg.Client({
+    connectionString: url,
+    ssl: resolveSsl(url),
+    ...getDatabaseTimeoutSettings(),
+    application_name: `nova-chain-sync-${backend}`,
+  });
+  const transactional = client as pg.Client & SyncTransactionalClient;
+  transactional.begin = async () => { await client.query("BEGIN"); };
+  transactional.commit = async () => { await client.query("COMMIT"); };
+  transactional.rollback = async () => { await client.query("ROLLBACK"); };
+  return transactional;
+}
+
+/**
+ * Opens one dedicated client per configured hop and hands the connected
+ * subset to `fn`. Dead hops (quota-suspended primary, say) are skipped,
+ * never fatal: syncing the reachable fallbacks during an outage is the
+ * whole point. Hops inside the pool's cooldown, or inside this worker's
+ * own connect backoff after a failed dial, are not dialed at all.
+ */
+async function withChainSyncClients<T>(
+  fn: (hops: ChainSyncHop[]) => Promise<T>
+): Promise<T> {
+  const chain = configuredChainUrls();
+  const now = Date.now();
+  const routingDown = new Set(
+    getBackendStates().filter(s => s.down).map(s => s.backend)
+  );
+  const dialable = chain.filter(hop => {
+    if (routingDown.has(hop.backend)) return false;
+    const until = _chainSyncConnectBackoffUntil.get(hop.backend) ?? 0;
+    return now >= until;
+  });
+  const pairs = dialable.map(hop => ({
+    backend: hop.backend,
+    client: chainSyncClient(hop.directUrl, hop.backend),
+  }));
+  const settled = await Promise.allSettled(pairs.map(p => p.client.connect()));
+  pairs.forEach((pair, i) => {
+    if (settled[i].status === "fulfilled") {
+      _chainSyncConnectBackoffUntil.delete(pair.backend);
+    } else {
+      _chainSyncConnectBackoffUntil.set(pair.backend, Date.now() + CHAIN_SYNC_CONNECT_BACKOFF_MS);
+    }
+  });
+  const hops: ChainSyncHop[] = pairs
+    .filter((_, i) => settled[i].status === "fulfilled")
+    .map(p => ({ backend: p.backend, client: p.client }));
+  try {
+    return await fn(hops);
+  } finally {
+    await Promise.allSettled(pairs.map(p => p.client.end()));
+  }
+}
+
+async function ensureChainSyncSchemas(hops: ChainSyncHop[]): Promise<void> {
+  for (const hop of hops) {
+    if (_chainSyncSchemaReadyFor.has(hop.backend)) continue;
+    try {
+      await ensureChainSyncSchema(hop.client);
+      _chainSyncSchemaReadyFor.add(hop.backend);
+    } catch (error) {
+      // A hop that cannot take the journal schema (unreachable, quota-dead)
+      // must not block syncing the reachable ones.
+      console.warn(
+        `[Database] Chain sync schema not installed on ${hop.backend}:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+  }
+}
+
+/** Runs one sync tick now (shared by the timer and request-path kicks). */
+export async function tickChainSync(): Promise<void> {
+  if (!chainSyncEnabled()) return;
+  if (_chainSyncRun) return _chainSyncRun;
+  _chainSyncRun = (async () => {
+    try {
+      await withChainSyncClients(async hops => {
+        if (hops.length < 2) return;
+        await ensureChainSyncSchemas(hops);
+        const serving = getActiveBackend();
+        const servingHop = hops.find(h => h.backend === serving);
+        // The serving hop is the only legitimate source. If it did not
+        // answer this tick (brief blip, or the pool's gated view lags the
+        // direct clients), skip the tick entirely rather than electing a
+        // fallback as source - replaying a stale hop over fresher ones
+        // would silently roll data back.
+        if (!servingHop) return;
+        // Epoch marks a serving-role change, not every tick: bump only when
+        // the serving hop actually moved, so epochs stay comparable across
+        // hops (a stale process can tell it is no longer the source).
+        if (_chainSyncEpochBackend !== servingHop.backend) {
+          _chainSyncEpochBackend = servingHop.backend;
+          await recordServingEpoch(servingHop.client, servingHop.backend).catch(() => undefined);
+        }
+        const results = await runChainSyncTick(hops, servingHop.backend);
+        const applied = results.reduce((sum, r) => sum + r.applied, 0);
+        if (applied > 0) {
+          console.log(
+            `[Database] Chain sync: replayed ${applied} change(s) from ${servingHop.backend} ` +
+              results.map(r => `${r.backend}=${r.applied}${r.swept ? " (sweep)" : ""}`).join(", ")
+          );
+        }
+        await pruneServingJournal(servingHop.client, servingHop.backend, hops).catch(() => undefined);
+        _chainSyncLastTickAt = Date.now();
+      });
+    } catch (error) {
+      console.warn(
+        "[Database] Chain sync tick failed:",
+        error instanceof Error ? error.message : error
+      );
+    } finally {
+      _chainSyncRun = null;
+    }
+  })();
+  return _chainSyncRun;
+}
+
+/**
+ * Throttled opportunistic tick for request paths (serverless instances have
+ * no long-lived loop). At most one tick per interval; never blocks the
+ * caller - fire and forget with errors swallowed into the tick itself.
+ */
+export function kickChainSync(): void {
+  if (!chainSyncEnabled()) return;
+  const now = Date.now();
+  if (now - _chainSyncLastTickAt < chainSyncIntervalMsFromEnv()) return;
+  void tickChainSync();
+}
+
+/** Starts the interval loop (long-running server). Returns a stop function. */
+export function startChainSync(): () => void {
+  if (!chainSyncEnabled()) return () => undefined;
+  if (_chainSyncTimer) return stopChainSync;
+  _chainSyncTimer = setInterval(() => { void tickChainSync(); }, chainSyncIntervalMsFromEnv());
+  if (typeof _chainSyncTimer.unref === "function") _chainSyncTimer.unref();
+  // First tick shortly after boot so a warm standby is current before the
+  // first outage, not one interval later.
+  setTimeout(() => { void tickChainSync(); }, 1_000).unref?.();
+  return stopChainSync;
+}
+
+export function stopChainSync(): void {
+  if (_chainSyncTimer) clearInterval(_chainSyncTimer);
+  _chainSyncTimer = null;
+}
+
+/**
+ * Failback gate for the pool: true only when the primary's cursor covers
+ * the serving standby's journal head. The pool caches the verdict per
+ * cooldown window (see FailoverPool), and this gate itself first checks
+ * the pool's own routing view: while the primary is still inside its
+ * cooldown (i.e. the pool has not even considered it a recovery
+ * candidate), the answer is false without dialing anything - a suspended
+ * primary must not be woken (or billed a connection) on every request.
+ */
+async function primaryCaughtUpGate(): Promise<boolean> {
+  const primaryState = getBackendStates().find(s => s.backend === "primary");
+  if (primaryState?.down) return false;
+  // Fast path: while the pool itself still considers the primary
+  // unavailable (inside cooldown, or never marked recovered), do not
+  // dial it just to ask whether it has caught up.
+  if (getActiveBackend() === "primary") return true;
+  return withChainSyncClients(async hops => {
+    const servingName = getActiveBackend();
+    if (servingName === "primary") return true;
+    const primary = hops.find(h => h.backend === "primary");
+    const serving = hops.find(h => h.backend === servingName);
+    // Cannot prove catch-up when either side will not answer: keep serving
+    // from the standby. The pool re-asks after its cooldown window.
+    if (!primary || !serving) return false;
+    await ensureChainSyncSchemas(hops);
+    return isPrimaryCaughtUp(primary.client, serving.client, serving.backend);
+  });
+}
+
+/**
+ * Admin status: per-hop lag against the serving database's journal.
+ * Reads only the serving hop directly (one short-lived client) plus the
+ * pool's in-memory routing view for the rest - dialing every configured
+ * hop on a page load would wake suspended computes, which the status
+ * module's routing view is explicitly designed never to do. Targets the
+ * serving hop cannot name a cursor for report zeros (not yet synced, or
+ * schema not installed there yet).
+ */
+export async function getChainSyncAdminStatus(): Promise<ChainSyncStatus> {
+  const serving = getActiveBackend();
+  if (!chainSyncEnabled()) return { enabled: false, serving, targets: [] };
+  const chain = configuredChainUrls();
+  if (chain.length < 2) return { enabled: true, serving, targets: [] };
+  const servingHop = chain.find(h => h.backend === serving) ?? chain[0];
+  const client = chainSyncClient(servingHop.directUrl, servingHop.backend);
+  try {
+    await client.connect();
+    // Read-only: never DDL on an admin status request. If the schema is
+    // not installed yet the queries below fail soft to zeros.
+    return await getChainSyncStatus(client, chain.map(h => h.backend), serving);
+  } catch {
+    return { enabled: true, serving, targets: [] };
+  } finally {
+    await client.end().catch(() => undefined);
+  }
 }
 
 function scheduleReconciliation(reason: "failover" | "failback"): void {
@@ -189,6 +444,9 @@ export async function getDb(): Promise<Database | null> {
             cooldownMs: failoverCooldownMsFromEnv(),
             onFailover: useReconcile ? () => scheduleReconciliation("failover") : undefined,
             onPrimaryRecovered: useReconcile ? () => scheduleReconciliation("failback") : undefined,
+            // Failback gate: a recovered primary only resumes serving once
+            // chain sync has replayed the standby's journal onto it.
+            primaryCaughtUp: chainSyncEnabled() ? primaryCaughtUpGate : undefined,
           }) as unknown as pg.Pool)
         : primaryPool;
       _db = drizzle(_pool);
@@ -311,6 +569,10 @@ export async function closeDatabase(): Promise<void> {
   _db = null;
   _reconciliationRun = null;
   _reconciliationReady = false;
+  _chainSyncSchemaReadyFor.clear();
+  _chainSyncEpochBackend = null;
+  _chainSyncLastTickAt = 0;
+  stopChainSync();
   if (!pool) return;
   await pool.end().catch(error => {
     console.warn(

@@ -561,6 +561,13 @@
       "when": 1798579200000,
       "tag": "0079_workspace_location_label",
       "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1798665600000,
+      "tag": "0080_chain_sync_journal",
+      "breakpoints": true
     }
   ]
 }

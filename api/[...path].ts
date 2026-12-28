@@ -95,12 +95,29 @@ function kickAutomationScheduler(url: string | undefined) {
   }
 }
 
+/**
+ * Any request that reaches the API is also a chance to advance chain-wide
+ * runtime sync: a throttled, fire-and-forget tick replays the serving
+ * database's change journal to every other reachable hop, so fallbacks stay
+ * current on a serverless deployment with no long-lived loop (the health
+ * route alone is not called often enough to carry this).
+ */
+function kickChainSyncForRequest(url: string | undefined) {
+  if (isSchedulerSelfCallPath(url)) return;
+  try {
+    getCoDeployedModule().kickChainSync();
+  } catch {
+    // The tick is opportunistic: when the database (or the bundle) is not ready yet, the next request tries again.
+  }
+}
+
 /** Runs the database-backed bootstrap, unless the request needs no database at all. */
 async function prepareDatabaseForRequest(url: string | undefined) {
   if (!needsDatabaseBootstrap(url)) return;
   await ensureSchemaReady();
   kickProcessRecoverySweep();
   kickAutomationScheduler(url);
+  kickChainSyncForRequest(url);
 }
 
 const RESPONSE_HEADERS = ["cache-control", "content-type", "location", "pragma", "set-auth-jwt", "vary"] as const;

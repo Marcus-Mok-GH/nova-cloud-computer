@@ -606,4 +606,55 @@ describe("FailoverPool with a long standby chain (BACKUP..BACKUP5)", () => {
     expect(onPrimaryRecovered).toHaveBeenCalledTimes(1);
     expect(onFailover).toHaveBeenCalledTimes(1);
   });
+
+  it("holds failback while the primary is not caught up, then returns when the gate opens", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool();
+    const gate = vi.fn().mockResolvedValue(false);
+    const pool = new FailoverPool({
+      primary,
+      standbys: [{ backend: "backup", create: () => backup }],
+      cooldownMs: 60_000,
+      primaryCaughtUp: gate,
+    });
+
+    await pool.query("select 1"); // failover: primary down, backup serving
+    expect(pool.activeBackend).toBe("backup");
+    expect(gate).not.toHaveBeenCalled(); // never consulted before a recovery candidate exists
+
+    vi.advanceTimersByTime(60_001);
+    primary.query.mockResolvedValue({ rows: [{ ok: 1 }] });
+    await pool.query("select 2"); // gate says not caught up: stay on backup
+    expect(gate).toHaveBeenCalledTimes(1);
+    expect(primary.query).toHaveBeenCalledTimes(1); // only the original failing attempt
+    expect(pool.activeBackend).toBe("backup");
+
+    await pool.query("select 3"); // verdict cached within the cooldown window
+    expect(gate).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(60_001);
+    gate.mockResolvedValue(true);
+    await pool.query("select 4"); // caught up: traffic returns to the primary
+    expect(gate).toHaveBeenCalledTimes(2);
+    expect(primary.query).toHaveBeenCalledTimes(2);
+    expect(pool.activeBackend).toBe("primary");
+  });
+
+  it("treats a throwing gate as not caught up instead of failing the query", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool();
+    const pool = new FailoverPool({
+      primary,
+      standbys: [{ backend: "backup", create: () => backup }],
+      cooldownMs: 60_000,
+      primaryCaughtUp: vi.fn().mockRejectedValue(new Error("gate dial failed")),
+    });
+
+    await pool.query("select 1");
+    vi.advanceTimersByTime(60_001);
+    primary.query.mockResolvedValue({ rows: [{ ok: 1 }] });
+    const result = await pool.query("select 2");
+    expect(result).toEqual({ rows: [{ ok: 1 }] });
+    expect(pool.activeBackend).toBe("backup");
+  });
 });

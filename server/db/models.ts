@@ -175,6 +175,23 @@ export async function setCommunicationStyleForUser(ownerId: number, style: strin
   return trimmed;
 }
 
+/** The workspace's saved IANA timezone, learned from the browser or named over Telegram. */
+export async function getWorkspaceTimezoneForUser(ownerId: number) {
+  const db = await requireDb();
+  const workspace = await getOrCreateWorkspace(ownerId);
+  const [row] = await db.select({ timezone: workspaceSettings.timezone }).from(workspaceSettings).where(eq(workspaceSettings.workspaceId, workspace.id)).limit(1);
+  return row?.timezone ?? null;
+}
+
+/** Persists the workspace timezone so Telegram automation runs can reuse it. */
+export async function setWorkspaceTimezoneForUser(ownerId: number, timezone: string) {
+  const db = await requireDb();
+  const workspace = await getOrCreateWorkspace(ownerId);
+  const trimmed = timezone.trim().slice(0, 80);
+  await db.update(workspaceSettings).set({ timezone: trimmed, updatedAt: new Date() }).where(eq(workspaceSettings.workspaceId, workspace.id));
+  return trimmed;
+}
+
 /** The user's saved personalisation controls and distilled profile. */
 export async function getPersonalisationForUser(ownerId: number): Promise<PersonalisationSettings> {
   const settings = await getOrCreateWorkspaceSettings(ownerId);

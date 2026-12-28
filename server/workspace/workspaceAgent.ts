@@ -38,8 +38,10 @@ import {
   getUserOnboarding,
   getPreferredLanguageForUser,
   getWorkspaceComputer,
+  getWorkspaceTimezoneForUser,
   listChatMessagesForUser,
   renameChatIfDefaultForUser,
+  setWorkspaceTimezoneForUser,
   type PersonalisationDetail,
   type PersonalisationExpertise,
   type PersonalisationProactiveness,
@@ -778,8 +780,61 @@ ${
     const modesEnabled = !ultraplan && !options.emailReply && !options.agentChat;
     const priorMessages =
       (await listChatMessagesForUser(ownerId, chatId)) ?? [];
+    // Resolve the timezone automation schedules run in. A live web request
+    // supplies the browser zone; it is also saved so later Telegram runs can
+    // reuse it. Telegram has no browser zone, so its runs fall back to the
+    // saved workspace zone, then to the most recent automation's zone. All of
+    // this is best-effort: a lookup failure simply leaves the zone unresolved
+    // and the scheduling tools ask over Telegram (or fail closed on web).
+    const isValidScheduleTimezone = (value: string | null | undefined) => {
+      if (!value) return false;
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: value }).format();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    let effectiveScheduleTimezone =
+      options.scheduleTimezone &&
+      isValidScheduleTimezone(options.scheduleTimezone)
+        ? options.scheduleTimezone
+        : undefined;
+    if (
+      options.scheduleUserMessage !== undefined &&
+      !options.emailReply &&
+      !options.agentChat &&
+      (options.channel === "web" || options.channel === "telegram")
+    ) {
+      try {
+        if (effectiveScheduleTimezone) {
+          if (options.channel === "web")
+            await setWorkspaceTimezoneForUser(
+              ownerId,
+              effectiveScheduleTimezone
+            ).catch(() => undefined);
+        } else {
+          const savedTimezone =
+            typeof getWorkspaceTimezoneForUser === "function"
+              ? await getWorkspaceTimezoneForUser(ownerId).catch(() => null)
+              : null;
+          if (savedTimezone && isValidScheduleTimezone(savedTimezone)) {
+            effectiveScheduleTimezone = savedTimezone;
+          } else if (options.channel === "telegram") {
+            const { listUserAutomations } = await import("../userAutomations");
+            const rows = await listUserAutomations(ownerId).catch(() => []);
+            const latest = [...rows]
+              .reverse()
+              .find(row => isValidScheduleTimezone(row.scheduleTimezone));
+            if (latest) effectiveScheduleTimezone = latest.scheduleTimezone;
+          }
+        }
+      } catch {
+        // Timezone resolution must never block the run.
+      }
+    }
     const pendingScheduleClarification =
-      options.channel === "web" &&
+      (options.channel === "web" || options.channel === "telegram") &&
       options.scheduleUserMessage !== undefined
         ? applicableScheduleClarification(
             priorMessages,
@@ -923,17 +978,33 @@ ${
     // next actions that sit under the reply, which Telegram cannot render, so
     // the tool is withheld from every Telegram run (mode allowlists included).
     // Inbound-email runs drop it through their own strict allowlist below.
+    // The automation tools need a live request carrying the exact latest
+    // user message (their guard input). Web runs supply the browser timezone;
+    // Telegram runs reuse the saved workspace timezone (or ask which timezone
+    // to use when none is known yet), so they are withheld only from
+    // email-reply and personal-agent runs, which have neither guard input.
+    // list_automations and delete_automation need no timezone at all, so on
+    // Telegram they are offered even before a timezone is known; create and
+    // edit stay offered there too so the tools can ask for the timezone
+    // through the clarification flow instead of the model having no tool.
+    const isAutomationTool = (name: string) =>
+      name === "schedule_automation" ||
+      name === "list_automations" ||
+      name === "edit_automation" ||
+      name === "delete_automation";
+    const automationToolsAllowed = (name: string) =>
+      !isAutomationTool(name) ||
+      (!options.emailReply &&
+        !options.agentChat &&
+        options.scheduleUserMessage !== undefined &&
+        (options.channel === "telegram" ||
+          (options.channel === "web" && Boolean(effectiveScheduleTimezone))));
     const allTools = workspaceToolsForConnectors(connectedConnectors).filter(
       tool =>
         !(options.channel === "telegram" &&
           (tool.function.name === "follow_up" ||
             tool.function.name === "preview_file")) &&
-        (tool.function.name !== "schedule_automation" ||
-          (options.channel === "web" &&
-            !options.emailReply &&
-            !options.agentChat &&
-            options.scheduleUserMessage !== undefined &&
-            Boolean(options.scheduleTimezone)))
+        automationToolsAllowed(tool.function.name)
     );
     // The full toolkit an ordinary build turn gets: everything the previous
     // filter allowed, minus the plan-writing tools and the chat transition tool.
@@ -958,14 +1029,7 @@ ${
         (name === "request_purchase" || name === "send_agent_email")
       )
         return false;
-      if (
-        name === "schedule_automation" &&
-        (options.channel !== "web" ||
-          options.agentChat ||
-          options.scheduleUserMessage === undefined ||
-          !options.scheduleTimezone)
-      )
-        return false;
+      if (!automationToolsAllowed(name)) return false;
       return true;
     });
     // Chat mode is research-only: no tool that can change anything, plus the
@@ -1947,13 +2011,12 @@ ${
               // like the agent's own tool calls.
               subTool => emitTool(subTool),
               options.agentChat,
-              options.channel === "web" &&
+              (options.channel === "web" || options.channel === "telegram") &&
                 !options.agentChat &&
-                options.scheduleUserMessage !== undefined &&
-                options.scheduleTimezone !== undefined
+                options.scheduleUserMessage !== undefined
                 ? {
                     userMessage: options.scheduleUserMessage,
-                    timezone: options.scheduleTimezone,
+                    timezone: effectiveScheduleTimezone,
                     clarification: pendingScheduleClarification,
                   }
                 : undefined

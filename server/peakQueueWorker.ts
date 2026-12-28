@@ -157,6 +157,7 @@ async function dispatchTelegramItem(item: InferenceQueueItem, payload: Inference
     agentText: item.content,
     uploadContext: payload.uploadContext,
     imageAttachments: payload.images,
+    scheduleUserMessage: payload.scheduleUserMessage ?? item.content,
     requestStartedAtMs: Date.now(),
   });
   if (!result.delivered) {

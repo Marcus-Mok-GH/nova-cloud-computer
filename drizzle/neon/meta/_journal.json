@@ -547,6 +547,13 @@
       "when": 1798406400000,
       "tag": "0077_nova_api_error_logs_read_at",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798492800000,
+      "tag": "0078_workspace_timezone",
+      "breakpoints": true
     }
   ]
 }

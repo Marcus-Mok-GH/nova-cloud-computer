@@ -1,8 +1,14 @@
-import { planAutomation } from "../automationPlanner";
+import {
+  planAutomation,
+  planAutomationEdit,
+} from "../automationPlanner";
 import { isValidCron } from "../cron";
-import { withWallClockSchedule } from "@shared/automationSchedule";
+import {
+  deriveScheduleForm,
+  withWallClockSchedule,
+} from "@shared/automationSchedule";
 import { recordScheduleClarification } from "../schedulingClarification";
-import type { ToolCtx } from "./types";
+import type { ToolCtx, ToolExecution } from "./types";
 
 function validTimezone(timezone: string): boolean {
   try {
@@ -13,7 +19,101 @@ function validTimezone(timezone: string): boolean {
   }
 }
 
-/** Build and create one recurring automation from the exact current web message. */
+const automationToolsWebOnlyResult = (verb: string): ToolExecution => ({
+  ok: false,
+  result: `No automation was ${verb}: automation tools are available only from a live Nova web-chat or Telegram request. Ask the user to retry from the web chat or Telegram.`,
+  action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
+});
+
+function automationChannelAllowed(channel?: string): boolean {
+  return channel === "web" || channel === "telegram";
+}
+
+const TIMEZONE_QUESTION =
+  "Which timezone should I use for this schedule? Reply with your city and country, or an IANA timezone like Asia/Tokyo.";
+
+/**
+ * Best-effort IANA zone named in free text ("Tokyo", "Europe/London",
+ * "my timezone is America/New_York"). Exact full-name matches win; otherwise
+ * a city segment that maps to exactly one supported zone is accepted.
+ * Returns undefined when nothing unambiguous is named - never guess.
+ */
+function inferTimezoneFromText(text: string): string | undefined {
+  const supported =
+    typeof Intl.supportedValuesOf === "function"
+      ? Intl.supportedValuesOf("timeZone")
+      : [];
+  if (!supported.length) return undefined;
+  const haystack = ` ${text.toLowerCase()} `;
+  const exact = supported.find(zone =>
+    haystack.includes(` ${zone.toLowerCase()} `)
+  );
+  if (exact) return exact;
+  const cityMatches = supported.filter(zone => {
+    const city = zone.split("/").pop()?.toLowerCase().replace(/_/g, " ");
+    return city ? haystack.includes(` ${city} `) || haystack.includes(` ${city},`) : false;
+  });
+  return cityMatches.length === 1 ? cityMatches[0] : undefined;
+}
+
+function resolvedTimezone(
+  ctx: ToolCtx,
+  fallbackTimezone?: string
+): string | undefined {
+  const candidates = [ctx.scheduleTimezone, fallbackTimezone];
+  for (const candidate of candidates) {
+    if (candidate && validTimezone(candidate)) return candidate;
+  }
+  if (ctx.channel === "telegram") {
+    const fromReply = ctx.scheduleClarification?.clarifications.at(-1);
+    if (fromReply) {
+      const inferred = inferTimezoneFromText(fromReply);
+      if (inferred) return inferred;
+    }
+    const inferredFromRequest = inferTimezoneFromText(
+      typeof ctx.args.request === "string" ? ctx.args.request : ""
+    );
+    if (inferredFromRequest) return inferredFromRequest;
+  }
+  return undefined;
+}
+
+/** The automation ids the model passed, as positive integers (empty = none/invalid). */
+function automationIds(ctx: ToolCtx): number[] {
+  // delete_automation takes one `id` or several `ids`; edit_automation one
+  // `id`. Combine both spellings so either shape resolves.
+  const rawIds = ctx.args.ids;
+  const values = [
+    ...(Array.isArray(rawIds) ? rawIds : rawIds === undefined ? [] : [rawIds]),
+    ...(ctx.args.id === undefined ? [] : [ctx.args.id]),
+  ];
+  return values.filter(
+    (value): value is number =>
+      typeof value === "number" && Number.isInteger(value) && value > 0
+  );
+}
+
+function automationNotFound(
+  ctx: ToolCtx,
+  ids: number[],
+  missing: number[]
+): ToolExecution {
+  return {
+    ok: false,
+    result:
+      `No automation with id ${missing.join(", ")} exists in this workspace. ` +
+      `Call list_automations to see the valid ids${
+        ids.length ? ` (requested: ${ids.join(", ")})` : ""
+      }; the id argument was ${JSON.stringify(ctx.args.id ?? ctx.args.ids)}.`,
+    action: {
+      kind: "tool" as const,
+      name: "automation",
+      operation: "failed" as const,
+    },
+  };
+}
+
+/** Build and create one recurring automation from the exact current web or Telegram message. */
 export async function toolScheduleAutomation(ctx: ToolCtx) {
   const request = ctx.args.request;
   if (typeof request !== "string" || request !== ctx.scheduleUserMessage) {
@@ -24,16 +124,34 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
       action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
     };
   }
-  if (!ctx.channel || ctx.channel !== "web") {
+  if (!automationChannelAllowed(ctx.channel)) {
     return {
       ok: false,
       result:
-        "No automation was created: scheduling is available only from a live Nova web-chat request. Ask the user to retry from the web chat.",
+        "No automation was created: scheduling is available only from a live Nova web-chat or Telegram request. Ask the user to retry from the web chat or Telegram.",
       action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
     };
   }
-  const timezone = ctx.scheduleTimezone;
-  if (!timezone || !validTimezone(timezone)) {
+  const savePendingClarification = async (question: string) => {
+    if (!ctx.chatId) return;
+    await recordScheduleClarification(ctx.ownerId, ctx.chatId, {
+      request: ctx.scheduleClarification?.request ?? request,
+      clarifications: [
+        ...(ctx.scheduleClarification?.clarifications ?? []),
+        ...(ctx.scheduleClarification ? [request] : []),
+      ],
+      question,
+    });
+  };
+  const timezone = resolvedTimezone(ctx);
+  if (!timezone) {
+    if (ctx.channel === "telegram") {
+      await savePendingClarification(TIMEZONE_QUESTION);
+      return {
+        ok: true,
+        result: `No automation was created yet because Nova does not know which timezone to use over Telegram. Ask the user this concise question: ${TIMEZONE_QUESTION} If they answer it, call schedule_automation with only their exact latest reply; the original request is retained and their answer will be appended automatically. Do not ask them to restate the full request. If they send an unrelated message, handle it normally without reusing this request.`,
+      };
+    }
     return {
       ok: false,
       result:
@@ -51,17 +169,6 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
         `Clarification: ${request}`,
       ].join("\n\n")
     : request;
-  const savePendingClarification = async (question: string) => {
-    if (!ctx.chatId) return;
-    await recordScheduleClarification(ctx.ownerId, ctx.chatId, {
-      request: ctx.scheduleClarification?.request ?? request,
-      clarifications: [
-        ...(ctx.scheduleClarification?.clarifications ?? []),
-        ...(ctx.scheduleClarification ? [request] : []),
-      ],
-      question,
-    });
-  };
   const plan = await planAutomation(ctx.ownerId, planningRequest, timezone);
   if (plan.needsClarification) {
     const clarificationQuestion =
@@ -138,4 +245,252 @@ export async function toolScheduleAutomation(ctx: ToolCtx) {
       action: { kind: "tool" as const, name: "schedule automation", operation: "failed" as const },
     };
   }
+}
+
+/** List this workspace's automations so the model can refer to them by id. */
+export async function toolListAutomations(ctx: ToolCtx): Promise<ToolExecution> {
+  if (!automationChannelAllowed(ctx.channel)) {
+    return automationToolsWebOnlyResult("listed");
+  }
+  const { listUserAutomations } = await import("../userAutomations");
+  const rows = await listUserAutomations(ctx.ownerId);
+  if (!rows.length) {
+    return {
+      ok: true,
+      result:
+        "This workspace has no automations yet. Call schedule_automation with the user's exact latest message to create one.",
+      action: { kind: "tool" as const, name: "automations", operation: "listed" as const },
+    };
+  }
+  const lines = rows.map(row => {
+    const form = deriveScheduleForm({
+      scheduleCron: row.scheduleCron,
+      scheduleTimezone: row.scheduleTimezone,
+      definition: row.definition ?? {},
+    });
+    const schedule = form.advanced
+      ? `cron ${row.scheduleCron} (${row.scheduleTimezone})`
+      : `${form.frequency} at ${form.time}${
+          form.frequency === "weekly" || form.frequency === "custom"
+            ? ` on weekdays ${form.weekdays.join(",") || "(every day)"}`
+            : ""
+        } (${row.scheduleTimezone})`;
+    const lastRun = row.lastRunAt
+      ? `last run ${new Date(row.lastRunAt).toISOString().slice(0, 10)}`
+      : "never run";
+    return `Automation ${row.id} - ${row.name} [${row.enabled ? "enabled" : "paused"}; ${schedule}; ${lastRun}]: ${row.instructions}`;
+  });
+  return {
+    ok: true,
+    result:
+      "Automations in this workspace (refer to them by id in edit_automation and delete_automation):\n" +
+      lines.join("\n"),
+    action: { kind: "tool" as const, name: "automations", operation: "listed" as const },
+  };
+}
+
+/**
+ * Revise one existing automation from the exact current web or Telegram message.
+ * The edit planner compiles the change into a complete revised plan; the
+ * server-owned runtime block and schedule-semantics marker are preserved
+ * exactly as the web UI's apply path preserves them, and an optimistic
+ * concurrency check stops a stale write from overwriting a newer edit.
+ */
+export async function toolEditAutomation(ctx: ToolCtx): Promise<ToolExecution> {
+  const request = ctx.args.request;
+  if (typeof request !== "string" || request !== ctx.scheduleUserMessage) {
+    return {
+      ok: false,
+      result:
+        "No automation was edited: request must exactly match the user's latest message. Retry with that exact message unchanged; do not ask the user to restate it.",
+      action: { kind: "tool" as const, name: "edit automation", operation: "failed" as const },
+    };
+  }
+  if (!automationChannelAllowed(ctx.channel)) {
+    return automationToolsWebOnlyResult("edited");
+  }
+  const ids = automationIds(ctx);
+  if (ids.length !== 1) {
+    return {
+      ok: false,
+      result:
+        "No automation was edited: edit_automation edits exactly one automation. Call list_automations, pick the id, and retry with that single id.",
+      action: { kind: "tool" as const, name: "edit automation", operation: "failed" as const },
+    };
+  }
+  const id = ids[0];
+  const {
+    getUserAutomation,
+    updateUserAutomation,
+    withPreservedRuntime,
+  } = await import("../userAutomations");
+  const existing = await getUserAutomation(ctx.ownerId, id);
+  if (!existing) return automationNotFound(ctx, ids, [id]);
+
+  const planningRequest = ctx.scheduleClarification
+    ? [
+        ctx.scheduleClarification.request,
+        ...ctx.scheduleClarification.clarifications.map(
+          answer => `Clarification: ${answer}`
+        ),
+        `Clarification: ${request}`,
+      ].join("\n\n")
+    : request;
+  const savePendingClarification = async (question: string) => {
+    if (!ctx.chatId) return;
+    await recordScheduleClarification(ctx.ownerId, ctx.chatId, {
+      request: ctx.scheduleClarification?.request ?? request,
+      clarifications: [
+        ...(ctx.scheduleClarification?.clarifications ?? []),
+        ...(ctx.scheduleClarification ? [request] : []),
+      ],
+      question,
+    });
+  };
+
+  const timezone = resolvedTimezone(ctx, existing.scheduleTimezone);
+  if (!timezone) {
+    if (ctx.channel === "telegram") {
+      await savePendingClarification(TIMEZONE_QUESTION);
+      return {
+        ok: true,
+        result: `No automation was edited yet because Nova does not know which timezone to use over Telegram. Ask the user this concise question: ${TIMEZONE_QUESTION} If they answer it, call edit_automation again with the same id and only their exact latest reply as request; the original edit request is retained and their answer will be appended automatically. Do not ask them to restate the full request. If they send an unrelated message, handle it normally without reusing this request.`,
+      };
+    }
+    return {
+      ok: false,
+      result:
+        "No automation was edited because the browser timezone is missing or invalid. Ask the user to refresh Nova and try again.",
+      action: { kind: "tool" as const, name: "edit automation", operation: "failed" as const },
+    };
+  }
+
+  const plan = await planAutomationEdit(
+    ctx.ownerId,
+    {
+      name: existing.name,
+      instructions: existing.instructions,
+      frequency: existing.frequency,
+      scheduleCron: existing.scheduleCron,
+      scheduleTimezone: existing.scheduleTimezone,
+      executionPrompt: existing.executionPrompt,
+      args: existing.args ?? {},
+      definition: existing.definition ?? {},
+    },
+    planningRequest,
+    timezone
+  );
+  if (plan.needsClarification) {
+    const clarificationQuestion =
+      typeof plan.clarificationQuestion === "string" &&
+      plan.clarificationQuestion.trim()
+        ? plan.clarificationQuestion.trim()
+        : "Which detail should I change?";
+    await savePendingClarification(clarificationQuestion);
+    return {
+      ok: true,
+      result: `No automation was edited because a detail is ambiguous. Ask the user this concise question: ${clarificationQuestion} If they answer it, call edit_automation again with the same id and only their exact latest reply as request; the original edit request is retained and their answer will be appended automatically. Do not ask them to restate the full request. If they send an unrelated message, handle it normally without reusing this request.`,
+    };
+  }
+  if (plan.definition.requiresApproval === true) {
+    return {
+      ok: false,
+      result:
+        "No automation was edited. This revised plan is marked as requiring approval because it is destructive, irreversible, security-sensitive, requests secrets, or depends on an unavailable integration. Explain the limitation and ask the user for explicit approval or a safer revised request; do not apply it automatically.",
+      action: { kind: "tool" as const, name: "edit automation", operation: "failed" as const },
+    };
+  }
+  if (!isValidCron(plan.scheduleCron)) {
+    const clarificationQuestion = "What schedule timing should I use?";
+    await savePendingClarification(clarificationQuestion);
+    return {
+      ok: false,
+      result: `No automation was edited because the generated schedule is invalid. Ask the user: ${clarificationQuestion} Pass their exact next reply to edit_automation with the same id; Nova will append it to the original edit request. Do not ask them to restate the full request.`,
+      action: { kind: "tool" as const, name: "edit automation", operation: "failed" as const },
+    };
+  }
+
+  // Mirror the web UI's apply path (app.ts PATCH): the planner's definition
+  // keeps the runner's runtime block, and because a schedule edit stamps
+  // wall-clock semantics it goes through withWallClockSchedule rather than
+  // the definition-only preservation, exactly as a schedule save does.
+  const definition = withWallClockSchedule(
+    withPreservedRuntime(existing.definition ?? {}, plan.definition ?? {})
+  );
+  const updated = await updateUserAutomation(
+    ctx.ownerId,
+    id,
+    {
+      name: plan.name || existing.name,
+      instructions: plan.instructions?.trim()
+        ? plan.instructions
+        : existing.instructions,
+      frequency: plan.frequency,
+      scheduleCron: plan.scheduleCron,
+      scheduleTimezone: plan.scheduleTimezone,
+      executionPrompt: plan.executionPrompt,
+      args: plan.args ?? existing.args ?? {},
+      definition,
+    },
+    { expectedUpdatedAt: existing.updatedAt ?? undefined }
+  );
+  if (!updated) {
+    return {
+      ok: false,
+      result:
+        `No automation was edited: “${existing.name}” changed since it was read (it may have been edited or deleted in another tab or run). Call list_automations and retry against the current version.`,
+      action: { kind: "tool" as const, name: existing.name, operation: "failed" as const },
+    };
+  }
+  return {
+    ok: true,
+    result: `Edited “${updated.name}” (id ${updated.id}): ${plan.scheduleHuman}, ${updated.scheduleTimezone}. It is ${updated.enabled ? "still enabled" : "still paused"}; the change applies from its next scheduled run.`,
+    action: { kind: "tool" as const, name: updated.name, operation: "updated" as const },
+  };
+}
+
+/** Delete one or more of this workspace's automations by id. Irreversible. */
+export async function toolDeleteAutomation(ctx: ToolCtx): Promise<ToolExecution> {
+  if (!automationChannelAllowed(ctx.channel)) {
+    return automationToolsWebOnlyResult("deleted");
+  }
+  const ids = automationIds(ctx);
+  if (!ids.length) {
+    return {
+      ok: false,
+      result:
+        "No automation was deleted: pass the id (or ids) to delete. Call list_automations to see the valid ids; never guess one.",
+      action: { kind: "tool" as const, name: "automation", operation: "failed" as const },
+    };
+  }
+  const { getUserAutomation, deleteUserAutomation } = await import(
+    "../userAutomations"
+  );
+  const existingById = new Map<number, { name: string }>();
+  const missing: number[] = [];
+  for (const id of ids) {
+    const existing = await getUserAutomation(ctx.ownerId, id);
+    if (existing) existingById.set(id, { name: existing.name });
+    else missing.push(id);
+  }
+  if (missing.length) return automationNotFound(ctx, ids, missing);
+
+  const deletedNames: string[] = [];
+  for (const id of ids) {
+    const deleted = await deleteUserAutomation(ctx.ownerId, id);
+    if (!deleted) return automationNotFound(ctx, ids, [id]);
+    deletedNames.push(existingById.get(id)?.name ?? `automation ${id}`);
+  }
+  return {
+    ok: true,
+    result:
+      deletedNames.length === 1
+        ? `Deleted “${deletedNames[0]}” (id ${ids[0]}). It will no longer run; this cannot be undone.`
+        : `Deleted ${deletedNames.length} automations: ${deletedNames.join(", ")} (ids ${ids.join(", ")}). They will no longer run; this cannot be undone.`,
+    action: {
+      kind: "tool" as const,
+      name: deletedNames[0]?.slice(0, 60) || "automation",
+      operation: "deleted" as const,
+    },
+  };
 }

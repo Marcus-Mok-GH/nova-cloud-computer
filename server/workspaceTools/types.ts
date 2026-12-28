@@ -110,11 +110,11 @@ export type ToolCtx = {
   callId: string;
   /** Personal-agent context: scopes memory and gates the identity tools. */
   agentChat?: AgentChatRunOptions;
-  /** Exact latest web-chat user message; scheduling rejects any mismatch. */
+  /** Exact latest web-chat or Telegram user message; scheduling rejects any mismatch. */
   scheduleUserMessage?: string;
   /** Pending prior request, available only for its immediate clarification reply. */
   scheduleClarification?: ScheduleClarificationState;
-  /** Browser-provided IANA timezone, validated by the scheduling tool. */
+  /** Resolved IANA timezone (browser, saved workspace zone, or existing automation), validated by the scheduling tool. */
   scheduleTimezone?: string;
   /** Pre-resolved scope for the memory tools (undefined = shared scope). */
   memoryScope?: MemoryScope;

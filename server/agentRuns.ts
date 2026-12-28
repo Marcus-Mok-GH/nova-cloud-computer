@@ -158,6 +158,12 @@ export interface ExecuteTelegramRunInput {
   /** Attachment context appended to the agent's turn but hidden from the ack. */
   uploadContext?: string;
   imageAttachments?: string[];
+  /**
+   * Exact clean Telegram user message, supplied only for fresh (non-
+   * continuation) runs so the guarded automation tools can verify the
+   * model's request argument and resolve a pending clarification.
+   */
+  scheduleUserMessage?: string;
   requestStartedAtMs: number;
   /** Continuation segments pass the claimed ledger row; fresh runs omit it. */
   continuation?: { runId: number; segment: number };
@@ -233,6 +239,15 @@ export async function executeTelegramAgentRun(
       agentText + (uploadContext ?? ""),
       {
         channel: "telegram",
+        // Fresh Telegram turns persist the clean message (not the model turn
+        // with attachment context appended) so the clarification matcher and
+        // the web UI bubble both see exactly what the user typed.
+        ...(!isContinuation
+          ? {
+              persistedUserMessage: agentText,
+              scheduleUserMessage: input.scheduleUserMessage ?? agentText,
+            }
+          : {}),
         imageAttachments,
         deadlineAtMs,
         continuationPlanned: canChain && run !== undefined,

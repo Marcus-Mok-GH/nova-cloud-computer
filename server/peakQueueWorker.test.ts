@@ -174,7 +174,7 @@ describe("advancePeakQueue", () => {
     const createdAt = new Date("2026-12-23T10:59:00.000Z");
     const startedAt = new Date("2026-12-23T11:00:00.000Z");
     spies.claimNextInferenceQueueItem.mockResolvedValue(
-      queueItem({ channel: "web", chatId: "chat-1", content: "do it", startedAt, createdAt })
+      queueItem({ channel: "web", chatId: "chat-1", content: "do it", startedAt, createdAt, payload: { scheduleUserMessage: "do it", scheduleTimezone: "Asia/Tokyo" } })
     );
     await advancePeakQueue();
     expect(spies.executeWebAgentRun).toHaveBeenCalledWith(
@@ -183,9 +183,29 @@ describe("advancePeakQueue", () => {
         chatId: "chat-1",
         content: "do it",
         stopRequestedAfter: createdAt,
+        scheduleUserMessage: "do it",
+        scheduleTimezone: "Asia/Tokyo",
       })
     );
     expect(spies.completeInferenceQueueItem).toHaveBeenCalledWith(1);
+  });
+
+  it("hands a deferred web turn its exact untrimmed message as the model text", async () => {
+    // Producers trim the queued content but preserve the exact message for
+    // the automation tools' verbatim guard; the model turn must be the
+    // exact text (persisted bubble stays the trimmed queued content).
+    const exact = "  do it at 9am  ";
+    spies.claimNextInferenceQueueItem.mockResolvedValue(
+      queueItem({ channel: "web", chatId: "chat-1", content: "do it at 9am", payload: { scheduleUserMessage: exact, scheduleTimezone: "Asia/Tokyo" } })
+    );
+    await advancePeakQueue();
+    expect(spies.executeWebAgentRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: exact,
+        persistedUserMessage: "do it at 9am",
+        scheduleUserMessage: exact,
+      })
+    );
   });
 
   it("fails a web turn that throws so the queue keeps moving", async () => {
@@ -205,7 +225,22 @@ describe("advancePeakQueue", () => {
     expect(spies.executeTelegramAgentRun).toHaveBeenCalledWith(
       expect.objectContaining({ ownerId: 7, chatId: "chat-2", telegramChatId: "42", token: "bot-token" })
     );
+    expect(spies.executeTelegramAgentRun).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduleUserMessage: "hi" })
+    );
     expect(spies.completeInferenceQueueItem).toHaveBeenCalledWith(1);
+  });
+
+  it("hands a deferred Telegram turn its exact untrimmed message as the agent text", async () => {
+    const exact = "  hi at 9am  ";
+    spies.getTelegramCredentialsForUser.mockResolvedValue({ token: "bot-token", chatId: "42" });
+    spies.claimNextInferenceQueueItem.mockResolvedValue(
+      queueItem({ channel: "telegram", chatId: "chat-2", content: "hi at 9am", payload: { notifyChatId: "42", scheduleUserMessage: exact } })
+    );
+    await advancePeakQueue();
+    expect(spies.executeTelegramAgentRun).toHaveBeenCalledWith(
+      expect.objectContaining({ agentText: exact, scheduleUserMessage: exact })
+    );
   });
 
   it("fails a deferred Telegram turn when no delivery target resolves", async () => {

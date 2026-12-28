@@ -1,3 +1,27 @@
+2026-12-28 - feat(automations): let the agent list, edit and delete automations in chat (web and Telegram)
+
+The workspace agent could already create automations (`schedule_automation`)
+but had no way to see, change or remove the ones that exist, so "move my
+report to 6pm" or "delete the backup job" needed a trip to the Automations
+page. Three tools close that gap:
+`list_automations` returns every automation with its id, schedule and
+enabled/paused state; `edit_automation` compiles the user's exact latest
+message through the existing edit planner and applies the revised plan with
+an optimistic-concurrency guard (preserving the runner's runtime block and
+wall-clock semantics, keeping the enabled/paused state); and
+`delete_automation` removes one or several automations by id after checking
+every id exists, so a bad id deletes nothing. The whole family is also
+available in chat mode, where an automation request is the whole ask, and
+the system prompt now tells the agent to list before it edits or deletes
+and to ask which automation is meant when the request is vague. All four
+tools also run from Telegram: the clean Telegram message is threaded
+through both the direct webhook and the deferred peak-queue paths as the
+exact-message guard input, the workspace now remembers the last browser
+timezone (a new nullable `workspace_settings.timezone`, migration 0078) so
+Telegram runs reuse it - falling back to the most recent automation's zone,
+then to asking the user which timezone to use via the existing
+clarification flow rather than silently guessing UTC.
+
 2026-12-27 - feat(models): retier six picker models (DeepSeek/Mistral/GLM to Plus, Terra/Savant/Grok to Pro)
 
 Six catalogue slots change gating tier (routing unchanged): DeepSeek

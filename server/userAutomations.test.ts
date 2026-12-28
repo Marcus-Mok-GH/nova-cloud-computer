@@ -342,6 +342,78 @@ describe("updateUserAutomation re-anchoring", () => {
     expect(updates[0].set).not.toHaveProperty("expectedUpdatedAt");
   });
 
+  it("preserves the stored runtime atomically when preserveStoredRuntime is set", async () => {
+    // The runner writes its runtime under the claim timestamp, so the
+    // version guard can still match after a fresh runtime landed. The
+    // UPDATE itself must overlay the stored runtime (read inside the
+    // statement) rather than trusting the caller's definition snapshot.
+    const { updates } = fakeDb(baseRow, [baseRow]);
+    await updateUserAutomation(
+      3,
+      7,
+      {
+        definition: {
+          intent: "revised",
+          runtime: { chatId: "stale-chat" },
+        },
+      },
+      { preserveStoredRuntime: true }
+    );
+    const values = flattenSqlValues(updates[0].set.definition);
+    const sqlText = values.map(String).join(" ");
+    // The stored runtime is extracted from the column and overlaid with
+    // jsonb_build_object, after (outside) the incoming-definition merge.
+    expect(sqlText).toContain("jsonb_build_object");
+    expect(sqlText).toContain("runtime");
+    expect(sqlText.indexOf("||")).toBeLessThan(
+      sqlText.indexOf("jsonb_build_object")
+    );
+    // A runtime-less stored row must not gain a bogus `runtime: null` key:
+    // the statement strips the key when the stored block is absent.
+    expect(sqlText).toContain("case when");
+  });
+
+  it("keeps a runner runtime written under an unchanged updatedAt", async () => {
+    // Regression for the edit race: the runner finishes a run while the
+    // edit planner works, writing its final runtime with the SAME
+    // timestamp the row already carries (its claim time). The version
+    // guard therefore still matches, so only the atomic overlay can save
+    // the fresh runtime - and the revised definition must not resurrect
+    // keys the revision dropped (here: the old `steps`).
+    const claimAt = new Date("2026-08-18T09:00:00.000Z");
+    const row = {
+      ...baseRow,
+      updatedAt: claimAt,
+      definition: {
+        intent: "old",
+        steps: ["stale step"],
+        runtime: { chatId: "mission-1", lastRunSummary: "fresh summary" },
+      },
+    };
+    const { updates } = fakeDb(row, [row]);
+    await updateUserAutomation(
+      3,
+      7,
+      {
+        name: "Renamed",
+        definition: {
+          intent: "revised",
+          runtime: { chatId: "mission-1", lastRunSummary: "stale summary" },
+        },
+      },
+      { expectedUpdatedAt: claimAt, preserveStoredRuntime: true }
+    );
+    const sqlText = flattenSqlValues(updates[0].set.definition)
+      .map(String)
+      .join(" ");
+    // Revised definition is the merge base (no stored-definition merge
+    // first), the stored runtime overlays last, and the version guard
+    // still pins the write to the claim timestamp.
+    expect(sqlText.indexOf("coalesce")).toBeGreaterThan(sqlText.indexOf("||"));
+    expect(sqlText.indexOf("jsonb_build_object")).toBeGreaterThan(0);
+    expect(sqlText).toContain("case when");
+  });
+
   it("returns undefined when the version guard matches no row", async () => {
     const { } = fakeDb(baseRow, []);
     await expect(

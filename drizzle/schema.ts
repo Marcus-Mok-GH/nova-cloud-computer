@@ -41,7 +41,8 @@ personalisationEnabled: boolean("personalisationEnabled").default(false).notNull
 // built-in voice are implicit (no row); a user-defined id points at
 // workspace_personalities. Kept as a plain string so a deleted row simply
 // falls back to Default rather than breaking the workspace.
-activePersonalityId: varchar("activePersonalityId", { length: 40 }).default("default").notNull(), createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull(), updatedAt: timestamp("updatedAt", { withTimezone: true }).defaultNow().notNull() }, table => [uniqueIndex("workspace_settings_workspace_unique").on(table.workspaceId)]);
+activePersonalityId: varchar("activePersonalityId", { length: 40 }).default("default").notNull(), // The IANA timezone last seen from the user's browser (or named over Telegram). Automation schedules are wall-clock in a timezone, so Telegram runs reuse this saved zone instead of guessing one. NULL until a web chat supplies it or the user names one.
+timezone: varchar("timezone", { length: 80 }), createdAt: timestamp("createdAt", { withTimezone: true }).defaultNow().notNull(), updatedAt: timestamp("updatedAt", { withTimezone: true }).defaultNow().notNull() }, table => [uniqueIndex("workspace_settings_workspace_unique").on(table.workspaceId)]);
 /**
  * User-defined personalities: the named presets the composer picker selects
  * and Settings manages. Default (Nova's own voice) is not a row here - it is
@@ -392,6 +393,10 @@ export type InferenceQueuePayload = {
   planApprovalRevision?: string;
   /** Telegram: the chat id the deferred reply is pushed to. */
   notifyChatId?: string;
+  /** Web/Telegram: exact clean user message so deferred runs keep the automation guard inputs. */
+  scheduleUserMessage?: string;
+  /** Web: browser IANA timezone captured at admission for deferred automation runs. */
+  scheduleTimezone?: string;
   /** Inference API: the requested model id. */
   modelId?: string;
   /** Inference API: the BYOK row selected at admission, so a later active-model change cannot reroute the request. */

@@ -126,9 +126,9 @@ export type WorkspaceAgentOptions = {
    * that is already being answered.
    */
   emailReply?: boolean;
-  /** Exact latest web-chat user message for guarded schedule_automation calls. */
+  /** Exact latest web-chat or Telegram user message for guarded automation calls. */
   scheduleUserMessage?: string;
-  /** Browser's IANA timezone, passed as non-sensitive request metadata. */
+  /** Browser IANA timezone (web only); Telegram runs resolve the saved workspace zone instead. */
   scheduleTimezone?: string;
 };
 export type AgentChatRunOptions = {

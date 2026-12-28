@@ -105,6 +105,13 @@ describe("chatModeAllowsTool", () => {
       // ask, so chat mode may create one directly instead of routing through
       // plan approval.
       "generate_image",
+      // The whole automation family is the same exception: creating,
+      // listing, editing or deleting the automation the user named is the
+      // whole ask, bounded by each tool's own checks.
+      "schedule_automation",
+      "list_automations",
+      "edit_automation",
+      "delete_automation",
       "generate_presentation",
       "edit_presentation",
       "export_presentation",
@@ -142,6 +149,12 @@ describe("mode instructions", () => {
     // The image exception is stated in the prompt too, or the model would be
     // told to plan something the tool list says it may do.
     expect(block).toContain("generate_image");
+    // The automation exceptions are stated too, with the list-before-edit
+    // and ask-when-ambiguous rules the tools rely on.
+    expect(block).toContain("schedule_automation");
+    expect(block).toContain("list_automations");
+    expect(block).toContain("edit_automation");
+    expect(block).toContain("delete_automation");
   });
 
   it("names the conversation's plan document in the build instruction", () => {

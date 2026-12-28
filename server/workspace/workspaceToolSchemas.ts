@@ -1329,4 +1329,65 @@ export const WORKSPACE_TOOLS: GatewayToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "list_automations",
+      description:
+        "List this workspace's recurring automations with their ids, names, schedules, enabled/paused state and what each one does. Call this whenever the user asks about their automations, or before editing or deleting one, so you refer to automations by their real id and never guess one.",
+      parameters: {
+        type: "object",
+        properties: {},
+        required: [],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "edit_automation",
+      description:
+        "Edit one existing recurring automation - its schedule, task, name or run instructions. The id comes from list_automations (never guess one) and the request argument MUST be the user's exact latest message copied verbatim, unchanged and untrimmed. If any detail of the change is ambiguous, do not guess: ask one concise clarification question, then re-call edit_automation with the same id and only the user's exact answer; Nova appends it to the original edit request. Once clear and safe, apply the change immediately without asking for a separate final confirmation. The automation keeps its enabled/paused state. Never edit an automation into destructive, irreversible, security-sensitive, secret-dependent, or unavailable-integration work; the tool will reject such plans. To create a new automation use schedule_automation instead.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: {
+            type: "number",
+            description: "The id of the automation to edit, from list_automations.",
+          },
+          request: {
+            type: "string",
+            description: "The exact latest user message, copied verbatim without trimming or rewriting. For an edit clarification, this is only the user's answer; the tool appends it internally to the original edit request.",
+          },
+        },
+        required: ["id", "request"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "delete_automation",
+      description:
+        "Delete one or more of this workspace's recurring automations by id - the automation stops running immediately and this cannot be undone. Use this whenever the user asks to delete, remove, stop forever, or turn off for good an automation (pausing is different: point the user to the Automations page toggle for that). The ids come from list_automations - never guess one; when several automations exist or the request is vague about which one, list them and ask which one they mean first. Pass ids to delete several in one call. Never call this unless the user clearly asked for a deletion.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: {
+            type: "number",
+            description: "The id of the single automation to delete, from list_automations.",
+          },
+          ids: {
+            type: "array",
+            items: { type: "number" },
+            description: "Ids of several automations to delete in one call. Omit when deleting one by id.",
+          },
+        },
+        required: [],
+        additionalProperties: false,
+      },
+    },
+  },
 ];

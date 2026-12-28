@@ -79,6 +79,16 @@ export type UpdateUserAutomationOptions = {
    * concurrent runner write to `definition.runtime` is never clobbered.
    */
   clearScheduleSemantics?: boolean;
+  /**
+   * Atomically overlays the stored definition's `runtime` block onto the
+   * incoming definition inside the UPDATE itself, so a runner write that
+   * lands while the caller plans can never be overwritten by a definition
+   * snapshot taken earlier - even when the runner reuses its claim
+   * timestamp and the `expectedUpdatedAt` guard still matches. The
+   * incoming (revised) definition is the merge base: keys it omits are
+   * gone, and only the stored runtime block is carried over.
+   */
+  preserveStoredRuntime?: boolean;
 };
 
 export async function updateUserAutomation(ownerId: number, id: number, input: { name?: string; instructions?: string; frequency?: UserAutomationFrequency; scheduleCron?: string; scheduleTimezone?: string; executionPrompt?: string; args?: Record<string, unknown>; definition?: Record<string, unknown>; enabled?: boolean }, options?: UpdateUserAutomationOptions) {
@@ -88,6 +98,21 @@ export async function updateUserAutomation(ownerId: number, id: number, input: {
   if (input.frequency !== undefined) update.frequency = input.frequency;
   if (options?.clearScheduleSemantics) {
     update.definition = sql`${userAutomations.definition} - 'scheduleSemantics'` as unknown as Record<string, unknown>;
+  }
+  if (options?.preserveStoredRuntime && input.definition !== undefined && !options?.clearScheduleSemantics) {
+    // Start from the revised definition and overlay ONLY the stored
+    // runtime, as the outermost operation, so the stored block wins over
+    // anything in the incoming definition - including a stale runtime
+    // snapshot the caller embedded when it read the row - while keys the
+    // revision dropped stay dropped. When the stored definition has no
+    // runtime key the build yields a JSON null value, which would install
+    // a bogus `runtime: null`; coalesce the extracted block to '{}' and
+    // strip the key afterwards when it is still absent, so a runtime-less
+    // row stays runtime-less. (A stored runtime that is literally JSON
+    // null is indistinguishable here and is treated as absent - the
+    // runner never writes one.)
+    const incoming = JSON.stringify(input.definition);
+    update.definition = sql`(${incoming}::jsonb || jsonb_build_object('runtime', coalesce(${userAutomations.definition} -> 'runtime', '{}'::jsonb))) - case when coalesce(${userAutomations.definition} -> 'runtime', 'null'::jsonb) = 'null'::jsonb then 'runtime' else '' end` as unknown as Record<string, unknown>;
   }
   // Re-anchor the next fire to now only when the schedule actually starts
   // being enforced (the row is enabled) or its shape changes (the cron value

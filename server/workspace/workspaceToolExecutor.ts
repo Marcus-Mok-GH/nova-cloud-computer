@@ -52,7 +52,12 @@ import { toolThinker } from "../workspaceTools/thinker";
 import { toolAcceptOwnCoding, toolEditor } from "../workspaceTools/editor";
 import { toolRunBash, toolRunVmTask } from "../workspaceTools/vm";
 import { toolBrowse } from "../workspaceTools/browser";
-import { toolScheduleAutomation } from "../workspaceTools/scheduling";
+import {
+  toolDeleteAutomation,
+  toolEditAutomation,
+  toolListAutomations,
+  toolScheduleAutomation,
+} from "../workspaceTools/scheduling";
 import {
   type Computer,
   type ToolCtx,
@@ -122,7 +127,7 @@ export async function executeWorkspaceTool(
   agentChat?: AgentChatRunOptions,
   scheduleContext?: {
     userMessage: string;
-    timezone: string;
+    timezone?: string;
     clarification?: ScheduleClarificationState;
   }
 ): Promise<ToolExecution> {
@@ -183,6 +188,12 @@ export async function executeWorkspaceTool(
   switch (call.name) {
     case "schedule_automation":
       return toolScheduleAutomation(ctx);
+    case "list_automations":
+      return toolListAutomations(ctx);
+    case "edit_automation":
+      return toolEditAutomation(ctx);
+    case "delete_automation":
+      return toolDeleteAutomation(ctx);
     case "search_memories":
       return toolSearchMemories(ctx);
     case "read_memory":

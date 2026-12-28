@@ -505,9 +505,18 @@ async function readNimStreamedChat(
   let reasoning = "";
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
+  // [DONE] is the provider's end-of-answer marker. A provider may send it
+  // and then leave the body open (keep-alive), so stop reading as soon as
+  // it arrives instead of waiting for the socket to close or time out.
+  let gotDone = false;
   const handleLine = (line: string) => {
+    if (gotDone) return;
     const data = sseDataPayload(line);
-    if (data === null || data === "[DONE]") return;
+    if (data === null) return;
+    if (data === "[DONE]") {
+      gotDone = true;
+      return;
+    }
     try {
       const event = JSON.parse(data) as {
         choices?: Array<{
@@ -542,6 +551,10 @@ async function readNimStreamedChat(
       const { done, value } = await reader.read();
       if (done) break;
       framer.push(decoder.decode(value, { stream: true }));
+      if (gotDone) {
+        await reader.cancel().catch(() => {});
+        return { text, reasoning };
+      }
     }
   } catch (error) {
     // A stream that breaks mid-answer still carries whatever it already

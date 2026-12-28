@@ -143,13 +143,20 @@ function DelegationBrief({ activity }: { activity: ToolActivity }) {
   const longBrief = brief.length > 220;
   return (
     <div className="shrink-0 px-3.5 pt-2.5" data-testid="delegation-brief">
-      <p
-        className={`break-words whitespace-pre-wrap text-sm leading-6 text-muted-foreground ${
-          longBrief && !expanded ? "line-clamp-3" : ""
-        }`}
-      >
-        {brief}
-      </p>
+      {/* The expanded text scrolls inside its own bounded region: this
+          header sits above the panel body in a max-height frame, so an
+          unbounded brief would push the result (and the Show less
+          toggle below) out of the frame entirely. The bound is always
+          present; collapsed, the clamped text is far shorter than it. */}
+      <div className="max-h-48 overflow-y-auto">
+        <p
+          className={`break-words whitespace-pre-wrap text-sm leading-6 text-muted-foreground ${
+            longBrief && !expanded ? "line-clamp-3" : ""
+          }`}
+        >
+          {brief}
+        </p>
+      </div>
       {longBrief ? (
         <button
           type="button"
@@ -418,7 +425,7 @@ function groupActivities(activities: ToolActivity[]): ActivityGroup[] {
       const editorSteps: ToolActivity[] = [];
       while (
         index + 1 < activities.length &&
-        activities[index + 1].owner === "coding-specialist"
+        isEditorStep(activities[index + 1], activity)
       ) {
         index += 1;
         editorSteps.push(activities[index]);
@@ -429,6 +436,24 @@ function groupActivities(activities: ToolActivity[]): ActivityGroup[] {
     }
   }
   return groups;
+}
+
+/**
+ * Whether `candidate` is one of `editor`'s own steps. New rows carry the
+ * server-stamped `owner: "coding-specialist"`; rows persisted before that
+ * stamp existed have no owner, but their ids are still namespaced under
+ * the delegation call (`<editor call id>:<step id>` - the only producer
+ * that mints colon-namespaced ids), so they group too instead of
+ * rendering as loose Nova rows.
+ */
+function isEditorStep(
+  candidate: ToolActivity,
+  editor: ToolActivity
+): boolean {
+  return (
+    candidate.owner === "coding-specialist" ||
+    candidate.id.startsWith(`${editor.id}:`)
+  );
 }
 
 /** Renders display units as rows: an Editor unit carries its steps. */
@@ -502,11 +527,11 @@ function ProgressLog({ log }: { log: string[] }) {
 }
 
 /**
- * Whether a tool activity names who made the call. The server persists
- * `owner` on every row it writes now (Nova's own calls `nova`, a coding
- * specialist's steps `coding-specialist`); rows written before the field
- * existed carry nothing, and are treated as Nova's own calls - which is how
- * the server was emitting them all along.
+ * Whether a tool activity names who made the call. Only rows the server
+ * stamps carry `owner` today - the Editor specialist's own steps
+ * (`coding-specialist`); every other row derives its actor from the tool
+ * name client-side (see toolActivityActor). Rows with no owner and a
+ * non-delegation name read as Nova's own calls.
  */
 export function isOwnerTagged(activity: ToolActivity): boolean {
   return activity.owner !== undefined;
@@ -1233,6 +1258,18 @@ export function CodeTaskToolActivity({
   editorSteps?: ToolActivity[];
 }) {
   const running = activity.state === "running";
+  // The Editor's own calls, above whatever the outcome below them is.
+  // Rendered through PlainToolActivity so a long command keeps its
+  // expandable full text instead of collapsing to the program name in
+  // the one-liner. Shown in every state - a settled panel whose result
+  // detail is gone still has its steps to show.
+  const steps = editorSteps.length > 0 ? (
+    <div data-testid="editor-steps" className="mb-2.5 flex flex-col gap-1">
+      {editorSteps.map(step => (
+        <PlainToolActivity key={step.id} activity={step} />
+      ))}
+    </div>
+  ) : null;
   return (
     <CollapsibleToolPanel
       testId="code-task-tool-activity"
@@ -1242,54 +1279,19 @@ export function CodeTaskToolActivity({
     >
       <DelegationBrief activity={activity} />
       <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-2.5">
+        {steps}
         {running ? (
-          <>
-            {editorSteps.length > 0 ? (
-              <div
-                data-testid="editor-steps"
-                className="mb-2.5 flex flex-col gap-1"
-              >
-                {editorSteps.map(step => (
-                  <ToolActivityLine key={step.id} activity={step} />
-                ))}
-              </div>
-            ) : null}
-            <RunningProgress
-              activity={activity}
-              fallback="The editor is reading the task…"
-            />
-          </>
+          <RunningProgress
+            activity={activity}
+            fallback="The editor is reading the task…"
+          />
         ) : activity.state === "failed" ? (
-          <>
-            {editorSteps.length > 0 ? (
-              <div
-                data-testid="editor-steps"
-                className="mb-2.5 flex flex-col gap-1"
-              >
-                {editorSteps.map(step => (
-                  <ToolActivityLine key={step.id} activity={step} />
-                ))}
-              </div>
-            ) : null}
-            <FailedDetail
-              activity={activity}
-              fallback="The editor task failed."
-            />
-          </>
+          <FailedDetail
+            activity={activity}
+            fallback="The editor task failed."
+          />
         ) : activity.detail ? (
-          <>
-            {editorSteps.length > 0 ? (
-              <div
-                data-testid="editor-steps"
-                className="mb-2.5 flex flex-col gap-1"
-              >
-                {editorSteps.map(step => (
-                  <ToolActivityLine key={step.id} activity={step} />
-                ))}
-              </div>
-            ) : null}
-            <MonoPre>{activity.detail}</MonoPre>
-          </>
+          <MonoPre>{activity.detail}</MonoPre>
         ) : (
           <SummaryNote
             activity={activity}

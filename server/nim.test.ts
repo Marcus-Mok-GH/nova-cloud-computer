@@ -252,6 +252,54 @@ describe("runNimChat", () => {
     expect(contentChunks).toEqual(["Partial answer"]);
     expect(fetchStub).toHaveBeenCalledTimes(1);
   });
+
+  it("stops reading as soon as [DONE] arrives, without waiting for the body to close", async () => {
+    // A provider may send the completion marker and then leave the body
+    // open on keep-alive. The read must finish at [DONE] - here the
+    // stream never closes and would error 5s later if it were read on.
+    const chunks = [
+      'data: {"choices":[{"delta":{"reasoning_content":"Thinking. "}}]}\n',
+      'data: {"choices":[{"delta":{"content":"Done answer"}}]}\n',
+      "data: [DONE]\n",
+      // Anything after the marker must be ignored.
+      'data: {"choices":[{"delta":{"content":"LATE"}}]}\n',
+    ];
+    let index = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (index < chunks.length) {
+          controller.enqueue(new TextEncoder().encode(chunks[index++]));
+          return Promise.resolve();
+        }
+        // Never close: park until cancelled, then error well after the
+        // test's own deadline would have failed it.
+        return new Promise<void>(resolve => {
+          setTimeout(() => {
+            controller.error(new Error("stream should have been cancelled at [DONE]"));
+            resolve();
+          }, 5_000);
+        });
+      },
+      cancel() {
+        index = chunks.length;
+      },
+    });
+    fetchStub.mockResolvedValueOnce(
+      new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      })
+    );
+    const contentChunks: string[] = [];
+    const text = await runNimChat({
+      prompt: "p",
+      systemPrompt: "s",
+      onChunk: chunk => contentChunks.push(chunk),
+    });
+    expect(text).toBe("Done answer");
+    expect(contentChunks).toEqual(["Done answer"]);
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("NIM transient-failure retries", () => {

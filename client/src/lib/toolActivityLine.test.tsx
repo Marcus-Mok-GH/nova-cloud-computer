@@ -757,7 +757,7 @@ describe("CodeTaskToolActivity", () => {
       })
     );
     // The failed step belongs to the Editor delegation, so the run does not
-    // split it out into its own "Didn't work" section.
+    // split it out into its own "Didn’t work" section.
     expect(html).not.toContain("Didn’t work");
     expect(html).toContain('data-testid="editor-steps"');
     expect(html).toContain("Run Command: npm test");
@@ -765,6 +765,117 @@ describe("CodeTaskToolActivity", () => {
     // The failed step renders exactly once, inside the panel. (Count the
     // visible label spans, not the title attributes that repeat the text.)
     expect(html.split(">Run Command: npm test<").length - 1).toBe(1);
+  });
+
+  it("gathers ownerless steps namespaced under the editor call id (rows persisted before the owner stamp)", () => {
+    // The server stamps owner:"coding-specialist" on new steps, but rows
+    // persisted earlier carry no owner - their ids are still
+    // `<editor call id>:<step id>`, which is how they group.
+    const legacyStep = (
+      id: string,
+      name: string,
+      args: string
+    ): ToolActivity => ({
+      id,
+      name,
+      state: "completed",
+      args: { arguments: args },
+    });
+    const html = renderToStaticMarkup(
+      React.createElement(ToolRunGroup, {
+        activities: [
+          codeTask("completed", "console.log(1)"),
+          legacyStep("c1:step-1", "write_file", '{"path":"index.html"}'),
+          legacyStep("c1:step-2", "run_command", '{"command":"npm test"}'),
+          activity("read_file", '{"file":"b.txt"}', "completed"),
+        ],
+      })
+    );
+    expect(html).toContain('data-testid="editor-steps"');
+    expect(html).toContain("Write File index.html");
+    expect(html).toContain("Run Command: npm test");
+    expect(html).toContain("console.log(1)");
+    // Nova's own step after the delegation stays a plain row outside.
+    expect(html).toContain("Read File b.txt");
+  });
+
+  it("keeps the editor steps when the settled panel has no result detail left", () => {
+    // The summary fallback must not swallow the steps: grouping already
+    // removed them from the outer rows, so the panel is their only home.
+    const html = renderToStaticMarkup(
+      React.createElement(CodeTaskToolActivity, {
+        activity: { ...codeTask("completed"), summary: "Wrote the game." },
+        editorSteps: [
+          editorStep("es1", "write_file", '{"path":"index.html"}'),
+          editorStep("es2", "run_command", '{"command":"npm test"}'),
+        ],
+      })
+    );
+    expect(html).toContain('data-testid="editor-steps"');
+    expect(html).toContain("Write File index.html");
+    expect(html).toContain("Run Command: npm test");
+    expect(html).toContain("Wrote the game.");
+  });
+
+  it("keeps each editor command's full text expandable instead of only the program name", () => {
+    // The one-liner previews a long command by program ("python3"); the
+    // step row must still offer the full command - open while the
+    // command runs, behind its chevron once it settles - as
+    // PlainToolActivity did before the steps moved into the panel.
+    const longCommand =
+      'python3 -c "from pathlib import Path; Path(\'index.html\').write_text(\'x\')"';
+    const step = (state: ToolActivity["state"]): ToolActivity => ({
+      ...editorStep("es1", "run_command", JSON.stringify({ command: longCommand }), state),
+      detail: "wrote index.html",
+    });
+    const runningHtml = renderToStaticMarkup(
+      React.createElement(CodeTaskToolActivity, {
+        activity: codeTask("running"),
+        editorSteps: [step("running")],
+      })
+    );
+    // While it runs the full command and output are visible.
+    expect(runningHtml).toContain('data-testid="plain-tool-activity"');
+    expect(runningHtml).toContain("Run Command: python3");
+    expect(runningHtml).toContain("from pathlib import Path");
+    expect(runningHtml).toContain("wrote index.html");
+
+    const settledHtml = renderToStaticMarkup(
+      React.createElement(CodeTaskToolActivity, {
+        activity: codeTask("completed", "console.log(1)"),
+        editorSteps: [step("completed")],
+      })
+    );
+    // Once settled the step collapses to its one-liner, but the row
+    // stays expandable (chevron, aria-expanded=false) so the full
+    // command remains one tap away instead of being lost entirely.
+    expect(settledHtml).toContain('data-testid="plain-tool-activity"');
+    expect(settledHtml).toContain('aria-expanded="false"');
+    expect(settledHtml).not.toContain("from pathlib import Path");
+  });
+
+  it("bounds an expanded delegation brief so it scrolls instead of pushing the result out of the panel", () => {
+    // The brief header is shrink-0 inside a max-height frame: without an
+    // internal bound, expanding a long brief clips the panel body and
+    // the Show less toggle itself. The markup must carry the bound.
+    const longTask = "x".repeat(400);
+    const html = renderToStaticMarkup(
+      React.createElement(CodeTaskToolActivity, {
+        activity: {
+          id: "c1",
+          name: "editor",
+          state: "running",
+          args: { arguments: JSON.stringify({ task: longTask }) },
+        },
+      })
+    );
+    expect(html).toContain('data-testid="delegation-brief"');
+    expect(html).toContain("line-clamp-3");
+    expect(html).toContain("Show more");
+    // The brief text sits in a bounded scroll region, so expanding it
+    // scrolls internally instead of growing the shrink-0 header.
+    expect(html).toContain("max-h-48");
+    expect(html).toContain("overflow-y-auto");
   });
 
   it("survives malformed arguments without crashing", () => {

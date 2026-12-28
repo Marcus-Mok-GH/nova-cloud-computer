@@ -221,9 +221,10 @@ export type ToolActivity = {
   args: Record<string, string>;
   summary?: string;
   /**
-   * Who made the call. Persisted on every row the server writes now; rows
-   * written before the field existed carry none and read as Nova's own
-   * calls (which is how they were emitted).
+   * Who made the call, when the producer knows it was not Nova itself.
+   * Only the Editor specialist's own steps are stamped server-side
+   * (`coding-specialist`); all other rows carry none and the actor is
+   * derived from the tool name (see toolActivityActor).
    */
   owner?: ToolActivityOwner;
   /** When this row was written; read from the ledger row's createdAt. */

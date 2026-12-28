@@ -453,6 +453,64 @@ describe("edit_automation tool", () => {
     });
   });
 
+  it("keeps a runner runtime written under the same timestamp while planning", async () => {
+    // The runner finishes a run while the edit planner works, writing its
+    // fresh runtime with the claim timestamp the edit read - so the
+    // version guard still matches. The edit write must preserve that fresh
+    // runtime (via the atomic preserveStoredRuntime overlay, simulated
+    // here the way the UPDATE applies it) instead of the stale snapshot
+    // the tool read before planning.
+    const freshRuntime = {
+      chatId: "mission-1",
+      lastRunSummary: "fresh summary",
+      lastArtifactId: 9,
+    };
+    const store = {
+      ...existingAutomation,
+      definition: { runtime: { chatId: "mission-1" } },
+    };
+    getUserAutomation.mockImplementation(async () => ({ ...store }));
+    planAutomationEdit.mockImplementation(async () => {
+      // Runner bookkeeping lands mid-plan; updatedAt does not move.
+      store.definition = { ...store.definition, runtime: freshRuntime };
+      return {
+        ...basePlan,
+        name: "Weekday evening report",
+        frequency: "weekdays",
+        scheduleCron: "0 0 18 * * 1-5",
+        scheduleHuman: "Weekdays at 6pm",
+      };
+    });
+    updateUserAutomation.mockImplementation(
+      async (_owner: number, _id: number, input: Record<string, unknown>, options?: { expectedUpdatedAt?: Date; preserveStoredRuntime?: boolean }) => {
+        if (
+          options?.expectedUpdatedAt &&
+          options.expectedUpdatedAt.getTime() !== store.updatedAt.getTime()
+        )
+          return undefined;
+        const storedRuntime = (store.definition as { runtime?: unknown })?.runtime;
+        Object.assign(store, input);
+        if (options?.preserveStoredRuntime && input.definition) {
+          store.definition = storedRuntime
+            ? { ...(input.definition as Record<string, unknown>), runtime: storedRuntime }
+            : (input.definition as Record<string, unknown>);
+        }
+        return { ...store };
+      }
+    );
+    const result = await toolEditAutomation(editContext());
+    expect(result.ok).toBe(true);
+    expect(updateUserAutomation).toHaveBeenCalledTimes(1);
+    expect(updateUserAutomation.mock.calls[0][3]).toEqual({
+      expectedUpdatedAt: existingAutomation.updatedAt,
+      preserveStoredRuntime: true,
+    });
+    expect(store.name).toBe("Weekday evening report");
+    expect(
+      (store.definition as { runtime?: unknown }).runtime
+    ).toEqual(freshRuntime);
+  });
+
   it("reports a concurrent change instead of overwriting it", async () => {
     updateUserAutomation.mockResolvedValue(undefined);
     const result = await toolEditAutomation(editContext());

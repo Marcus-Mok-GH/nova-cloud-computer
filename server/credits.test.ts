@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ADMIN_DAILY_CREDITS, BASE_DAILY_USAGE_UNITS, DEFAULT_DAILY_CREDITS, PLUS_DAILY_CREDITS, PRO_DAILY_CREDITS, calculateInferenceCredits, dailyCreditClaimAllowed, getDailyCreditPolicyForAccount, getDailyUsageLimitForPlan, getTokenCreditRates } from "./credits";
 
 describe("plan-aware daily credit policy", () => {
@@ -60,6 +60,12 @@ describe("temporary-email accounts draw no daily credits", () => {
 
 describe("credit usage pricing", () => {
   const originalRates = process.env.NOVA_CREDIT_RATES_JSON;
+
+  beforeEach(() => {
+    // Built-in route-price assertions must not inherit an operator override
+    // from the test environment; the afterEach below restores it.
+    delete process.env.NOVA_CREDIT_RATES_JSON;
+  });
 
   afterEach(() => {
     if (originalRates === undefined) delete process.env.NOVA_CREDIT_RATES_JSON;

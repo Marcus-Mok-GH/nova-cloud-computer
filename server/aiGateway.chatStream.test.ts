@@ -14,6 +14,8 @@ vi.mock("./db", () => ({
   claimInferenceRequestForUser: vi.fn(async () => ({ usedRequests: 1 })),
 }));
 
+import { settleDailyCreditUsageForUser } from "./db";
+import { calculateInferenceCredits } from "./credits";
 import { chatWithAiGateway, completeWithAiGateway, reasoningParamsForModel, resetAiGatewayHealthCache } from "./aiGateway";
 
 const ORIGINAL_FETCH = global.fetch;
@@ -88,6 +90,39 @@ describe("AI gateway chat stream handling", () => {
       { id: "call_1", name: "create_folder", arguments: '{"name":"A"}' },
     ]);
     expect(chunks.join("")).toBe("Let me check your files.");
+  });
+
+  it("settles a streamed reply at its model rate from the final usage chunk", async () => {
+    // OpenAI-compatible streams report usage on a trailing usage-only event
+    // (no delta) when stream_options.include_usage is sent. The parser must
+    // capture it so settlement prices the reply by tokens instead of the
+    // one-unit floor.
+    const usage = { prompt_tokens: 100_000, completion_tokens: 10_000, total_tokens: 110_000 };
+    const fetchImpl = gatewayFetchStub(() =>
+      sseResponse([
+        `data: ${JSON.stringify({ model: "openai/gpt-6-luna", choices: [{ delta: { content: "priced reply" } }] })}\n\n`,
+        `data: ${JSON.stringify({ choices: [], usage })}\n\n`,
+        "data: [DONE]\n\n",
+      ])
+    );
+    global.fetch = fetchImpl as unknown as typeof fetch;
+    const settle = vi.mocked(settleDailyCreditUsageForUser);
+    settle.mockClear();
+    const result = await chatWithAiGateway(1, [{ role: "user", content: "hi" }], {
+      onChunk: () => {},
+    });
+    expect(result.text).toBe("priced reply");
+    expect(result.usage).toEqual(usage);
+    // The wire request asked for the usage chunk.
+    const chatCall = fetchImpl.mock.calls.find(call => String(call[0]).includes("/chat/completions"));
+    const body = JSON.parse(String((chatCall?.[1] as RequestInit | undefined)?.body));
+    expect(body.stream).toBe(true);
+    expect(body.stream_options).toEqual({ include_usage: true });
+    // Settlement charged the route's per-token price for the reported usage
+    // (GPT-6 Luna on Pollinations), never the one-unit floor.
+    const expected = calculateInferenceCredits("openai/gpt-6-luna", usage);
+    expect(expected).toBeGreaterThan(1);
+    expect(settle).toHaveBeenCalledWith(1, expected, usage);
   });
 
   it("maps a clean stream with no content and no tool calls to invalid_response", async () => {

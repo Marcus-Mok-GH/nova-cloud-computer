@@ -561,33 +561,32 @@ describe("AI gateway client", () => {
 
   it("routes Claude Opus 5.5 to LLMFlux on a Pro plan, with no reasoning field", async () => {
     getModelAccess.mockResolvedValue("pro");
+    // LLMFlux selections skip the Pollinations readiness probe entirely:
+    // the single fetch call is the LLMFlux hop itself.
     globalThis.fetch = vi.fn()
-      // Call 1 is the Pollinations readiness probe; call 2 is the LLMFlux hop.
-      .mockResolvedValueOnce(new Response(null, { status: 200 }))
       .mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: "opus reply" } }], model: "claude-opus-5-5" }), { status: 200 }));
 
     const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "claude-opus-5-5" });
     expect(result).toMatchObject({ text: "opus reply" });
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
-    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${LLMFLUX_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${LLMFLUX_KEY}` }) }));
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(1, `${LLMFLUX_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${LLMFLUX_KEY}` }) }));
     expect(postedModels()).toEqual(["claude-opus-5-5"]);
     // LLMFlux forwards the body to its Anthropic upstream untranslated, so
     // the wire body must carry no reasoning_effort the route would reject.
-    const body = JSON.parse(String((globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit?]> } }).mock.calls[1][1]?.body));
+    const body = JSON.parse(String((globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit?]> } }).mock.calls[0][1]?.body));
     expect(body).not.toHaveProperty("reasoning_effort");
   });
 
   it("routes Claude Sonnet 5.6 to LLMFlux on a Pro plan", async () => {
     getModelAccess.mockResolvedValue("pro");
+    // Same probe-free readiness as Opus: one call, straight to LLMFlux.
     globalThis.fetch = vi.fn()
-      // Call 1 is the Pollinations readiness probe; call 2 is the LLMFlux hop.
-      .mockResolvedValueOnce(new Response(null, { status: 200 }))
       .mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: "sonnet reply" } }], model: "claude-sonnet-5-6" }), { status: 200 }));
 
     const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "claude-sonnet-5-6" });
     expect(result).toMatchObject({ text: "sonnet reply" });
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
-    expect(globalThis.fetch).toHaveBeenNthCalledWith(2, `${LLMFLUX_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${LLMFLUX_KEY}` }) }));
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(1, `${LLMFLUX_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${LLMFLUX_KEY}` }) }));
     expect(postedModels()).toEqual(["claude-sonnet-5-6"]);
   });
 
@@ -603,6 +602,22 @@ describe("AI gateway client", () => {
     // the process and no usage was claimed.
     expect(globalThis.fetch).not.toHaveBeenCalled();
     expect(claim).not.toHaveBeenCalled();
+  });
+
+  it("serves an entitled LLMFlux chat while Pollinations is unconfigured", async () => {
+    // Pollinations health must not gate an independent provider: with no
+    // Pollinations key at all, an entitled Claude chat still routes to
+    // LLMFlux (no /models probe is issued for it).
+    getModelAccess.mockResolvedValue("pro");
+    delete process.env.POLLINATIONS_API_KEY;
+    resetAiGatewayHealthCache();
+    globalThis.fetch = vi.fn()
+      .mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: "claude reply" } }], model: "claude-sonnet-5-6" }), { status: 200 }));
+
+    const result = await chatWithAiGateway(7, [{ role: "user", content: "hi" }], { model: "claude-sonnet-5-6" });
+    expect(result).toMatchObject({ text: "claude reply" });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(1, `${LLMFLUX_BASE_URL}/chat/completions`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${LLMFLUX_KEY}` }) }));
   });
 
   it("serves an entitled NaraRouter chat while Pollinations is unconfigured", async () => {

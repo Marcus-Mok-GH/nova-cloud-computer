@@ -716,13 +716,14 @@ async function assertActiveAccess(ownerId: number) {
  * environment configuration plus the (cached) health probe only.
  *
  * Provider-aware: the default gate probes Pollinations, but an entitled
- * chat whose selected model routes to NaraRouter is gated on the NaraRouter
- * credential alone. A Pollinations outage or a missing Pollinations key
- * must not disable GLM 5.3 Flash / Subq Savant 1.5 when NaraRouter itself is
- * configured; the Pollinations fallback hops behind them still fail or
- * recover on their own merits when the chain reaches them. No remote probe
- * is issued for NaraRouter readiness — the local credential check is the
- * gate, and the hop's own response surfaces a rejected key as a
+ * chat whose selected model routes to NaraRouter or LLMFlux is gated on that
+ * provider's credential alone. A Pollinations outage or a missing
+ * Pollinations key must not disable GLM 5.3 Flash / Subq Savant 1.5 when
+ * NaraRouter itself is configured, nor Claude Opus 5.5 / Sonnet 5.6 when
+ * LLMFlux itself is configured; the Pollinations fallback hops behind them
+ * still fail or recover on their own merits when the chain reaches them. No
+ * remote probe is issued for these readiness paths — the local credential
+ * check is the gate, and the hop's own response surfaces a rejected key as a
  * configuration error.
  */
 async function assertAiGatewayReady(options?: {
@@ -735,6 +736,15 @@ async function assertAiGatewayReady(options?: {
     NARAROUTER_MODELS.has(options.model)
   ) {
     if (!bynaraToken()) {
+      throw new AiGatewayClientError(
+        "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
+        "configuration"
+      );
+    }
+    return;
+  }
+  if (options?.model && LLMFLUX_MODELS.has(options.model)) {
+    if (!llmfluxToken()) {
       throw new AiGatewayClientError(
         "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
         "configuration"
@@ -1570,6 +1580,7 @@ export async function readGatewayStreamedChatResult(
   let streamError: string | null = null;
   let finishReason: string | null = null;
   let malformedFragments = 0;
+  let streamUsage: GatewayCompletion["usage"] | null = null;
   const calls: Array<{ id: string; name: string; arguments: string }> = [];
   try {
     const reader = response.body!.getReader();
@@ -1581,6 +1592,7 @@ export async function readGatewayStreamedChatResult(
           const event = JSON.parse(data) as {
             error?: { message?: string } | string;
             model?: string;
+            usage?: GatewayCompletion["usage"] | null;
             choices?: Array<{
               finish_reason?: string;
               delta?: {
@@ -1596,6 +1608,13 @@ export async function readGatewayStreamedChatResult(
           };
           if (typeof event.model === "string" && event.model) {
             model = event.model;
+          }
+          // Streamed usage arrives on the final event, often as a
+          // usage-only chunk with no delta. Capture it before the delta
+          // guard below so settlement prices streamed replies at the same
+          // model rate as buffered ones instead of the one-unit floor.
+          if (event.usage) {
+            streamUsage = event.usage;
           }
           if (typeof event.error === "string") {
             streamError = streamError ?? event.error;
@@ -1689,7 +1708,7 @@ export async function readGatewayStreamedChatResult(
     text,
     toolCalls,
     model: model ?? resolvedModel,
-    usage: null,
+    usage: streamUsage,
     error: streamError,
     finishReason,
     malformedFragments,
@@ -1747,8 +1766,9 @@ export async function chatWithAiGateway(
   // claimed: a missing/placeholder credential for the selected model's
   // provider (e.g. BYNARA_API_KEY_1 for the NaraRouter slots) must fail fast
   // without burning the daily credit, referral unit, or workspace request
-  // count. An entitled NaraRouter selection is gated on the NaraRouter
-  // credential alone — Pollinations health no longer blocks it.
+  // count. An entitled NaraRouter selection and an LLMFlux selection are
+  // gated on their own provider's credential alone — Pollinations health no
+  // longer blocks either.
   const selectedUpstream = selectedModel?.upstreamModel;
   const nararouterEntitledHop = !!(
     selectedUpstream && NARAROUTER_MODELS.has(selectedUpstream)
@@ -1757,7 +1777,9 @@ export async function chatWithAiGateway(
   await assertAiGatewayReady(
     nararouterEntitledHop
       ? { nararouterEntitledHop: true, model: selectedUpstream }
-      : undefined
+      : selectedUpstream && LLMFLUX_MODELS.has(selectedUpstream)
+        ? { model: selectedUpstream }
+        : undefined
   );
   const fundedBy = await claimDailyUsageOrThrow(ownerId);
   const maxRequests = getMaxRequests();
@@ -2070,7 +2092,11 @@ async function attemptGatewayChat(
           ...(options.tools?.length
             ? { tools: options.tools, tool_choice: "auto" }
             : {}),
-          ...(options.onChunk ? { stream: true } : {}),
+          // Ask streamed routes for a final usage chunk so streamed replies
+          // settle at their model rate instead of the one-unit floor.
+          ...(options.onChunk
+            ? { stream: true, stream_options: { include_usage: true } }
+            : {}),
         }),
       },
       requestTimeoutMs,

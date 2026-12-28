@@ -207,6 +207,15 @@ export type GatewayChainEntry = {
    * Pollinations instead of crossing providers unentitled.
    */
   nararouterEntitledHop?: boolean;
+  /**
+   * Marks a hop the caller is entitled to route to LLMFlux: the chat's
+   * explicitly selected catalogue model, after the tier check passed.
+   * Only such hops may leave for `LLMFLUX_API_BASE_URL` (see
+   * `providerEndpointFor`); built-in/fallback/public hops never set this,
+   * so a Claude id appearing in the fallback chain stays on Pollinations
+   * instead of crossing providers unentitled.
+   */
+  llmfluxEntitledHop?: boolean;
 };
 
 /** Primary-first chain every built-in inference request walks. */
@@ -231,7 +240,9 @@ export function gatewayModelChain(): GatewayChainEntry[] {
  *
  * The explicit model is the only hop marked `nararouterEntitledHop`: it is
  * the hop the entitled user actually selected, so it alone may route to
- * NaraRouter. Every fallback hop behind it stays on its own provider.
+ * NaraRouter. An explicit LLMFlux model is likewise the only hop marked
+ * `llmfluxEntitledHop`, so it alone may route to LLMFlux. Every fallback
+ * hop behind either stays on its own provider.
  */
 export function chatModelChain(explicitModel?: string): GatewayChainEntry[] {
   const base = gatewayModelChain();
@@ -239,7 +250,9 @@ export function chatModelChain(explicitModel?: string): GatewayChainEntry[] {
   if (!requested) return base;
   const entitled: GatewayChainEntry = NARAROUTER_MODELS.has(requested)
     ? { model: requested, nararouterEntitledHop: true }
-    : { model: requested };
+    : LLMFLUX_MODELS.has(requested)
+      ? { model: requested, llmfluxEntitledHop: true }
+      : { model: requested };
   const alreadyLeading = base[0]?.model === requested;
   if (alreadyLeading) return [entitled, ...base.slice(1)];
   const rest = base.filter(entry => entry.model !== requested);
@@ -360,23 +373,25 @@ function requestBodyModel(init: RequestInit): string | undefined {
 
 /**
  * The provider a hop routes to, decided by the hop itself — never by the
- * model string alone. NaraRouter is the one provider gated on entitlement:
- * only a hop explicitly marked `nararouterEntitledHop` (the entitled chat's
- * selected catalogue model) may route there. The same model string on any
- * other hop (built-in chain, configured fallback, public/support paths,
- * single-shot completions) stays on Pollinations, so configuring
- * `POLLINATIONS_FALLBACK_MODEL` with a NaraRouter alias cannot silently
- * send unentitled request context to NaraRouter.
+ * model string alone. NaraRouter and LLMFlux are gated on entitlement:
+ * only a hop explicitly marked `nararouterEntitledHop` /
+ * `llmfluxEntitledHop` (the entitled chat's selected catalogue model) may
+ * route there. The same model string on any other hop (built-in chain,
+ * configured fallback, public/support paths, single-shot completions)
+ * stays on Pollinations, so configuring `POLLINATIONS_FALLBACK_MODEL`
+ * with a NaraRouter alias or a Claude id cannot silently send unentitled
+ * request context to NaraRouter or LLMFlux.
  */
 export type GatewayProviderKind = "pollinations" | "coarena" | "apinex" | "nararouter" | "llmflux";
 
 function providerKindForHop(
   model: string | undefined,
-  nararouterEntitledHop?: boolean
+  nararouterEntitledHop?: boolean,
+  llmfluxEntitledHop?: boolean
 ): GatewayProviderKind {
   if (model && COARENA_MODELS.has(model)) return "coarena";
   if (model && APINEX_MODELS.has(model)) return "apinex";
-  if (model && LLMFLUX_MODELS.has(model)) return "llmflux";
+  if (model && llmfluxEntitledHop && LLMFLUX_MODELS.has(model)) return "llmflux";
   if (model && nararouterEntitledHop && NARAROUTER_MODELS.has(model)) return "nararouter";
   return "pollinations";
 }
@@ -390,9 +405,10 @@ function providerKindForHop(
  */
 function hopCredentialConfigured(
   model: string | undefined,
-  nararouterEntitledHop?: boolean
+  nararouterEntitledHop?: boolean,
+  llmfluxEntitledHop?: boolean
 ): boolean {
-  switch (providerKindForHop(model, nararouterEntitledHop)) {
+  switch (providerKindForHop(model, nararouterEntitledHop, llmfluxEntitledHop)) {
     case "coarena":
       return !!coarenaToken();
     case "apinex":
@@ -415,11 +431,12 @@ function hopCredentialConfigured(
  */
 function assertHopCredentialConfigured(
   model: string | undefined,
-  nararouterEntitledHop?: boolean
+  nararouterEntitledHop?: boolean,
+  llmfluxEntitledHop?: boolean
 ) {
-  if (hopCredentialConfigured(model, nararouterEntitledHop)) return;
+  if (hopCredentialConfigured(model, nararouterEntitledHop, llmfluxEntitledHop)) return;
   throw new AiGatewayClientError(
-    providerKindForHop(model, nararouterEntitledHop) === "pollinations"
+    providerKindForHop(model, nararouterEntitledHop, llmfluxEntitledHop) === "pollinations"
       ? "Nova’s AI service is not connected yet. An administrator must finish setting it up."
       : "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
     "configuration"
@@ -427,12 +444,13 @@ function assertHopCredentialConfigured(
 }
 
 /** Base URL + bearer credential for the provider the request's model routes
- * to: Coarena for its catalogue models, NaraRouter for an entitled chat's
- * selected NaraRouter model, Pollinations for everything else. Throws a
- * configuration error when the needed credential is absent. */
+ * to: Coarena for its catalogue models, NaraRouter / LLMFlux for an entitled
+ * chat's selected model on those providers, Pollinations for everything
+ * else. Throws a configuration error when the needed credential is absent. */
 function providerEndpointFor(
   model: string | undefined,
-  nararouterEntitledHop?: boolean
+  nararouterEntitledHop?: boolean,
+  llmfluxEntitledHop?: boolean
 ): {
   baseUrl: string;
   token: string | undefined;
@@ -459,7 +477,7 @@ function providerEndpointFor(
       );
     return { baseUrl: APINEX_API_BASE_URL, token };
   }
-  if (model && LLMFLUX_MODELS.has(model)) {
+  if (model && llmfluxEntitledHop && LLMFLUX_MODELS.has(model)) {
     const token = llmfluxToken();
     if (!token)
       throw new AiGatewayClientError(
@@ -591,11 +609,13 @@ async function gatewayFetch(
   init: RequestInit = {},
   timeoutMs = REQUEST_TIMEOUT_MS,
   externalSignal?: AbortSignal,
-  nararouterEntitledHop?: boolean
+  nararouterEntitledHop?: boolean,
+  llmfluxEntitledHop?: boolean
 ) {
   const { baseUrl, token } = providerEndpointFor(
     requestBodyModel(init),
-    nararouterEntitledHop
+    nararouterEntitledHop,
+    llmfluxEntitledHop
   );
   const controller = new AbortController();
   // A user's /stop aborts the in-flight request just like the timeout does.
@@ -728,6 +748,7 @@ async function assertActiveAccess(ownerId: number) {
  */
 async function assertAiGatewayReady(options?: {
   nararouterEntitledHop?: boolean;
+  llmfluxEntitledHop?: boolean;
   model?: string;
 }) {
   if (
@@ -743,7 +764,11 @@ async function assertAiGatewayReady(options?: {
     }
     return;
   }
-  if (options?.model && LLMFLUX_MODELS.has(options.model)) {
+  if (
+    options?.llmfluxEntitledHop &&
+    options.model &&
+    LLMFLUX_MODELS.has(options.model)
+  ) {
     if (!llmfluxToken()) {
       throw new AiGatewayClientError(
         "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
@@ -1773,12 +1798,15 @@ export async function chatWithAiGateway(
   const nararouterEntitledHop = !!(
     selectedUpstream && NARAROUTER_MODELS.has(selectedUpstream)
   );
-  assertHopCredentialConfigured(selectedUpstream, nararouterEntitledHop);
+  const llmfluxEntitledHop = !!(
+    selectedUpstream && LLMFLUX_MODELS.has(selectedUpstream)
+  );
+  assertHopCredentialConfigured(selectedUpstream, nararouterEntitledHop, llmfluxEntitledHop);
   await assertAiGatewayReady(
     nararouterEntitledHop
       ? { nararouterEntitledHop: true, model: selectedUpstream }
-      : selectedUpstream && LLMFLUX_MODELS.has(selectedUpstream)
-        ? { model: selectedUpstream }
+      : llmfluxEntitledHop
+        ? { model: selectedUpstream, llmfluxEntitledHop: true }
         : undefined
   );
   const fundedBy = await claimDailyUsageOrThrow(ownerId);
@@ -2101,7 +2129,8 @@ async function attemptGatewayChat(
       },
       requestTimeoutMs,
       options.signal,
-      entry.nararouterEntitledHop
+      entry.nararouterEntitledHop,
+      entry.llmfluxEntitledHop
     );
   const describeEmptyCompletion = (details: string[]) => {
     const suffix = details.length ? ` (${details.join("; ")})` : "";

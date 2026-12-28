@@ -656,6 +656,28 @@ describe("AI gateway client", () => {
     expect(chatCalls[0][1].headers).toMatchObject({ Authorization: `Bearer ${API_KEY}` });
   });
 
+  it("keeps a Claude id in the built-in fallback chain on Pollinations", async () => {
+    // Mirror of the NaraRouter case above: even if an operator configures
+    // POLLINATIONS_FALLBACK_MODEL with a Claude id, unentitled hops
+    // (public/support, single-shot) must never cross to LLMFlux with the
+    // operator's key: they stay on Pollinations. The model string alone
+    // does not authorize the hop — only the entitled chat selection does.
+    process.env.POLLINATIONS_FALLBACK_MODEL = "claude-opus-5-5";
+    globalThis.fetch = vi.fn(async (url: string) => {
+      if (String(url).includes("/models")) return new Response(null, { status: 200 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "public reply" } }] }), { status: 200 });
+    });
+
+    const result = await chatWithPublicAiGateway([{ role: "user", content: "hi" }]);
+    expect(result.text).toBe("public reply");
+    const chatCalls = (globalThis.fetch as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls
+      .filter(call => String(call[0]).includes("/chat/completions"));
+    expect(chatCalls).toHaveLength(1);
+    expect(String(chatCalls[0][0])).toBe(`${MIRROR_URL}/chat/completions`);
+    expect(chatCalls[0][1].headers).toMatchObject({ Authorization: `Bearer ${API_KEY}` });
+    expect(postedModels()).toEqual([POLLINATIONS_CHAT_MODEL]);
+  });
+
   it("sends Savant its selected reasoning effort on the wire", async () => {
     getModelAccess.mockResolvedValue("pro");
     globalThis.fetch = vi.fn()

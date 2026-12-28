@@ -116,6 +116,11 @@ vi.mock("@/components/DashboardLayout", () => ({
     <main data-testid="workspace-shell">{children}</main>
   ),
 }));
+// useWorkspaceChat reads the signed-in user to scope its location cache;
+// these render tests pin a fixed account instead of mocking trpc.auth.
+vi.mock("@/_core/hooks/useAuth", () => ({
+  useAuth: () => ({ user: { id: 1 }, loading: false, isAuthenticated: true, logout: vi.fn() }),
+}));
 vi.mock("@/lib/trpc", () => ({
   trpc: {
     workspace: {

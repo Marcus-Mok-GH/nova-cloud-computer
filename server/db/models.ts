@@ -128,7 +128,7 @@ export type PersonalisationInput = {
   expertise?: PersonalisationExpertise | null;
 };
 
-export async function updateWorkspaceModelSettingsForUser(ownerId: number, input: { activeProvider?: ActiveProvider; activeModelId?: string; activeCustomModelId?: number | null; workspaceRules?: string | null } & PersonalisationInput) {
+export async function updateWorkspaceModelSettingsForUser(ownerId: number, input: { activeProvider?: ActiveProvider; activeModelId?: string; activeCustomModelId?: number | null; workspaceRules?: string | null; locationLabel?: string | null } & PersonalisationInput) {
   const db = await requireDb();
   const settings = await getOrCreateWorkspaceSettings(ownerId);
   const updateSet: Partial<typeof workspaceSettings.$inferInsert> = { updatedAt: new Date() };
@@ -153,6 +153,9 @@ export async function updateWorkspaceModelSettingsForUser(ownerId: number, input
   if (input.detail !== undefined) updateSet.personalisationDetail = input.detail;
   if (input.proactiveness !== undefined) updateSet.personalisationProactiveness = input.proactiveness;
   if (input.expertise !== undefined) updateSet.personalisationExpertise = input.expertise;
+  // Empty string clears the shared location (the Settings opt-out); the
+  // router already trims and caps the value.
+  if (input.locationLabel !== undefined) updateSet.locationLabel = input.locationLabel?.trim() ? input.locationLabel.trim().slice(0, 120) : null;
   if (Object.keys(updateSet).length === 1) return getWorkspaceModelSettingsForUser(ownerId);
   await db.update(workspaceSettings).set(updateSet).where(eq(workspaceSettings.id, settings.id));
   return getWorkspaceModelSettingsForUser(ownerId);
@@ -194,6 +197,28 @@ export async function setWorkspaceTimezoneForUser(ownerId: number, timezone: str
   const trimmed = timezone.trim().slice(0, 80);
   await db.update(workspaceSettings).set({ timezone: trimmed, updatedAt: new Date() }).where(eq(workspaceSettings.workspaceId, workspace.id));
   return trimmed;
+}
+
+/** The coarse location label the user explicitly shared in Settings, or null when they never opted in (or cleared it). */
+export async function getWorkspaceLocationLabelForUser(ownerId: number) {
+  const db = await requireDb();
+  const workspace = await getOrCreateWorkspace(ownerId);
+  const [row] = await db.select({ locationLabel: workspaceSettings.locationLabel }).from(workspaceSettings).where(eq(workspaceSettings.workspaceId, workspace.id)).limit(1);
+  return row?.locationLabel ?? null;
+}
+
+/**
+ * Persists (or, with an empty label, clears) the shared location label. Only
+ * ever called from the Settings opt-in, so a NULL here always means "the
+ * user has not accepted sharing" and the prompt omits location entirely.
+ */
+export async function setWorkspaceLocationLabelForUser(ownerId: number, locationLabel: string) {
+  const db = await requireDb();
+  const workspace = await getOrCreateWorkspace(ownerId);
+  await getOrCreateWorkspaceSettingsByWorkspaceId(workspace.id);
+  const trimmed = locationLabel.trim().slice(0, 120);
+  await db.update(workspaceSettings).set({ locationLabel: trimmed || null, updatedAt: new Date() }).where(eq(workspaceSettings.workspaceId, workspace.id));
+  return trimmed || null;
 }
 
 /** The user's saved personalisation controls and distilled profile. */

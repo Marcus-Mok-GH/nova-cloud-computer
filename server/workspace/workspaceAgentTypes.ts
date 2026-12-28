@@ -130,6 +130,12 @@ export type WorkspaceAgentOptions = {
   scheduleUserMessage?: string;
   /** Browser IANA timezone (web only); Telegram runs resolve the saved workspace zone instead. */
   scheduleTimezone?: string;
+  /**
+   * Coarse location label the user explicitly shared in Settings (e.g.
+   * "Lisbon, Portugal"), shown in the system prompt for local context.
+   * Absent unless the user opted in - never inferred server-side.
+   */
+  locationLabel?: string;
 };
 export type AgentChatRunOptions = {
   profile: AgentProfileContext;

@@ -144,6 +144,8 @@ vi.mock("./db", () => ({
     email: "test@example.com",
   }),
   getCommunicationStyleForUser: vi.fn(async () => null),
+  getWorkspaceLocationLabelForUser: vi.fn(async () => null),
+  getWorkspaceTimezoneForUser: vi.fn(async () => null),
   getUserOnboarding: vi.fn(async () => null),
   getPreferredLanguageForUser: vi.fn(async () => null),
   setCommunicationStyleForUser: vi.fn(async (_owner: number, style: string) =>

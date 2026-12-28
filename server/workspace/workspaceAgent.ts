@@ -39,6 +39,7 @@ import {
   getPreferredLanguageForUser,
   getWorkspaceComputer,
   getWorkspaceTimezoneForUser,
+  getWorkspaceLocationLabelForUser,
   listChatMessagesForUser,
   renameChatIfDefaultForUser,
   setWorkspaceTimezoneForUser,
@@ -253,6 +254,7 @@ import {
   formatPersonalisationForPrompt,
   formatPersonalityForPrompt,
   formatLanguageForPrompt,
+  formatCurrentTimeForPrompt,
   WORKSPACE_AGENT_PROMPT,
   agentIdentityPromptBlock,
 } from "./workspacePrompt";
@@ -800,6 +802,25 @@ ${
       isValidScheduleTimezone(options.scheduleTimezone)
         ? options.scheduleTimezone
         : undefined;
+    // The prompt's current-time line needs the user's zone on EVERY run -
+    // continuations, personal/team chats, and scheduled executions included -
+    // not only where automation scheduling is authorized. Load the saved
+    // zone for prompt context independently of the scheduling gates below;
+    // those gates still govern saving a live browser zone and exposing the
+    // zone to the automation tools.
+    if (!effectiveScheduleTimezone) {
+      try {
+        const savedTimezone =
+          typeof getWorkspaceTimezoneForUser === "function"
+            ? await getWorkspaceTimezoneForUser(ownerId).catch(() => null)
+            : null;
+        if (savedTimezone && isValidScheduleTimezone(savedTimezone)) {
+          effectiveScheduleTimezone = savedTimezone;
+        }
+      } catch {
+        // Timezone resolution must never block the run.
+      }
+    }
     if (
       options.scheduleUserMessage !== undefined &&
       !options.emailReply &&
@@ -814,13 +835,7 @@ ${
               effectiveScheduleTimezone
             ).catch(() => undefined);
         } else {
-          const savedTimezone =
-            typeof getWorkspaceTimezoneForUser === "function"
-              ? await getWorkspaceTimezoneForUser(ownerId).catch(() => null)
-              : null;
-          if (savedTimezone && isValidScheduleTimezone(savedTimezone)) {
-            effectiveScheduleTimezone = savedTimezone;
-          } else if (options.channel === "telegram") {
+          if (options.channel === "telegram") {
             const { listUserAutomations } = await import("../userAutomations");
             const rows = await listUserAutomations(ownerId).catch(() => []);
             const latest = [...rows]
@@ -831,6 +846,28 @@ ${
         }
       } catch {
         // Timezone resolution must never block the run.
+      }
+    }
+    // The location label the user explicitly shared in Settings, for the
+    // prompt's current-time line. The SAVED setting is the consent record
+    // and is resolved fresh at execution time - including for queued runs -
+    // so revoking sharing takes effect immediately everywhere. A
+    // request-supplied label (options.locationLabel) is deliberately NOT
+    // trusted here: a stale browser cache on another device, or a label
+    // captured in a queue payload before revocation, must never override a
+    // cleared/absent saved value, and an origin-wide cache must never leak
+    // one account's label into another account's prompt. Outside-sender
+    // email replies (emailReply) never receive the owner's location either:
+    // it was shared for the owner's own local context, not for replies to
+    // third parties. Absent means "not shared" - the prompt then carries
+    // time alone. Best-effort like the timezone above.
+    let sharedLocationLabel: string | null = null;
+    if (!options.emailReply) {
+      try {
+        sharedLocationLabel =
+          (await getWorkspaceLocationLabelForUser(ownerId))?.trim() || null;
+      } catch {
+        sharedLocationLabel = null;
       }
     }
     const pendingScheduleClarification =
@@ -1106,6 +1143,13 @@ ${
             options.channel === "telegram"
               ? "Telegram - the user only sees the messages you send, not your tool activity. Telegram renders plain text only: never use markdown formatting of any kind (no headings, bold, italics, strikethrough, code blocks, tables, or [label](url) links) - write plain sentences, paste raw URLs, and use plain hyphens or numbers when a list helps"
               : "the Nova web app - the user sees your tool activity live as you work"
+          )
+          .replace(
+            "{{now}}",
+            formatCurrentTimeForPrompt({
+              timezone: effectiveScheduleTimezone,
+              locationLabel: sharedLocationLabel,
+            })
           )
           .replace(
             "{{progress_updates}}",

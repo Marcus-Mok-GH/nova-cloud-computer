@@ -196,6 +196,7 @@ async function dispatchWebItem(item: InferenceQueueItem, payload: InferenceQueue
       planApprovalRevision: payload.planApprovalRevision,
       scheduleUserMessage: payload.scheduleUserMessage,
       scheduleTimezone: payload.scheduleTimezone,
+      locationLabel: payload.locationLabel,
       requestStartedAtMs: Date.now(),
       stopRequestedAfter: item.createdAt,
     });

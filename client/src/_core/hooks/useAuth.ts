@@ -1,4 +1,5 @@
 import { clearRememberedNeonJwt, getRememberedNeonJwt, neonAuth } from "@/lib/neonAuth";
+import { clearSharedLocationLabels } from "@/lib/locationLabel";
 import { trpc } from "@/lib/trpc";
 import { SEVEN_DAYS_MS } from "@shared/const";
 import { useCallback, useEffect, useMemo } from "react";
@@ -63,6 +64,9 @@ export function useAuth(options?: UseAuthOptions) {
   const logout = useCallback(async (userId?: number) => {
     clearLastActiveTimestamp(userId);
     clearRememberedNeonJwt();
+    // This device's cached location labels belong to signed-in accounts;
+    // none of them may survive into the next account on this browser.
+    clearSharedLocationLabels();
     const tasks: Promise<unknown>[] = [clearFirstPartySession()];
     if (neonAuth) tasks.push(neonAuth.signOut());
     await Promise.allSettled(tasks);

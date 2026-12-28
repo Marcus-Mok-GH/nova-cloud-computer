@@ -114,7 +114,11 @@ function LanguageSubMenu() {
         <span className="flex-1">{t("layout.language.menuLabel")}</span>
         <span className="text-xs text-muted-foreground">{currentLabel}</span>
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="max-h-[70vh] w-56 overflow-y-auto rounded-xl">
+      {/* Cap the submenu to the viewport (like the account menu itself):
+          a fixed w-56 opening sideways from a menu already pinned to the
+          top-right avatar ran off-screen on phones. collisionPadding lets
+          Radix flip/shift it back inside instead of overflowing. */}
+      <DropdownMenuSubContent collisionPadding={8} className="max-h-[70vh] w-[min(14rem,calc(100vw-1rem))] overflow-y-auto rounded-xl">
         {languageMenuRows(languages, language).map(row => (
           <DropdownMenuItem
             key={row.id}

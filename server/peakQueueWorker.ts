@@ -154,7 +154,10 @@ async function dispatchTelegramItem(item: InferenceQueueItem, payload: Inference
     chatId: item.chatId,
     token: credentials.token,
     telegramChatId: payload.notifyChatId,
-    agentText: item.content,
+    // Same trim contract as the web path: the queued content is trimmed,
+    // the preserved schedule message is exact, and the model turn must be
+    // the exact text or the verbatim guard rejects a faithful copy.
+    agentText: payload.scheduleUserMessage ?? item.content,
     uploadContext: payload.uploadContext,
     imageAttachments: payload.images,
     scheduleUserMessage: payload.scheduleUserMessage ?? item.content,
@@ -179,7 +182,15 @@ async function dispatchWebItem(item: InferenceQueueItem, payload: InferenceQueue
     await executeWebAgentRun({
       ownerId: item.ownerId,
       chatId: item.chatId,
-      content: item.content,
+      // Producers store the trimmed text as the queued content but keep the
+      // exact untrimmed message for the automation tools' verbatim guard.
+      // The model sees the queued content, so hand it the exact message as
+      // its turn text whenever one was preserved, and keep the trimmed
+      // queued text as the persisted bubble. Without this a message with
+      // leading/trailing whitespace fails the guard through no fault of the
+      // model's copying.
+      content: payload.scheduleUserMessage ?? item.content,
+      persistedUserMessage: item.content,
       uploadContext: payload.uploadContext,
       imageAttachments: payload.images,
       planApprovalRevision: payload.planApprovalRevision,

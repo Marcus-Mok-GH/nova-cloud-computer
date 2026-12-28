@@ -342,6 +342,37 @@ describe("updateUserAutomation re-anchoring", () => {
     expect(updates[0].set).not.toHaveProperty("expectedUpdatedAt");
   });
 
+  it("preserves the stored runtime atomically when preserveStoredRuntime is set", async () => {
+    // The runner writes its runtime under the claim timestamp, so the
+    // version guard can still match after a fresh runtime landed. The
+    // UPDATE itself must overlay the stored runtime (read inside the
+    // statement) rather than trusting the caller's definition snapshot.
+    const { updates } = fakeDb(baseRow, [baseRow]);
+    await updateUserAutomation(
+      3,
+      7,
+      {
+        definition: {
+          intent: "revised",
+          runtime: { chatId: "stale-chat" },
+        },
+      },
+      { preserveStoredRuntime: true }
+    );
+    const values = flattenSqlValues(updates[0].set.definition);
+    const sqlText = values.map(String).join(" ");
+    // The stored runtime is extracted from the column and overlaid with
+    // jsonb_build_object, after (outside) the incoming-definition merge.
+    expect(sqlText).toContain("jsonb_build_object");
+    expect(sqlText).toContain("runtime");
+    expect(sqlText.indexOf("||")).toBeLessThan(
+      sqlText.indexOf("jsonb_build_object")
+    );
+    // A runtime-less stored row must not gain a bogus `runtime: null` key:
+    // the statement strips the key when the stored block is absent.
+    expect(sqlText).toContain("case when");
+  });
+
   it("returns undefined when the version guard matches no row", async () => {
     const { } = fakeDb(baseRow, []);
     await expect(

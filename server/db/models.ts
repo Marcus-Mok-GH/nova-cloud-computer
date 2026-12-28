@@ -187,6 +187,10 @@ export async function getWorkspaceTimezoneForUser(ownerId: number) {
 export async function setWorkspaceTimezoneForUser(ownerId: number, timezone: string) {
   const db = await requireDb();
   const workspace = await getOrCreateWorkspace(ownerId);
+  // Ensure the settings row exists first: a bare UPDATE against a workspace
+  // that never opened Settings matches zero rows and would silently drop
+  // the zone this write exists to save.
+  await getOrCreateWorkspaceSettingsByWorkspaceId(workspace.id);
   const trimmed = timezone.trim().slice(0, 80);
   await db.update(workspaceSettings).set({ timezone: trimmed, updatedAt: new Date() }).where(eq(workspaceSettings.workspaceId, workspace.id));
   return trimmed;

@@ -319,7 +319,10 @@ describe("edit_automation tool", () => {
         name: "Weekday evening report",
         scheduleCron: "0 0 18 * * 1-5",
       }),
-      { expectedUpdatedAt: existingAutomation.updatedAt }
+      {
+        expectedUpdatedAt: existingAutomation.updatedAt,
+        preserveStoredRuntime: true,
+      }
     );
   });
 
@@ -446,6 +449,7 @@ describe("edit_automation tool", () => {
     );
     expect(updateUserAutomation.mock.calls[1][3]).toEqual({
       expectedUpdatedAt: new Date("2026-01-03T00:00:00Z"),
+      preserveStoredRuntime: true,
     });
   });
 
@@ -455,6 +459,39 @@ describe("edit_automation tool", () => {
     expect(result.ok).toBe(false);
     expect(result.result).toContain("changed since it was read");
   });
+
+  it.each([
+    ["name", { name: "Renamed elsewhere" }],
+    ["args", { args: { subject: "other" } }],
+    [
+      "non-runtime definition",
+      {
+        definition: {
+          runtime: { chatId: "mission-1" },
+          scheduleSemantics: "wall_clock",
+          intent: "changed elsewhere",
+        },
+      },
+    ],
+  ])(
+    "fails closed when a concurrent edit moved the %s",
+    async (_label, moved) => {
+      getUserAutomation
+        .mockResolvedValueOnce(existingAutomation)
+        .mockResolvedValueOnce({
+          ...existingAutomation,
+          ...moved,
+          updatedAt: new Date("2026-01-03T00:00:00Z"),
+        });
+      updateUserAutomation.mockResolvedValue(undefined);
+      const result = await toolEditAutomation(editContext());
+      expect(result.ok).toBe(false);
+      expect(result.result).toContain("changed since it was read");
+      // Exactly one write attempt: the guarded one that was rejected. No
+      // retry may overwrite the concurrent edit.
+      expect(updateUserAutomation).toHaveBeenCalledTimes(1);
+    }
+  );
 });
 
 describe("delete_automation tool", () => {
@@ -667,6 +704,43 @@ describe("automation tools over Telegram", () => {
       expect.stringContaining("Asia/Tokyo"),
       "Asia/Tokyo"
     );
+  });
+
+  it("keeps retained clarification order intact while resolving the newest timezone", async () => {
+    // Two rounds named timezones; the newest answer wins, and resolving it
+    // must not reorder the retained list the planner and later retries read.
+    const clarifications = ["Asia/Tokyo", "America/New_York", "At 9am"];
+    const answer = "Sales totals";
+    const result = await toolScheduleAutomation(
+      context({
+        channel: "telegram",
+        scheduleTimezone: undefined,
+        args: { request: answer },
+        scheduleUserMessage: answer,
+        scheduleClarification: {
+          request,
+          clarifications,
+          question: "What should the report contain?",
+        },
+      })
+    );
+    expect(result.ok).toBe(true);
+    expect(planAutomation).toHaveBeenCalledWith(
+      7,
+      [
+        request,
+        "Clarification: Asia/Tokyo",
+        "Clarification: America/New_York",
+        "Clarification: At 9am",
+        `Clarification: ${answer}`,
+      ].join("\n\n"),
+      "America/New_York"
+    );
+    expect(clarifications).toEqual([
+      "Asia/Tokyo",
+      "America/New_York",
+      "At 9am",
+    ]);
   });
 
   it("asks for a timezone over Telegram when an edit has none to reuse", async () => {

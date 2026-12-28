@@ -29,6 +29,15 @@ function automationChannelAllowed(channel?: string): boolean {
   return channel === "web" || channel === "telegram";
 }
 
+/** The definition without its server-owned runtime block, for comparing
+ *  whether anything but runner bookkeeping changed between two reads. */
+function stripRuntime(
+  definition: Record<string, unknown> | null | undefined
+): Record<string, unknown> {
+  const { runtime: _runtime, ...rest } = definition ?? {};
+  return rest;
+}
+
 const TIMEZONE_QUESTION =
   "Which timezone should I use for this schedule? Reply with your city and country, or an IANA timezone like Asia/Tokyo.";
 
@@ -84,7 +93,9 @@ function resolvedTimezone(
     // later rounds (the planner may ask about the time next), so scan every
     // retained answer, newest first, plus the original request.
     const retained = [
-      ...(ctx.scheduleClarification?.clarifications ?? []).reverse(),
+      // Reverse a copy: reversing the retained array in place would reorder
+      // it for the planner below and for later clarification rounds.
+      ...(ctx.scheduleClarification?.clarifications ?? []).slice().reverse(),
       ctx.scheduleClarification?.request ?? "",
     ];
     for (const answer of retained) {
@@ -458,11 +469,11 @@ export async function toolEditAutomation(ctx: ToolCtx): Promise<ToolExecution> {
   // keeps the runner's runtime block, and because a schedule edit stamps
   // wall-clock semantics it goes through withWallClockSchedule rather than
   // the definition-only preservation, exactly as a schedule save does.
-  // The runtime overlay is re-applied from a fresh read at write time (see
-  // preserveLatestRuntime below): the runner may have finished a run while
-  // the planner was thinking, and its bookkeeping must survive this edit
-  // even though its writes reuse the claim timestamp the version guard
-  // matched on.
+  // The runtime is preserved atomically by the UPDATE itself
+  // (preserveStoredRuntime): the runner may finish a run while the planner
+  // is thinking, writing under its claim timestamp so the version guard
+  // still matches - a snapshot overlay read now would still lose to a
+  // runner write landing after the read but before this UPDATE.
   const definition = withWallClockSchedule(
     withPreservedRuntime(existing.definition ?? {}, plan.definition ?? {})
   );
@@ -481,14 +492,19 @@ export async function toolEditAutomation(ctx: ToolCtx): Promise<ToolExecution> {
       args: plan.args ?? existing.args ?? {},
       definition,
     },
-    { expectedUpdatedAt: existing.updatedAt ?? undefined }
+    {
+      expectedUpdatedAt: existing.updatedAt ?? undefined,
+      preserveStoredRuntime: true,
+    }
   );
   if (!updated) {
     // The version guard rejected the write: either a concurrent edit moved
     // the row (retry against the current version) or only the runner's
     // bookkeeping moved under the same timestamp. Re-read once: if the
-    // schedule-relevant fields are unchanged, retry with the fresh runtime
-    // overlaid so the runner's latest summary/artifact survive.
+    // non-runtime fields are all unchanged, retry with the fresh runtime
+    // overlaid so the runner's latest summary/artifact survive. Any other
+    // concurrent change (name, args, non-runtime definition, ...) fails
+    // closed below instead of being overwritten.
     const fresh = await getUserAutomation(ctx.ownerId, id).catch(
       () => undefined
     );
@@ -497,9 +513,14 @@ export async function toolEditAutomation(ctx: ToolCtx): Promise<ToolExecution> {
       fresh.scheduleCron === existing.scheduleCron &&
       fresh.scheduleTimezone === existing.scheduleTimezone &&
       fresh.frequency === existing.frequency &&
+      fresh.name === existing.name &&
       fresh.instructions === existing.instructions &&
       fresh.executionPrompt === existing.executionPrompt &&
-      fresh.enabled === existing.enabled;
+      fresh.enabled === existing.enabled &&
+      JSON.stringify(fresh.args ?? {}) ===
+        JSON.stringify(existing.args ?? {}) &&
+      JSON.stringify(stripRuntime(fresh.definition)) ===
+        JSON.stringify(stripRuntime(existing.definition));
     if (onlyRuntimeMoved) {
       const freshDefinition = withWallClockSchedule(
         withPreservedRuntime(fresh.definition ?? {}, plan.definition ?? {})
@@ -519,7 +540,10 @@ export async function toolEditAutomation(ctx: ToolCtx): Promise<ToolExecution> {
           args: plan.args ?? fresh.args ?? {},
           definition: freshDefinition,
         },
-        { expectedUpdatedAt: fresh.updatedAt ?? undefined }
+        {
+          expectedUpdatedAt: fresh.updatedAt ?? undefined,
+          preserveStoredRuntime: true,
+        }
       );
       if (retried) {
         return {

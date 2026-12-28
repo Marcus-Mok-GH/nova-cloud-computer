@@ -65,14 +65,22 @@ How it works:
 - When a hop returns after being unreachable, or its cursor belongs to a
   different serving hop's journal, or the serving journal was pruned past
   it, the worker falls back to a full catch-up sweep for that hop: every
-  table reconciled value-by-value (newer row wins by timestamp, missing rows
-  inserted, target-only rows deleted only when the source journal proves the
-  delete), sequences reset, cursor pinned to the serving journal head with
-  the correct origin.
+  table reconciled value-by-value (source row wins unless the target row is
+  strictly newer by timestamp; rows whose values differ at equal timestamps
+  are still overwritten from the source — timestamps are not a content
+  version), missing rows inserted, target-only rows deleted only when the
+  source journal or its durable deletion tombstones prove the delete),
+  sequences reset, and the cursor pinned to the journal head sampled when
+  the sweep opened, with any entries committed after that boundary replayed
+  before the cursor is recorded. A target missing an application table
+  fails the sweep without advancing its cursor.
 - **Failback gating:** the pool consults `isPrimaryCaughtUp` before routing
   back to a recovered primary. The gate passes only when the primary's
-  cursor was advanced against the *current* serving hop's journal and covers
-  its head. While gated, traffic keeps serving from the standby and
+  cursor was advanced against the *current* serving hop's journal, covers
+  its visible head, and the target has completed an initialization sweep
+  (or a replay provably starting at the journal's first entry). While gated
+  — including before the gate has ever run — traffic keeps serving from
+  the standby and
   `/api/health` keeps naming the standby. This is what makes the monthly
   cycle safe: last month's serving database syncs everyone, then the primary
   resumes — with no data loss and no manual step.
@@ -82,14 +90,51 @@ How it works:
   a row, with a hard retention cap (200k rows kept, pruned oldest-first past
   800k) so a permanently dead hop cannot grow it without bound — a lagging
   hop simply sweeps on return.
-- The admin console's Database tab shows per-hop journal lag
-  (`chainSync` in `admin.databaseStatus`), read from the serving hop only —
-  rendering it never dials a fallback.
+- Per-hop journal lag is exposed by the `admin.databaseStatus` API
+  (`chainSync` field), read from the serving hop only — reading it never
+  dials a fallback. No console UI renders this field yet; it is API-only.
 
 Chain sync supersedes the legacy two-way reconciler for data movement: while
-chain sync is on (the default), `NOVA_DB_RECONCILE=on` no longer schedules
-the old primary↔backup reconciliation (the two writers would conflict). Set
-`NOVA_DB_CHAIN_SYNC=off` to fall back to the old behaviour.
+chain sync is on (the default), the legacy reconciler never schedules —
+even with `NOVA_DB_RECONCILE=on` left in the environment (the two writers
+would conflict). To fall back to the old behaviour you must set BOTH
+`NOVA_DB_CHAIN_SYNC=off` AND `NOVA_DB_RECONCILE=on`; with chain sync off
+and reconcile unset, failback performs no automatic merge at all.
+
+### Known limitations of runtime chain sync
+
+These are open risks, not solved problems; the mitigations in place narrow
+but do not close them:
+
+- **Commit ordering is approximated, not proven.** Journal seqs are
+  allocated inside the writing transaction, so seq order is allocation
+  order, not commit order. Replay and sweeps hold back entries younger than
+  a 5-second lag window and stop at the first lagged entry, which makes a
+  later entry overtaking an in-flight earlier one unlikely — but a
+  transaction open longer than the lag window can still commit out of
+  order. There is no commit-timestamp ordering in the journal today.
+- **No standby write fence at failback.** The gate samples the serving
+  standby's journal head as its last proof step and the pool re-checks
+  that the serving hop did not change, but a standby write committing in
+  that final instant would be stranded when traffic moves to the primary.
+  Closing this fully needs a standby-side write fence (e.g. revoking write
+  access or a role epoch checked by the trigger) and is future work.
+- **Serving ownership is per-process.** Each process's pool decides its
+  own serving hop from routing state; there is no cross-process lease, so
+  two processes disagreeing during a partition can each serve writes from
+  different hops. The per-target advisory lock serializes replay/sweep
+  across instances, but it does not elect a single writer.
+- **Do not combine with logical replication.** If a hop is also a logical
+  replication subscriber, chain-sync replay writes (even with journal
+  capture suppressed) and replication applies can double-write the same
+  rows. Pick one data-movement mechanism per hop.
+- **Rollback gap.** Rows written while chain sync was off, or before its
+  triggers were installed on a hop, have no journal entries and no
+  tombstones. The first sweep after enabling sync copies existing rows,
+  but deletes made in that window are invisible to it and can resurrect
+  when the affected hop rejoins. Install triggers before serving writes
+  (bootstrap does this) and treat any pre-existing divergence as manual
+  reconciliation work.
 
 ## Why the standby does not double the egress usage
 
@@ -269,7 +314,8 @@ The admin console's Database tab (`/app/admin/database`, tRPC
   failback does not merge the two databases automatically.
 - **Chain sync** - per-hop journal lag against the serving database
   (`lastAppliedSeq`, `journalHead`, `lag`, `caughtUp`, `lastError`), read
-  from the serving hop's mirrored cursors.
+  from the serving hop's mirrored cursors. Exposed by the API only; the
+  console tab does not render this field yet.
 
 The endpoint is admin-only (`adminProcedure`) because the hostnames describe
 the infrastructure. `/api/health` stays the public surface and keeps answering

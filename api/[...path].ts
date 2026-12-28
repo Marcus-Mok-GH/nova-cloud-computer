@@ -115,6 +115,16 @@ function kickChainSyncForRequest(url: string | undefined) {
 async function prepareDatabaseForRequest(url: string | undefined) {
   if (!needsDatabaseBootstrap(url)) return;
   await ensureSchemaReady();
+  // Await journal-capture installation before the handler accepts writes:
+  // on a cold serverless start the fire-and-forget sync kick races the
+  // first write, and a write committed before its table's trigger exists
+  // leaves no journal entry (and no deletion proof for a later sweep).
+  // Best-effort per hop inside, so a down fallback cannot block serving.
+  try {
+    await getCoDeployedModule().ensureChainSyncCaptureReady();
+  } catch {
+    // Opportunistic bootstrap: the next request retries installation.
+  }
   kickProcessRecoverySweep();
   kickAutomationScheduler(url);
   kickChainSyncForRequest(url);

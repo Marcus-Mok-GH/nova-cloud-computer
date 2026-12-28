@@ -568,6 +568,13 @@
       "when": 1798665600000,
       "tag": "0080_chain_sync_journal",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1798752000000,
+      "tag": "0081_chain_sync_tombstones",
+      "breakpoints": true
     }
   ]
 }

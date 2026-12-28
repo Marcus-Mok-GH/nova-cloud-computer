@@ -657,4 +657,29 @@ describe("FailoverPool with a long standby chain (BACKUP..BACKUP5)", () => {
     expect(result).toEqual({ rows: [{ ok: 1 }] });
     expect(pool.activeBackend).toBe("backup");
   });
+
+  it("reports the serving standby (not the unchecked primary candidate) before the gate has passed", async () => {
+    const primary = makePool({ query: vi.fn().mockRejectedValue(transientError()) });
+    const backup = makePool();
+    const gate = vi.fn().mockResolvedValue(false);
+    const pool = new FailoverPool({
+      primary,
+      standbys: [{ backend: "backup", create: () => backup }],
+      cooldownMs: 60_000,
+      primaryCaughtUp: gate,
+    });
+
+    await pool.query("select 1"); // failover: backup serving, primary cooling down
+    vi.advanceTimersByTime(60_001); // primary becomes a routing candidate again
+    // The gate has never run, so nothing has proven catch-up: the pool
+    // must still name the standby as serving. The old fast path reported
+    // "primary" here, and callers trusted that name as proof.
+    expect(pool.activeBackend).toBe("backup");
+    expect(gate).not.toHaveBeenCalled();
+    // The gate receives the confirmed serving standby's backend name.
+    primary.query.mockResolvedValue({ rows: [{ ok: 1 }] });
+    await pool.query("select 2");
+    expect(gate).toHaveBeenCalledWith("backup");
+    expect(pool.activeBackend).toBe("backup");
+  });
 });

@@ -204,8 +204,13 @@ export type FailoverPoolOptions = {
    * primary. Never consulted before the first failover, and any error it
    * throws is treated as "not caught up" - traffic stays on the standby
    * rather than risking a stale primary.
+   *
+   * Receives the confirmed serving standby's backend name so the gate can
+   * prove catch-up against that hop's journal directly, instead of
+   * guessing from routing-candidate state (which reports "primary" as
+   * soon as cooldown expires, before any proof exists).
    */
-  primaryCaughtUp?: () => Promise<boolean>;
+  primaryCaughtUp?: (servingBackend: FailoverBackend) => Promise<boolean>;
 };
 
 export const DEFAULT_FAILOVER_COOLDOWN_MS = 60_000;
@@ -224,7 +229,7 @@ export class FailoverPool {
   private readonly cooldownMs: number;
   private readonly onFailover?: () => void;
   private readonly onPrimaryRecovered?: () => void;
-  private readonly primaryCaughtUp?: () => Promise<boolean>;
+  private readonly primaryCaughtUp?: (servingBackend: FailoverBackend) => Promise<boolean>;
   private failoverActive = false;
   private readonly poolListeners: Array<[string, (...args: unknown[]) => void]> = [];
   /**
@@ -308,7 +313,20 @@ export class FailoverPool {
     if (!this.failoverActive || candidate !== 0 || !this.primaryCaughtUp) {
       return this.hops[candidate].backend;
     }
-    if (this.gateVerdict === false && now - this.gateCheckedAt < this.cooldownMs) {
+    // A failback is pending (primary is a routing candidate again) but
+    // catch-up has NOT been positively proven yet: either the gate has
+    // never run, or its last verdict was false and is still fresh.
+    // Reporting "primary" here would present an unchecked candidate as
+    // the serving database - and callers (the old gate fast path, the
+    // sync worker's source selection, /api/health) trusted that name as
+    // proof. Report the confirmed serving standby until the gate has
+    // actually passed within the current cooldown window.
+    if (this.gateVerdict !== true) {
+      return this.hops[this.firstAvailableIndexAfter(0, now)].backend;
+    }
+    if (now - this.gateCheckedAt >= this.cooldownMs) {
+      // Stale positive verdict: proof expired with the cooldown window.
+      // Until the gate re-proves catch-up, the standby is still serving.
       return this.hops[this.firstAvailableIndexAfter(0, now)].backend;
     }
     return "primary";
@@ -336,11 +354,27 @@ export class FailoverPool {
       // Still gated: start at the serving standby instead of the primary.
       return this.firstAvailableIndexAfter(0, now);
     }
+    // Fence standby writes at the handoff boundary: once the gate proves
+    // catch-up against the standby journal head sampled inside the gate,
+    // any standby write that commits afterwards would be stranded (new
+    // traffic goes to primary; sync then sources from primary). There is
+    // no cross-connection fence available to this in-process pool, so
+    // the gate callback is responsible for sampling the head as its LAST
+    // proof step and the pool re-checks immediately after it returns:
+    // if the serving hop changed under us, stay gated. A write racing
+    // inside that final re-check remains a documented residual risk
+    // (see docs/database-failover.md) - closing it fully needs a
+    // standby-side write fence, which is tracked as future work.
+    const servingIndexBefore = this.firstAvailableIndexAfter(0, now);
+    const servingBackend = this.hops[servingIndexBefore].backend;
     this.gateCheckedAt = now;
     let caughtUp = false;
     try {
-      caughtUp = await this.primaryCaughtUp();
+      caughtUp = await this.primaryCaughtUp(servingBackend);
     } catch {
+      caughtUp = false;
+    }
+    if (caughtUp && this.firstAvailableIndexAfter(0, Date.now()) !== servingIndexBefore) {
       caughtUp = false;
     }
     this.gateVerdict = caughtUp;

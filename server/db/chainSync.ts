@@ -1,4 +1,5 @@
 import { isTransientDatabaseError } from "./failover";
+import { isUniqueViolation } from "./pgErrors";
 
 /**
  * Chain-wide runtime sync: the serving database is the source of truth, and
@@ -106,6 +107,7 @@ const JOURNAL_FUNCTION = "nova_sync_journal_fn";
 const EXCLUDED_TABLES = new Set([
   JOURNAL_TABLE,
   STATE_TABLE,
+  "db_sync_tombstone",
   "db_reconciliation_state",
 ]);
 
@@ -135,6 +137,28 @@ export function chainSyncIntervalMsFromEnv(
 /** Journal rows replayed per batch (one transaction per target per batch). */
 const REPLAY_BATCH_SIZE = 500;
 
+/**
+ * Batches replayed per target per tick. Bounding the work keeps one busy
+ * target from starving the rest of the chain when writes arrive faster
+ * than replay applies them; the next tick picks up where this one stopped.
+ */
+export const MAX_REPLAY_BATCHES_PER_TARGET = 4;
+
+/**
+ * Commit-order safety lag. Journal `seq` values are identity allocations
+ * made when the trigger fires, NOT at commit: transaction A can allocate
+ * seq 11 and stay open while transaction B allocates seq 12 and commits.
+ * Replaying B and advancing the cursor to 12 would permanently skip A
+ * when it commits. Holding back entries whose `changed_at` is younger
+ * than this lag (writer-transaction start time) makes that window
+ * vanishingly small for Nova's short app transactions - by the next tick
+ * the older transaction has committed and both entries replay in order.
+ * A transaction held open longer than the lag remains a known residual
+ * risk (see docs/database-failover.md); no identity-ordered journal can
+ * fully close it without commit-ordered sequencing.
+ */
+export const JOURNAL_REPLAY_LAG_MS = 5_000;
+
 /** Journal rows kept on the serving database before pruning kicks in. */
 const JOURNAL_RETENTION_ROWS = 200_000;
 
@@ -145,6 +169,8 @@ type TableMeta = {
   timestampColumns: string[];
   /** Tables this table's foreign keys point at (parents), for ordering. */
   references: string[];
+  /** FK columns pointing at this same table (parentId -> id style). */
+  selfReferences: Array<{ column: string; referencedColumn: string }>;
 };
 
 async function listUserTables(client: SyncClient): Promise<TableMeta[]> {
@@ -196,6 +222,23 @@ async function listUserTables(client: SyncClient): Promise<TableMeta[]> {
          AND tc.table_schema = 'public'
          AND tc.table_name = ${quoteLiteral(name)}`
     );
+    // Self-referencing FKs (workspace_folders.parentId -> id) need
+    // row-level ordering within a table during replay/sweep: a child row
+    // must not land before its parent row when both are new to the target.
+    const selfRefs = await client.query(
+      `SELECT kcu.column_name AS column_name, ccu.column_name AS referenced_column
+       FROM information_schema.table_constraints tc
+       JOIN information_schema.key_column_usage kcu
+         ON tc.constraint_name = kcu.constraint_name
+        AND tc.constraint_schema = kcu.constraint_schema
+       JOIN information_schema.constraint_column_usage ccu
+         ON ccu.constraint_name = tc.constraint_name
+        AND ccu.constraint_schema = tc.constraint_schema
+       WHERE tc.constraint_type = 'FOREIGN KEY'
+         AND tc.table_schema = 'public'
+         AND tc.table_name = ${quoteLiteral(name)}
+         AND ccu.table_name = ${quoteLiteral(name)}`
+    );
     metas.push({
       name,
       pkColumns: pk,
@@ -204,6 +247,10 @@ async function listUserTables(client: SyncClient): Promise<TableMeta[]> {
         c => c === "updatedAt" || c === "createdAt" || c === "receivedAt"
       ),
       references: refs.rows.map(r => String(r.ref_table)),
+      selfReferences: selfRefs.rows.map(r => ({
+        column: String(r.column_name),
+        referencedColumn: String(r.referenced_column),
+      })),
     });
   }
   return metas.sort((a, b) => a.name.localeCompare(b.name));
@@ -276,6 +323,95 @@ function fkReverseOrder(metas: TableMeta[]): TableMeta[] {
 }
 
 /**
+ * Orders rows of ONE self-referencing table so parents land before their
+ * children. Table-level FK rank cannot express this: coalescing keeps a
+ * parent's FINAL journal sequence, so "insert parent, insert child, update
+ * parent" would sort the child first and trip the immediate FK on a
+ * target that has neither row. Rows whose parent is not in the batch (or
+ * already on the target) keep their relative order; cycles fall back to
+ * input order so a genuinely cyclic batch still attempts (and fails
+ * atomically) instead of looping here.
+ */
+function orderBySelfDependency<T extends Record<string, unknown>>(
+  rows: T[],
+  meta: TableMeta,
+  keyOf: (row: T) => string
+): T[] {
+  if (!meta.selfReferences.length || rows.length < 2) return rows;
+  const present = new Map(rows.map(r => [keyOf(r), r]));
+  const ordered: T[] = [];
+  const done = new Set<string>();
+  const visiting = new Set<string>();
+  const visit = (row: T) => {
+    const key = keyOf(row);
+    if (done.has(key) || visiting.has(key)) return;
+    visiting.add(key);
+    for (const ref of meta.selfReferences) {
+      const parentVal = row[ref.column];
+      if (parentVal === null || parentVal === undefined) continue;
+      const parentProbe: Record<string, unknown> = {
+        [ref.referencedColumn]: parentVal,
+      };
+      // The referenced column is part of this table's key in every
+      // self-referencing shape Nova has (parentId -> id); match parents by
+      // their full key when the probe can build one, else by the single
+      // referenced value.
+      const parentKey =
+        meta.pkColumns.length === 1 && meta.pkColumns[0] === ref.referencedColumn
+          ? keyOf(parentProbe as T)
+          : null;
+      const parent =
+        parentKey !== null
+          ? present.get(parentKey)
+          : rows.find(r => String(r[ref.referencedColumn]) === String(parentVal));
+      if (parent && parent !== row) visit(parent);
+    }
+    visiting.delete(key);
+    done.add(key);
+    ordered.push(row);
+  };
+  for (const row of rows) visit(row);
+  return ordered.length === rows.length ? ordered : rows;
+}
+
+/**
+ * Value equality for sweep comparisons. Timestamps are NOT a content
+ * version: several app updates change columns without touching updatedAt
+ * (workspace sandbox refs), and agent_emails updates claim fields while
+ * createdAt stays fixed. Comparing normalized values column-by-column is
+ * the only sweep skip that cannot silently strand a divergent row.
+ */
+function rowsEqual(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+  columns: string[]
+): boolean {
+  for (const col of columns) {
+    if (!valuesEqual(a[col], b[col])) return false;
+  }
+  return true;
+}
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || a === undefined || b === null || b === undefined) {
+    return (a ?? null) === (b ?? null);
+  }
+  if (a instanceof Date || b instanceof Date) {
+    const ta = a instanceof Date ? a.getTime() : new Date(String(a)).getTime();
+    const tb = b instanceof Date ? b.getTime() : new Date(String(b)).getTime();
+    return !Number.isNaN(ta) && ta === tb;
+  }
+  if (typeof a === "object" || typeof b === "object") {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  // JSONB round-trips numbers as numbers but drivers may hand back numeric
+  // strings for bigint columns; compare those numerically when both parse.
+  if (typeof a === "string" && typeof b === "string") return a === b;
+  return String(a) === String(b);
+}
+
+/**
  * Creates the journal/state tables and (re)installs the capture triggers on
  * one hop. Idempotent and safe to run on every boot and every tick: trigger
  * DDL is skipped when the trigger already exists with the right shape.
@@ -311,6 +447,27 @@ export async function ensureChainSyncSchema(
   // Older installs (pre-origin column) gain the column in place.
   await client.query(
     `ALTER TABLE "${STATE_TABLE}" ADD COLUMN IF NOT EXISTS "origin_backend" varchar(32) NOT NULL DEFAULT ''`
+  );
+  // `initialized` distinguishes "target has completed a sweep (or a replay
+  // from a journal that provably started at seq 1)" from "cursor happens
+  // to be 0 because nothing has ever synced". Without it, a fresh target
+  // against a serving hop whose journal is still empty would be recorded
+  // as caught up at cursor 0 while holding none of the source's rows -
+  // and rows written before triggers existed would never be copied.
+  await client.query(
+    `ALTER TABLE "${STATE_TABLE}" ADD COLUMN IF NOT EXISTS "initialized" boolean NOT NULL DEFAULT false`
+  );
+  // Durable deletion tombstones: one row per (table, pk) ever deleted on
+  // this hop. Journal pruning must never discard the only proof a later
+  // sweep needs to remove a deleted row from a lagging target, so DELETE
+  // proof lives here independently of the replay window.
+  await client.query(
+    `CREATE TABLE IF NOT EXISTS "db_sync_tombstone" (
+       "table_name" varchar(128) NOT NULL,
+       "pk_json" jsonb NOT NULL,
+       "deleted_at" timestamp with time zone NOT NULL DEFAULT now(),
+       PRIMARY KEY ("table_name", "pk_json")
+     )`
   );
   await client.query(`
     CREATE OR REPLACE FUNCTION public.${quoteIdent(JOURNAL_FUNCTION)}()
@@ -352,6 +509,11 @@ export async function ensureChainSyncSchema(
         pk,
         CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE to_jsonb(NEW) END
       );
+      IF TG_OP = 'DELETE' THEN
+        INSERT INTO public."db_sync_tombstone" ("table_name", "pk_json")
+        VALUES (TG_TABLE_NAME, pk)
+        ON CONFLICT DO NOTHING;
+      END IF;
       RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
     END;
     $fn$`);
@@ -381,6 +543,7 @@ type JournalEntry = {
   op: string;
   pk: Record<string, unknown>;
   row: Record<string, unknown> | null;
+  changedAt: string | null;
 };
 
 async function readJournal(
@@ -389,7 +552,7 @@ async function readJournal(
   limit: number
 ): Promise<JournalEntry[]> {
   const result = await source.query(
-    `SELECT "seq", "table_name", "op", "pk_json", "row_json"
+    `SELECT "seq", "table_name", "op", "pk_json", "row_json", "changed_at"
      FROM "${JOURNAL_TABLE}" WHERE "seq" > $1 ORDER BY "seq" ASC LIMIT $2`,
     [afterSeq, limit]
   );
@@ -399,7 +562,42 @@ async function readJournal(
     op: String(row.op),
     pk: parseJson(row.pk_json),
     row: row.row_json == null ? null : parseJson(row.row_json),
+    changedAt: row.changed_at == null ? null : String(row.changed_at),
   }));
+}
+
+/**
+ * Highest journal seq that is safe to treat as a commit boundary: the
+ * largest seq whose entry (and everything before it) is older than the
+ * replay lag. Entries inside the lag window may belong to transactions
+ * that allocated earlier seqs but have not committed yet, so neither
+ * replay nor the failback gate may advance past them this tick.
+ * Returns null when the oldest pending entry is still inside the lag
+ * window (nothing is provably safe beyond the caller's cursor).
+ */
+async function journalSafeHead(
+  source: SyncClient,
+  afterSeq: number,
+  lagMs: number = JOURNAL_REPLAY_LAG_MS
+): Promise<number | null> {
+  // Contiguity is essential: seqs are allocated at INSERT time inside the
+  // writing transaction, so a later seq can be OLDER (already committed)
+  // while an earlier seq is still in flight. `max(seq) WHERE old` would
+  // jump over that in-flight entry and permanently skip it. Instead find
+  // the FIRST entry still inside the lag window and stop before it.
+  const result = await source.query(
+    `SELECT min("seq") AS first_lagged FROM "${JOURNAL_TABLE}"
+     WHERE "seq" > $1
+       AND "changed_at" > now() - ($2::double precision * interval '1 millisecond')`,
+    [afterSeq, lagMs]
+  );
+  const firstLagged = result.rows[0]?.first_lagged;
+  if (firstLagged !== null && firstLagged !== undefined) {
+    return Number(firstLagged) - 1;
+  }
+  // Nothing is lagged: every entry after `afterSeq` is safe. Return the
+  // journal head so callers can bound their prefix by it.
+  return journalHead(source);
 }
 
 function parseJson(value: unknown): Record<string, unknown> {
@@ -421,20 +619,24 @@ async function journalMinSeq(client: SyncClient): Promise<number> {
   return Number(result.rows[0]?.min ?? 0);
 }
 
-type CursorState = { cursor: number; originBackend: string };
+type CursorState = { cursor: number; originBackend: string; initialized: boolean };
 
 async function readCursorState(
   client: SyncClient,
   backend: string
 ): Promise<CursorState> {
   const result = await client.query(
-    `SELECT "last_applied_seq", "origin_backend" FROM "${STATE_TABLE}" WHERE "backend" = $1`,
+    `SELECT "last_applied_seq", "origin_backend", "initialized" FROM "${STATE_TABLE}" WHERE "backend" = $1`,
     [backend]
   );
   const row = result.rows[0];
   return row
-    ? { cursor: Number(row.last_applied_seq), originBackend: String(row.origin_backend ?? "") }
-    : { cursor: 0, originBackend: "" };
+    ? {
+        cursor: Number(row.last_applied_seq),
+        originBackend: String(row.origin_backend ?? ""),
+        initialized: row.initialized === true || row.initialized === "t",
+      }
+    : { cursor: 0, originBackend: "", initialized: false };
 }
 
 async function readCursor(client: SyncClient, backend: string): Promise<number> {
@@ -463,18 +665,28 @@ async function recordCursor(
   backend: string,
   cursor: number,
   error: string | null,
-  originBackend = ""
+  originBackend = "",
+  initializedFlag?: boolean
 ): Promise<void> {
+  // Monotonic cursor: a stale process/instance must never lower a cursor
+  // another instance already advanced. `initialized` is set ONLY by a
+  // completed sweep or a replay that provably started at the journal's
+  // first seq (callers pass `initializedFlag` explicitly); an ordinary
+  // replay batch or an error record must never flip it, or a target that
+  // was seeded with a bare cursor row could certify itself caught up
+  // without ever holding a sweep of the source's rows.
+  const initialized = initializedFlag ?? false;
   await client.query(
-    `INSERT INTO "${STATE_TABLE}" ("backend", "origin_backend", "last_applied_seq", "last_sync_at", "last_error", "updated_at")
-     VALUES ($1, $4, $2, now(), $3, now())
+    `INSERT INTO "${STATE_TABLE}" ("backend", "origin_backend", "last_applied_seq", "initialized", "last_sync_at", "last_error", "updated_at")
+     VALUES ($1, $4, $2, COALESCE($5, false), now(), $3, now())
      ON CONFLICT ("backend") DO UPDATE SET
        "origin_backend" = EXCLUDED."origin_backend",
-       "last_applied_seq" = EXCLUDED."last_applied_seq",
+       "last_applied_seq" = GREATEST("${STATE_TABLE}"."last_applied_seq", EXCLUDED."last_applied_seq"),
+       "initialized" = "${STATE_TABLE}"."initialized" OR EXCLUDED."initialized",
        "last_sync_at" = now(),
        "last_error" = EXCLUDED."last_error",
        "updated_at" = now()`,
-    [backend, cursor, error, originBackend]
+    [backend, cursor, error, originBackend, initialized]
   );
 }
 
@@ -582,6 +794,32 @@ async function applyBatch(
   metas: Map<string, TableMeta>
 ): Promise<void> {
   const transactional = typeof target.begin === "function";
+  // Attempt 0 is the FK-safe order (upserts parents-first, then deletes
+  // children-first). Attempt 1 flips to deletes-first and only runs when
+  // attempt 0 failed with a unique violation: the delete-then-recreate
+  // shape (delete file A, create file B reusing A's folder+name) cannot
+  // be detected from journal payloads (DELETE carries no row image), but
+  // a real 23505 against a row this batch deletes is exact evidence.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await applyBatchOnce(target, backend, originBackend, entries, metas, attempt === 1);
+      return;
+    } catch (error) {
+      if (attempt === 0 && isUniqueViolation(error)) continue;
+      throw error;
+    }
+  }
+}
+
+async function applyBatchOnce(
+  target: SyncClient & Partial<SyncTransactionalClient>,
+  backend: string,
+  originBackend: string,
+  entries: JournalEntry[],
+  metas: Map<string, TableMeta>,
+  deletesFirst: boolean
+): Promise<void> {
+  const transactional = typeof target.begin === "function";
   if (transactional) await target.begin!();
   try {
     if (transactional) {
@@ -602,30 +840,121 @@ async function applyBatch(
       latestByKey.set(key, entry);
     }
     const effective = Array.from(latestByKey.values());
-    const upserts = effective
+    let upserts = effective
       .filter(e => e.op !== "DELETE")
       .sort((a, b) => (rank.get(a.tableName) ?? 0) - (rank.get(b.tableName) ?? 0) || a.seq - b.seq);
-    const deletes = effective
+    let deletes = effective
       .filter(e => e.op === "DELETE")
       .sort((a, b) => (rank.get(b.tableName) ?? 0) - (rank.get(a.tableName) ?? 0) || a.seq - b.seq);
-    for (const entry of upserts) {
-      const meta = metas.get(entry.tableName);
-      if (!meta) continue;
-      if (entry.row) {
+    // Within a self-referencing table, parents must precede children even
+    // when coalescing moved the parent's surviving seq after the child's.
+    upserts = orderEntriesBySelfDependency(upserts, metas);
+    deletes = orderEntriesBySelfDependency(deletes, metas, true);
+    const applyUpserts = async () => {
+      for (const entry of upserts) {
+        const meta = metas.get(entry.tableName);
+        if (!meta || !entry.row) continue;
         await upsertJournalRow(target, meta, entry.row);
       }
-    }
-    for (const entry of deletes) {
-      const meta = metas.get(entry.tableName);
-      if (!meta) continue;
-      await deleteJournalRow(target, meta, entry.pk);
+    };
+    const applyDeletes = async () => {
+      for (const entry of deletes) {
+        const meta = metas.get(entry.tableName);
+        if (!meta) continue;
+        await deleteJournalRow(target, meta, entry.pk);
+      }
+    };
+    // Default order is upserts (parents first) then deletes (children
+    // first) so a delete never orphans a not-yet-replayed child insert.
+    // The deletes-first retry (attempt 1) handles the same-batch
+    // delete-then-recreate unique collision described on `applyBatch`.
+    if (deletesFirst) {
+      await applyDeletes();
+      await applyUpserts();
+    } else {
+      await applyUpserts();
+      await applyDeletes();
     }
     const cursor = entries.length ? entries[entries.length - 1].seq : 0;
     await recordCursor(target, backend, cursor, null, originBackend);
+    // Explicit-PK inserts do not advance the target's sequences; without
+    // this the next local insert after a failover can collide with a
+    // replicated id. Kept inside the batch transaction.
+    await advanceSequencesForEntries(target, upserts, metas);
     if (transactional) await target.commit!();
   } catch (error) {
     if (transactional) await target.rollback!().catch(() => undefined);
     throw error;
+  }
+}
+
+function orderEntriesBySelfDependency(
+  entries: JournalEntry[],
+  metas: Map<string, TableMeta>,
+  deletes = false
+): JournalEntry[] {
+  const byTable = new Map<string, JournalEntry[]>();
+  for (const entry of entries) {
+    const list = byTable.get(entry.tableName) ?? [];
+    list.push(entry);
+    byTable.set(entry.tableName, list);
+  }
+  const out: JournalEntry[] = [];
+  byTable.forEach((list, table) => {
+    const meta = metas.get(table);
+    if (!meta || !meta.selfReferences.length) {
+      out.push(...list);
+      return;
+    }
+    // Rows/payloads are the same object references the entries carry, so
+    // identity mapping back to entries is exact.
+    const payloadOf = (e: JournalEntry) => (deletes ? e.pk : (e.row ?? e.pk));
+    const ordered = orderBySelfDependency(list.map(payloadOf), meta, r =>
+      pkKeyOf(r as Record<string, unknown>, meta.pkColumns)
+    );
+    const entryByRow = new Map<Record<string, unknown>, JournalEntry>();
+    for (const e of list) entryByRow.set(payloadOf(e) as Record<string, unknown>, e);
+    for (const row of ordered) {
+      const entry = entryByRow.get(row as Record<string, unknown>);
+      if (entry) out.push(entry);
+    }
+  });
+  // Preserve the caller's table-rank order: regrouping above iterates in
+  // first-seen table order, which matches the rank-sorted input.
+  return out.length === entries.length ? out : entries;
+}
+
+async function advanceSequencesForEntries(
+  target: SyncClient,
+  upserts: JournalEntry[],
+  metas: Map<string, TableMeta>
+): Promise<void> {
+  const maxByTableCol = new Map<string, { table: string; col: string; max: number }>();
+  for (const entry of upserts) {
+    const meta = metas.get(entry.tableName);
+    if (!meta || !entry.row) continue;
+    for (const col of meta.pkColumns) {
+      const v = entry.row[col];
+      if (typeof v !== "number" || !Number.isFinite(v)) continue;
+      const key = `${entry.tableName}\x01${col}`;
+      const prev = maxByTableCol.get(key);
+      if (!prev || v > prev.max) maxByTableCol.set(key, { table: entry.tableName, col, max: v });
+    }
+  }
+  const seqWork: Array<{ table: string; col: string; max: number }> = [];
+  maxByTableCol.forEach(v => seqWork.push(v));
+  for (const { table, col, max } of seqWork) {
+    try {
+      const seqResult = await target.query(
+        `SELECT pg_get_serial_sequence($1, $2) AS seq`,
+        [`public.${table}`, col]
+      );
+      const seq = seqResult.rows[0]?.seq;
+      if (!seq) continue;
+      await target.query(`SELECT setval($1::regclass, $2, true)`, [String(seq), max]);
+    } catch {
+      // Best-effort per column; a missing sequence (uuid/text PK) is normal.
+    }
   }
 }
 
@@ -646,27 +975,90 @@ async function sweepTarget(
   originBackend: string,
   sourceMetas: TableMeta[]
 ): Promise<number> {
+  // Consistent source boundary: read the journal head FIRST, then copy
+  // table contents, then replay every journal entry after that head.
+  // A write committed after its table was scanned but before the old
+  // code read `head` used to be included in the recorded cursor without
+  // ever reaching the target (permanent skip). Pinning the sweep to the
+  // opening head and replaying the tail closes that hole: anything the
+  // scan missed is in the tail, and the tail replays in seq order.
+  const boundary = await journalHead(source);
   const targetMetas = new Map<string, TableMeta>();
   const targetList = await listUserTables(target.client);
   for (const meta of targetList) targetMetas.set(meta.name, meta);
+  // A target missing an application table cannot be declared caught up:
+  // pinning its cursor would certify a copy that lacks whole tables.
+  // Fail the sweep without advancing the cursor; the runtime migrator
+  // (not chain sync) owns application-schema repair.
+  const missing = sourceMetas
+    .map(m => m.name)
+    .filter(name => !targetMetas.has(name));
+  if (missing.length) {
+    throw new Error(
+      `Chain sync sweep to ${target.backend} aborted: target is missing table(s) ${missing.join(", ")}`
+    );
+  }
   let applied = 0;
   // Upserts parents-first, then deletes children-first (two passes over
   // the FK order) so a sweep cannot strand a child on a missing parent or
   // trip an FK by deleting a parent its children still point at.
   for (const meta of fkOrder(sourceMetas)) {
     const targetMeta = targetMetas.get(meta.name);
-    if (!targetMeta) continue;
+    if (!targetMeta) throw new Error(`Chain sync sweep: target missing table ${meta.name}`);
     applied += await sweepTableUpserts(source, target.client, meta, targetMeta);
   }
   for (const meta of fkReverseOrder(sourceMetas)) {
     const targetMeta = targetMetas.get(meta.name);
-    if (!targetMeta) continue;
+    if (!targetMeta) throw new Error(`Chain sync sweep: target missing table ${meta.name}`);
     applied += await sweepTableDeletes(source, target.client, meta, targetMeta);
   }
   await resetSequences(source, target.client, sourceMetas);
-  const head = await journalHead(source);
-  await recordCursor(target.client, target.backend, head, null, originBackend);
+  // Replay everything committed after the boundary so the recorded
+  // cursor only ever covers journal entries the target actually holds.
+  // Entries still inside the commit-lag window are left for the next
+  // tick: pin the cursor to the last entry actually replayed (or the
+  // boundary when the tail is entirely inside the lag window).
+  const metasByName = new Map(sourceMetas.map(m => [m.name, m]));
+  let cursor = boundary;
+  let tail: JournalEntry[] = [];
+  try {
+    tail = await readJournal(source, boundary, REPLAY_BATCH_SIZE);
+  } catch {
+    tail = [];
+  }
+  const safeTail = tail.filter(e => !isWithinReplayLag(e));
+  if (safeTail.length) {
+    // `readJournal` returns a prefix in seq order; `isWithinReplayLag`
+    // is monotone in changed_at only approximately (concurrent txns),
+    // so replay the contiguous safe prefix and stop at the first lagged
+    // entry rather than skipping over it.
+    const prefix: JournalEntry[] = [];
+    for (const entry of tail) {
+      if (isWithinReplayLag(entry)) break;
+      prefix.push(entry);
+    }
+    if (prefix.length) {
+      await applyBatch(
+        target.client as never,
+        target.backend,
+        originBackend,
+        prefix,
+        metasByName
+      );
+      applied += prefix.length;
+      cursor = prefix[prefix.length - 1].seq;
+    }
+  }
+  await recordCursor(target.client, target.backend, cursor, null, originBackend, true);
   return applied;
+}
+
+/** True when a journal entry is still inside the commit-order lag window. */
+function isWithinReplayLag(entry: JournalEntry): boolean {
+  if (!entry.changedAt) return false;
+  const t = new Date(entry.changedAt).getTime();
+  if (Number.isNaN(t)) return false;
+  return Date.now() - t < JOURNAL_REPLAY_LAG_MS;
 }
 
 async function sweepTableUpserts(
@@ -678,27 +1070,29 @@ async function sweepTableUpserts(
   const sourceRows = await readAllRows(source, meta);
   const targetRows = await readAllRows(target, targetMeta);
   const targetByKey = new Map(targetRows.map(r => [pkKeyOf(r, meta.pkColumns), r]));
-  let applied = 0;
-
-  // Suppression is transaction-local, and a sweep is not one transaction:
-  // set it on this dedicated client for the duration of the sweep writes
-  // (the worker owns the client exclusively for the tick). A plain
-  // session-level SET LOCAL outside a transaction warns and lasts one
-  // statement, so use a session set and clear it in `finally`.
-  await target.query("SELECT set_config('nova.chain_sync_replay', 'on', false)").catch(() => undefined);
-  try {
-  for (const row of sourceRows) {
-    const key = pkKeyOf(row, meta.pkColumns);
-    const existing = targetByKey.get(key);
-    if (!existing || rowTimeOf(row) > rowTimeOf(existing)) {
+  // Source wins when the target row is missing, strictly older, OR when
+  // timestamps tie but values differ. Equal timestamps do NOT mean equal
+  // contents: workspace sandbox refs update without touching updatedAt,
+  // and agent_emails claim fields change while createdAt stays fixed.
+  // The old `rowTimeOf(row) > rowTimeOf(existing)` guard skipped exactly
+  // those rows and then pinned the cursor past their journal entries.
+  const toUpsert = sourceRows.filter(row => {
+    const existing = targetByKey.get(pkKeyOf(row, meta.pkColumns));
+    if (!existing) return true;
+    if (rowsEqual(row, existing, meta.columns)) return false;
+    return rowTimeOf(row) >= rowTimeOf(existing);
+  });
+  const ordered = orderBySelfDependency(toUpsert, meta, r =>
+    pkKeyOf(r, meta.pkColumns)
+  );
+  return applySweepWrites(target, async () => {
+    let applied = 0;
+    for (const row of ordered) {
       await upsertJournalRow(target, meta, row);
       applied += 1;
     }
-  }
-  } finally {
-    await target.query("SELECT set_config('nova.chain_sync_replay', 'off', false)").catch(() => undefined);
-  }
-  return applied;
+    return applied;
+  });
 }
 
 async function sweepTableDeletes(
@@ -710,7 +1104,6 @@ async function sweepTableDeletes(
   const sourceRows = await readAllRows(source, meta);
   const targetRows = await readAllRows(target, targetMeta);
   const sourceKeys = new Set(sourceRows.map(r => pkKeyOf(r, meta.pkColumns)));
-  let applied = 0;
   // Deletes require positive proof from the source journal that the row
   // once existed there and was deleted. An empty source table alone is
   // NOT proof: a hop restored from an older snapshot (or a table that
@@ -718,20 +1111,52 @@ async function sweepTableDeletes(
   // wipe every target row. The cost of leaving a later replay/sweep with
   // proof; the cost of a wrongful delete is data loss.
   const deletedKeys = await journalDeletedKeys(source, meta.name, meta.pkColumns);
-  await target.query("SELECT set_config('nova.chain_sync_replay', 'on', false)").catch(() => undefined);
-  try {
-    for (const row of targetRows) {
-      const key = pkKeyOf(row, meta.pkColumns);
-      if (sourceKeys.has(key)) continue;
-      if (deletedKeys.has(key)) {
-        await deleteJournalRow(target, meta, row);
-        applied += 1;
-      }
+  const toDelete = targetRows.filter(row => {
+    const key = pkKeyOf(row, meta.pkColumns);
+    return !sourceKeys.has(key) && deletedKeys.has(key);
+  });
+  // Children before parents within a self-referencing table.
+  const ordered = orderBySelfDependency(
+    [...toDelete].reverse(),
+    meta,
+    r => pkKeyOf(r, meta.pkColumns)
+  ).reverse();
+  return applySweepWrites(target, async () => {
+    let applied = 0;
+    for (const row of ordered) {
+      await deleteJournalRow(target, meta, row);
+      applied += 1;
     }
-  } finally {
-    await target.query("SELECT set_config('nova.chain_sync_replay', 'off', false)").catch(() => undefined);
+    return applied;
+  });
+}
+
+/**
+ * Runs one sweep table pass inside a transaction with TRANSACTION-LOCAL
+ * replay suppression. Session-level `set_config(..., false)` is unsafe on
+ * pooled connections (Neon transaction pooler): writes and the setting
+ * can land on different backends, journaling echoes, and a leaked `on`
+ * can suppress capture for a later ordinary write sharing the backend.
+ * `is_local=true` inside BEGIN..COMMIT ties the setting's lifetime to
+ * exactly these writes. Clients without transaction support (unit-test
+ * fakes) fall back to statement-by-statement writes.
+ */
+async function applySweepWrites<T>(
+  target: SyncClient,
+  writes: () => Promise<T>
+): Promise<T> {
+  const transactional = target as Partial<SyncTransactionalClient>;
+  if (typeof transactional.begin !== "function") return writes();
+  await transactional.begin!();
+  try {
+    await target.query("SELECT set_config('nova.chain_sync_replay', 'on', true)");
+    const result = await writes();
+    await transactional.commit!();
+    return result;
+  } catch (error) {
+    await transactional.rollback!().catch(() => undefined);
+    throw error;
   }
-  return applied;
 }
 
 async function journalDeletedKeys(
@@ -739,14 +1164,32 @@ async function journalDeletedKeys(
   table: string,
   pkColumns: string[]
 ): Promise<Set<string>> {
-  const result = await source.query(
-    `SELECT "pk_json" FROM "${JOURNAL_TABLE}"
-     WHERE "table_name" = $1 AND "op" = 'DELETE'`,
-    [table]
-  );
   const keys = new Set<string>();
-  for (const row of result.rows) {
-    keys.add(pkKeyOf(parseJson(row.pk_json), pkColumns));
+  try {
+    const result = await source.query(
+      `SELECT "pk_json" FROM "${JOURNAL_TABLE}"
+       WHERE "table_name" = $1 AND "op" = 'DELETE'`,
+      [table]
+    );
+    for (const row of result.rows) {
+      keys.add(pkKeyOf(parseJson(row.pk_json), pkColumns));
+    }
+  } catch {
+    // Journal unreadable: tombstones below still provide proof.
+  }
+  // Durable tombstones survive journal pruning. Without them, pruning a
+  // DELETE entry would strand the deleted row on any target that later
+  // has to sweep (it could no longer prove the source deleted it).
+  try {
+    const tomb = await source.query(
+      `SELECT "pk_json" FROM "db_sync_tombstone" WHERE "table_name" = $1`,
+      [table]
+    );
+    for (const row of tomb.rows) {
+      keys.add(pkKeyOf(parseJson(row.pk_json), pkColumns));
+    }
+  } catch {
+    // Pre-migration hop without the tombstone table: journal proof only.
   }
   return keys;
 }
@@ -776,14 +1219,32 @@ async function resetSequences(
         );
         const seq = seqResult.rows[0]?.seq;
         if (!seq) continue;
-        const maxResult = await source.query(
+        // Floor from BOTH sides: the source max, and the target's own max
+        // (sweeps deliberately retain target-only rows, whose ids must
+        // stay ahead of the next generated value or the next local insert
+        // collides with a retained row).
+        const sourceMaxResult = await source.query(
           `SELECT max(${quoteIdent(col)}) AS max FROM public.${quoteIdent(meta.name)}`
         );
-        const max = maxResult.rows[0]?.max;
-        if (max === null || max === undefined) continue;
+        const sourceMax = sourceMaxResult.rows[0]?.max;
+        let targetMax: unknown = null;
+        try {
+          const targetMaxResult = await target.query(
+            `SELECT max(${quoteIdent(col)}) AS max FROM public.${quoteIdent(meta.name)}`
+          );
+          targetMax = targetMaxResult.rows[0]?.max;
+        } catch {
+          targetMax = null;
+        }
+        const candidates = [sourceMax, targetMax]
+          .filter(v => v !== null && v !== undefined)
+          .map(Number)
+          .filter(v => Number.isFinite(v));
+        if (!candidates.length) continue;
+        const max = Math.max(...candidates);
         await target.query(`SELECT setval($1::regclass, $2, true)`, [
           String(seq),
-          Number(max),
+          max,
         ]);
       } catch {
         // Best-effort per column, mirroring the legacy reconciler.
@@ -801,8 +1262,72 @@ export async function syncTarget(
   source: ChainSyncHop,
   target: ChainSyncHop
 ): Promise<ReplayResult> {
+  // Cross-instance serialization per target: the tick mutex in core.ts is
+  // process-local, so two instances could otherwise replay overlapping
+  // windows and let the older batch commit last (stale values + regressed
+  // cursor). A session advisory lock on the target's dedicated client
+  // serializes replay+sweep across instances; a second instance skips
+  // this tick's target instead of contending. Clients without lock
+  // support (test fakes) run unlocked.
+  const lockAcquired = await tryAcquireTargetLock(target);
+  if (!lockAcquired) {
+    const state = await readCursorStateSafe(target.client, target.backend);
+    return {
+      backend: target.backend,
+      applied: 0,
+      cursor: state.cursor,
+      swept: false,
+    };
+  }
+  try {
+    return await syncTargetLocked(source, target);
+  } finally {
+    await releaseTargetLock(target).catch(() => undefined);
+  }
+}
+
+const TARGET_LOCK_NAMESPACE = 918_273;
+
+function targetLockKey(backend: string): number {
+  let hash = TARGET_LOCK_NAMESPACE;
+  for (let i = 0; i < backend.length; i += 1) {
+    hash = (hash * 31 + backend.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
+async function tryAcquireTargetLock(target: ChainSyncHop): Promise<boolean> {
+  const client = target.client as Partial<SyncTransactionalClient> & SyncClient;
+  // Only dedicated transactional clients can hold a session lock for the
+  // tick's duration; plain query clients (tests) have no session to pin.
+  if (typeof client.begin !== "function") return true;
+  try {
+    const result = await target.client.query(
+      `SELECT pg_try_advisory_lock($1) AS locked`,
+      [targetLockKey(target.backend)]
+    );
+    return result.rows[0]?.locked === true;
+  } catch {
+    return true; // Lock unsupported/unavailable: proceed unlocked rather than stall sync.
+  }
+}
+
+async function releaseTargetLock(target: ChainSyncHop): Promise<void> {
+  await target.client.query(`SELECT pg_advisory_unlock($1)`, [
+    targetLockKey(target.backend),
+  ]);
+}
+
+async function syncTargetLocked(
+  source: ChainSyncHop,
+  target: ChainSyncHop
+): Promise<ReplayResult> {
   const sourceMetas = await listUserTables(source.client);
   const metas = new Map(sourceMetas.map(m => [m.name, m]));
+  // Re-read the cursor AFTER acquiring the lock: another instance may
+  // have advanced it while we waited/skipped, and replaying from a stale
+  // snapshot would re-apply (harmlessly) or regress (now prevented by the
+  // monotonic cursor) work.
   const state = await readCursorState(target.client, target.backend);
   let cursor = state.cursor;
   const head = await journalHead(source.client);
@@ -814,31 +1339,59 @@ export async function syncTarget(
   // replaying the current source from that offset would silently skip or
   // duplicate changes. Sweep instead; the sweep re-pins origin + cursor.
   const originMismatch = state.originBackend !== "" && state.originBackend !== source.backend;
+  // Uninitialized targets must sweep even when the journal is empty:
+  // cursor 0 + head 0 would otherwise certify an empty target as caught
+  // up while the source holds pre-trigger rows. `initialized` is set by
+  // a completed sweep, or by a replay that provably started at seq 1
+  // (journal min is 1 and cursor was 0 with matching origin).
+  const uninitialized = !state.initialized && state.originBackend === "";
+  const replayFromBeginning =
+    cursor === 0 && state.originBackend === source.backend && minSeq <= 1;
   const needsSweep =
     originMismatch ||
+    uninitialized ||
     (cursor === 0
-      ? head > 0 // serving journal holds changes this target never applied
+      ? head > 0 && !replayFromBeginning // journal holds changes never applied
       : cursor < minSeq - 1); // gap pruned away
 
   if (needsSweep) {
     const applied = await sweepTarget(source.client, target, source.backend, sourceMetas);
-    return { backend: target.backend, applied, cursor: head, swept: true };
+    const after = await readCursorStateSafe(target.client, target.backend);
+    return { backend: target.backend, applied, cursor: after.cursor, swept: true };
   }
 
   let applied = 0;
   try {
+    // Bounded per tick (see MAX_REPLAY_BATCHES_PER_TARGET) and bounded by
+    // the commit-safe head: entries inside the lag window stay for the
+    // next tick instead of advancing the cursor past a transaction that
+    // allocated an earlier seq but has not committed yet.
+    const safeHead = await journalSafeHead(source.client, cursor).catch(() => null);
+    let batches = 0;
     for (;;) {
+      if (batches >= MAX_REPLAY_BATCHES_PER_TARGET) break;
       const entries = await readJournal(source.client, cursor, REPLAY_BATCH_SIZE);
       if (entries.length === 0) break;
+      // Replay a contiguous safe prefix only: stop at the first entry
+      // that is not provably committed-safe so seq order is preserved.
+      const prefix: JournalEntry[] = [];
+      for (const entry of entries) {
+        const safe = safeHead === null ? !isWithinReplayLag(entry) : entry.seq <= safeHead;
+        if (!safe) break;
+        prefix.push(entry);
+      }
+      if (!prefix.length) break;
       await applyBatch(
         target.client as never,
         target.backend,
         source.backend,
-        entries,
+        prefix,
         metas
       );
-      applied += entries.length;
-      cursor = entries[entries.length - 1].seq;
+      applied += prefix.length;
+      cursor = prefix[prefix.length - 1].seq;
+      batches += 1;
+      if (prefix.length < entries.length) break;
       if (entries.length < REPLAY_BATCH_SIZE) break;
     }
   } catch (error) {
@@ -851,10 +1404,28 @@ export async function syncTarget(
       error instanceof Error ? error.message : error
     );
     const sweptApplied = await sweepTarget(source.client, target, source.backend, sourceMetas);
-    return { backend: target.backend, applied: applied + sweptApplied, cursor: head, swept: true };
+    const after = await readCursorStateSafe(target.client, target.backend);
+    return {
+      backend: target.backend,
+      applied: applied + sweptApplied,
+      cursor: after.cursor,
+      swept: true,
+    };
   }
   if (applied === 0) {
-    await recordCursor(target.client, target.backend, cursor, null, source.backend);
+    // A replay that provably started at the journal's first seq (cursor 0
+    // with a matching origin and minSeq <= 1) has applied every change the
+    // source ever journalled, so it may mark the target initialized. An
+    // ordinary mid-journal replay must not: rows written before triggers
+    // existed are only proven present by a sweep.
+    await recordCursor(
+      target.client,
+      target.backend,
+      cursor,
+      null,
+      source.backend,
+      replayFromBeginning
+    );
   }
   return { backend: target.backend, applied, cursor, swept: false };
 }
@@ -912,6 +1483,16 @@ export async function isPrimaryCaughtUp(
   servingBackend: string
 ): Promise<boolean> {
   try {
+    // Compare against the VISIBLE journal head (committed entries only -
+    // under READ COMMITTED an uncommitted transaction's journal rows are
+    // invisible, so the head never names them), not the lag-filtered safe
+    // head: comparing against the safe head would pass while committed
+    // entries inside the lag window are still unapplied, and failback
+    // would then strand them (new writes go to primary; the standby's
+    // journal stops being the source). The gate must also require a
+    // completed initialization sweep/replay - cursor 0 >= head 0 on an
+    // empty journal proves nothing about rows written before triggers
+    // existed.
     const head = await journalHead(serving);
     const state = await readCursorState(primary, "primary");
     // The cursor only proves catch-up when it was advanced against THIS
@@ -919,6 +1500,12 @@ export async function isPrimaryCaughtUp(
     // serving hop (or from its own pre-failover journal) must not pass:
     // its seq numbers are from a different journal.
     if (state.originBackend !== servingBackend) return false;
+    if (!state.initialized && state.cursor < head) return false;
+    if (!state.initialized && head === 0) {
+      // Empty journal + never initialized: only a sweep can prove the
+      // primary holds the serving hop's pre-trigger rows.
+      return false;
+    }
     return state.cursor >= head;
   } catch {
     // Cannot prove catch-up (primary unreachable or schema missing):
@@ -934,6 +1521,25 @@ export async function pruneServingJournal(
   hops: ChainSyncHop[]
 ): Promise<void> {
   try {
+    // Hard cap first and unconditionally: a target that keeps failing
+    // with a mismatched/empty origin must not disable retention pruning
+    // forever (the old code returned before the cap check). Past the cap
+    // we prune oldest-first regardless of cursors; lagging hops detect
+    // the gap (cursor < minSeq - 1) and sweep, and durable tombstones
+    // preserve deletion proof across the prune.
+    const total = await serving.query(
+      `SELECT count(*) AS c FROM "${JOURNAL_TABLE}"`
+    );
+    if (Number(total.rows[0]?.c ?? 0) > JOURNAL_RETENTION_ROWS * 4) {
+      await serving.query(
+        `DELETE FROM "${JOURNAL_TABLE}" WHERE "seq" <= (
+           SELECT "seq" FROM "${JOURNAL_TABLE}" ORDER BY "seq" ASC
+           OFFSET $1 LIMIT 1
+         )`,
+        [JOURNAL_RETENTION_ROWS * 2]
+      );
+      return;
+    }
     const cursors: number[] = [];
     for (const hop of hops) {
       if (hop.backend === servingBackend) continue;
@@ -960,24 +1566,7 @@ export async function pruneServingJournal(
         `DELETE FROM "${JOURNAL_TABLE}" WHERE "seq" <= $1`,
         [floor]
       );
-      return;
     }
-    // Hard cap: a permanently dead hop (origin-mismatched forever, e.g. a
-    // decommissioned standby still in config) must not grow the serving
-    // journal without bound. Past the cap, prune oldest-first regardless
-    // of lagging cursors - the lagging hop's next sync detects the gap
-    // (cursor < minSeq - 1) and sweeps, which is always safe.
-    const total = await serving.query(
-      `SELECT count(*) AS c FROM "${JOURNAL_TABLE}"`
-    );
-    if (Number(total.rows[0]?.c ?? 0) <= JOURNAL_RETENTION_ROWS * 4) return;
-    await serving.query(
-      `DELETE FROM "${JOURNAL_TABLE}" WHERE "seq" <= (
-         SELECT "seq" FROM "${JOURNAL_TABLE}" ORDER BY "seq" ASC
-         OFFSET $1 LIMIT 1
-       )`,
-      [JOURNAL_RETENTION_ROWS * 2]
-    );
   } catch {
     // Pruning is housekeeping; never fail a tick over it.
   }
@@ -990,7 +1579,7 @@ async function readCursorStateSafe(
   try {
     return await readCursorState(client, backend);
   } catch {
-    return { cursor: 0, originBackend: "" };
+    return { cursor: 0, originBackend: "", initialized: false };
   }
 }
 

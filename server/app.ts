@@ -79,7 +79,7 @@ export { kickSchedulerTick } from "./scheduler";
 // API traffic: serverless instances have no long-lived loop, so ordinary
 // requests are what keep the serving database's journal replaying to the
 // fallbacks between invocations.
-export { kickChainSync } from "./db/core";
+export { ensureChainSyncCaptureReady, kickChainSync } from "./db/core";
 export { handleWhopWebhook, isWhopConfigured } from "./whop";
 import { MAX_PROCESS_RESUME_ATTEMPTS, PROCESS_STALE_AFTER_MS, resumeRunningProcess } from "./runningProcesses";
 import type { RunningProcess } from "../drizzle/schema";

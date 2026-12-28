@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
+import { trackBackgroundWork } from "../backgroundWork";
 import { configuredChainUrls, configuredStandbyUrls } from "./chain";
 import { FailoverPool, failoverCooldownMsFromEnv, isTransientDatabaseError, type FailoverBackend, type FailoverBackendState } from "./failover";
 import { ensureReconciliationState, reconcileDatabases, verifyReconciliation } from "./reconciliation";
@@ -161,6 +162,7 @@ export function reconciliationEnabled(): boolean {
 // ---------------------------------------------------------------------------
 
 let _chainSyncTimer: ReturnType<typeof setInterval> | null = null;
+let _chainSyncInitialTimer: ReturnType<typeof setTimeout> | null = null;
 let _chainSyncRun: Promise<void> | null = null;
 /** Backends whose journal schema is installed in this process (per-hop: a
  * hop that was down at first tick must still get its schema later). */
@@ -182,6 +184,18 @@ function chainSyncClient(url: string, backend: string): pg.Client & SyncTransact
     ssl: resolveSsl(url),
     ...getDatabaseTimeoutSettings(),
     application_name: `nova-chain-sync-${backend}`,
+  });
+  // A dropped connection emits `error` on the client after connect()
+  // resolves (Neon failover, quota suspend, proxy idle-kill). Without a
+  // listener Node throws it as an unhandled error and can terminate the
+  // process mid-tick; the tick's try/catch cannot catch an event. Log it
+  // here - the in-flight statement still rejects through its own promise
+  // and the client is discarded by `client.end()` in the finally block.
+  client.on("error", error => {
+    console.warn(
+      `[Database] Chain sync connection error on ${backend}:`,
+      error instanceof Error ? error.message : error
+    );
   });
   const transactional = client as pg.Client & SyncTransactionalClient;
   transactional.begin = async () => { await client.query("BEGIN"); };
@@ -253,11 +267,20 @@ async function ensureChainSyncSchemas(hops: ChainSyncHop[]): Promise<void> {
 export async function tickChainSync(): Promise<void> {
   if (!chainSyncEnabled()) return;
   if (_chainSyncRun) return _chainSyncRun;
+  // Record admission BEFORE dialing: ticks that return early (single hop
+  // configured, serving hop unreachable) must still throttle kicks,
+  // otherwise every sequential API request opens fresh sync clients.
+  _chainSyncLastTickAt = Date.now();
   _chainSyncRun = (async () => {
     try {
       await withChainSyncClients(async hops => {
-        if (hops.length < 2) return;
+        // Install capture triggers even on a single connected hop: a hop
+        // that only ever serves alone must still journal its writes, or
+        // deletes made in that window are invisible to a later sweep
+        // (which needs journal/tombstone proof) and the row resurrects
+        // when a standby rejoins.
         await ensureChainSyncSchemas(hops);
+        if (hops.length < 2) return;
         const serving = getActiveBackend();
         const servingHop = hops.find(h => h.backend === serving);
         // The serving hop is the only legitimate source. If it did not
@@ -282,7 +305,6 @@ export async function tickChainSync(): Promise<void> {
           );
         }
         await pruneServingJournal(servingHop.client, servingHop.backend, hops).catch(() => undefined);
-        _chainSyncLastTickAt = Date.now();
       });
     } catch (error) {
       console.warn(
@@ -303,9 +325,15 @@ export async function tickChainSync(): Promise<void> {
  */
 export function kickChainSync(): void {
   if (!chainSyncEnabled()) return;
+  // With fewer than two configured hops there is nothing to sync between;
+  // don't dial a lone client on request traffic just to install triggers
+  // (bootstrap paths install those explicitly before serving writes).
+  if (configuredChainUrls().length < 2) return;
   const now = Date.now();
   if (now - _chainSyncLastTickAt < chainSyncIntervalMsFromEnv()) return;
-  void tickChainSync();
+  // Bind the tick to the invocation: a short request must not let Vercel
+  // freeze the function while connection setup or replay is pending.
+  trackBackgroundWork(tickChainSync());
 }
 
 /** Starts the interval loop (long-running server). Returns a stop function. */
@@ -316,13 +344,16 @@ export function startChainSync(): () => void {
   if (typeof _chainSyncTimer.unref === "function") _chainSyncTimer.unref();
   // First tick shortly after boot so a warm standby is current before the
   // first outage, not one interval later.
-  setTimeout(() => { void tickChainSync(); }, 1_000).unref?.();
+  _chainSyncInitialTimer = setTimeout(() => { void tickChainSync(); }, 1_000);
+  _chainSyncInitialTimer.unref?.();
   return stopChainSync;
 }
 
 export function stopChainSync(): void {
   if (_chainSyncTimer) clearInterval(_chainSyncTimer);
   _chainSyncTimer = null;
+  if (_chainSyncInitialTimer) clearTimeout(_chainSyncInitialTimer);
+  _chainSyncInitialTimer = null;
 }
 
 /**
@@ -334,24 +365,48 @@ export function stopChainSync(): void {
  * candidate), the answer is false without dialing anything - a suspended
  * primary must not be woken (or billed a connection) on every request.
  */
-async function primaryCaughtUpGate(): Promise<boolean> {
+async function primaryCaughtUpGate(servingBackend?: FailoverBackend): Promise<boolean> {
   const primaryState = getBackendStates().find(s => s.backend === "primary");
   if (primaryState?.down) return false;
-  // Fast path: while the pool itself still considers the primary
-  // unavailable (inside cooldown, or never marked recovered), do not
-  // dial it just to ask whether it has caught up.
-  if (getActiveBackend() === "primary") return true;
+  // NOTE: no optimistic fast path here. `getActiveBackend()` reports the
+  // pool's routing CANDIDATE (primary once cooldown expires), which is
+  // not evidence the primary holds the standby's writes. Treating it as
+  // caught-up proof routed the first post-cooldown operation to a stale
+  // primary without ever consulting the cursor. The only fast path left
+  // is `primaryState.down` above: inside cooldown we never dial.
+  // The pool only consults this gate after a failover (failoverActive),
+  // so the dial below happens at most once per cooldown window.
+  // `servingBackend` is supplied by the pool (the confirmed serving
+  // standby). `gatedActiveBackend` also reports that standby while
+  // gated, so the fallback below agrees with it; the explicit argument
+  // removes any doubt about which journal the proof targets.
   return withChainSyncClients(async hops => {
-    const servingName = getActiveBackend();
-    if (servingName === "primary") return true;
-    const primary = hops.find(h => h.backend === "primary");
+    const servingName = servingBackend ?? getActiveBackend();
     const serving = hops.find(h => h.backend === servingName);
+    const primary = hops.find(h => h.backend === "primary");
     // Cannot prove catch-up when either side will not answer: keep serving
     // from the standby. The pool re-asks after its cooldown window.
     if (!primary || !serving) return false;
     await ensureChainSyncSchemas(hops);
     return isPrimaryCaughtUp(primary.client, serving.client, serving.backend);
   });
+}
+
+/**
+ * Installs journal capture on every reachable hop and awaits it. Called
+ * from bootstrap paths BEFORE the first application write is accepted
+ * (long-running server start, serverless pre-request bootstrap), closing
+ * the cold-start window where writes committed before any trigger existed
+ * left no journal entries. Best-effort per hop: an unreachable hop must
+ * not block serving, and its triggers install on a later tick/bootstrap.
+ * Safe to call repeatedly; per-hop completion is cached per process.
+ */
+export async function ensureChainSyncCaptureReady(): Promise<void> {
+  if (!chainSyncEnabled()) return;
+  if (configuredChainUrls().length < 2) return;
+  await withChainSyncClients(async hops => {
+    await ensureChainSyncSchemas(hops);
+  }).catch(() => undefined);
 }
 
 /**

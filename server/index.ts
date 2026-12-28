@@ -7,7 +7,7 @@ import { ENV } from "./_core/env";
 import { ensureDatabaseSchema } from "./migrate";
 import { configureTelegramWebhook } from "./telegram";
 import { drainSchedulerWork, startScheduler } from "./scheduler";
-import { closeDatabase, startChainSync, stopChainSync } from "./db/core";
+import { closeDatabase, ensureChainSyncCaptureReady, startChainSync, stopChainSync } from "./db/core";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +27,12 @@ async function startServer() {
   // Vercel, but a self-hosted `pnpm start` has no build-time migration step.
   // This is best-effort and never blocks the server on a database outage.
   await ensureDatabaseSchema();
+  // Journal capture must exist BEFORE the first application write is
+  // accepted: migration 0080 creates the journal tables but no triggers,
+  // and a write committed before its table's trigger exists leaves no
+  // journal entry for replay (or deletion proof for a later sweep).
+  // Best-effort per hop inside, so a database outage cannot block boot.
+  await ensureChainSyncCaptureReady();
   // The built-in scheduler: while this process lives it ticks the enabled
   // automation rows on an interval (and any request can kick it too), so no
   // external scheduling service is required. The stop function is kept so

@@ -43,7 +43,9 @@ class FakeDb {
     op: string;
     pk_json: Row;
     row_json: Row | null;
+    changed_at?: string;
   }> = [];
+  tombstones: Array<{ table_name: string; pk_json: Row }> = [];
   state = new Map<string, Row>();
   queries: string[] = [];
 
@@ -86,6 +88,10 @@ class FakeDb {
         })),
       };
     }
+    if (/ccu\.table_name = /.test(sql) && /referenced_column/i.test(sql)) {
+      // Self-reference probe: no self-referencing tables in the fake schema.
+      return { rows: [] };
+    }
     if (/constraint_column_usage/i.test(sql)) {
       const table = String(params[0] ?? "");
       const refs = (TABLE_DEFS[table] as { refs?: string[] } | undefined)?.refs ?? [];
@@ -98,6 +104,7 @@ class FakeDb {
     if (/CREATE TABLE IF NOT EXISTS "db_sync_journal"/i.test(sql)) return { rows: [] };
     if (/CREATE INDEX IF NOT EXISTS "db_sync_journal_seq_idx"/i.test(sql)) return { rows: [] };
     if (/CREATE TABLE IF NOT EXISTS "db_sync_state"/i.test(sql)) return { rows: [] };
+    if (/CREATE TABLE IF NOT EXISTS "db_sync_tombstone"/i.test(sql)) return { rows: [] };
     if (/ALTER TABLE "db_sync_state" ADD COLUMN/i.test(sql)) return { rows: [] };
     if (/set_config\(.nova\.chain_sync_replay./i.test(sql)) return { rows: [] };
     if (/CREATE OR REPLACE FUNCTION/i.test(sql)) return { rows: [] };
@@ -109,6 +116,20 @@ class FakeDb {
     if (/COALESCE\(max\("seq"\), 0\) AS head FROM "db_sync_journal"/i.test(sql)) {
       const head = this.journal.length ? this.journal[this.journal.length - 1].seq : 0;
       return { rows: [{ head }] };
+    }
+    if (/min\("seq"\) AS first_lagged/i.test(sql)) {
+      const after = Number(params[0]);
+      const lagMs = Number(params[1] ?? 5000);
+      const cutoff = Date.now() - lagMs;
+      let first: number | null = null;
+      for (const e of this.journal) {
+        if (e.seq <= after) continue;
+        const t = e.changed_at ? new Date(e.changed_at).getTime() : NaN;
+        // Entries without a timestamp are treated as old (safe), matching
+        // the engine's `isWithinReplayLag` fallback.
+        if (!Number.isNaN(t) && t > cutoff) { first = e.seq; break; }
+      }
+      return { rows: [{ first_lagged: first }] };
     }
     if (/COALESCE\(min\("seq"\), 0\) AS min FROM "db_sync_journal"/i.test(sql)) {
       return { rows: [{ min: this.journal.length ? this.journal[0].seq : 0 }] };
@@ -125,8 +146,17 @@ class FakeDb {
           op: e.op,
           pk_json: e.pk_json,
           row_json: e.row_json,
+          changed_at: e.changed_at ?? new Date(Date.now() - 60_000).toISOString(),
         }));
       return { rows };
+    }
+    if (/FROM "db_sync_tombstone"/i.test(sql)) {
+      const table = String(params[0]);
+      return {
+        rows: this.tombstones
+          .filter(t => t.table_name === table)
+          .map(t => ({ pk_json: t.pk_json })),
+      };
     }
     if (/FROM "db_sync_journal"[\s\S]*"op" = 'DELETE'/i.test(sql)) {
       const table = String(params[0]);
@@ -136,18 +166,24 @@ class FakeDb {
           .map(e => ({ pk_json: e.pk_json })),
       };
     }
-    if (/SELECT "last_applied_seq", "origin_backend" FROM "db_sync_state"/i.test(sql)) {
+    if (/SELECT "last_applied_seq", "origin_backend", "initialized" FROM "db_sync_state"/i.test(sql)) {
       const row = this.state.get(String(params[0]));
-      return { rows: row ? [{ last_applied_seq: row.last_applied_seq, origin_backend: row.origin_backend ?? "" }] : [] };
+      return { rows: row ? [{ last_applied_seq: row.last_applied_seq, origin_backend: row.origin_backend ?? "", initialized: row.initialized ?? false }] : [] };
+    }
+    if (/SELECT "epoch", "origin_backend", "last_applied_seq", "last_sync_at", "last_error"/i.test(sql)) {
+      const row = this.state.get(String(params[0]));
+      return { rows: row ? [{ epoch: row.epoch ?? 0, origin_backend: row.origin_backend ?? "", last_applied_seq: row.last_applied_seq ?? 0, last_sync_at: row.last_sync_at ?? null, last_error: row.last_error ?? null }] : [] };
     }
     if (/INSERT INTO "db_sync_state"/i.test(sql)) {
-      const [backend, cursor, error, origin] = params as [string, number, string | null, string?];
+      const [backend, cursor, error, origin, initialized] = params as [string, number, string | null, string?, boolean?];
       const prev = this.state.get(backend) ?? { epoch: 0 };
       this.state.set(backend, {
         ...prev,
-        last_applied_seq: cursor,
+        // Monotonic cursor, mirroring the real GREATEST() upsert.
+        last_applied_seq: Math.max(Number(prev.last_applied_seq ?? 0), Number(cursor)),
         last_error: error,
         origin_backend: origin ?? prev.origin_backend ?? "",
+        initialized: (prev.initialized ?? false) || (initialized ?? false),
         last_sync_at: new Date(),
       });
       return { rows: [] };
@@ -358,5 +394,85 @@ describe("isPrimaryCaughtUp", () => {
     const serving = new FakeDb();
     const dead: SyncClient = { async query() { throw new Error("connection refused"); } };
     expect(await isPrimaryCaughtUp(dead, serving.client(), "backup6")).toBe(false);
+  });
+
+  it("is false for a cursor advanced against a different serving hop's journal", async () => {
+    const serving = new FakeDb();
+    serving.journal = [{ seq: 5, table_name: "users", op: "INSERT", pk_json: { id: 1 }, row_json: null }];
+    const primary = new FakeDb();
+    primary.state.set("primary", { last_applied_seq: 99, origin_backend: "backup9", initialized: true });
+    expect(await isPrimaryCaughtUp(primary.client(), serving.client(), "backup6")).toBe(false);
+  });
+
+  it("is false when the primary was never initialized, even with an empty journal", async () => {
+    const serving = new FakeDb();
+    const primary = new FakeDb();
+    primary.state.set("primary", { last_applied_seq: 0, origin_backend: "backup6", initialized: false });
+    expect(await isPrimaryCaughtUp(primary.client(), serving.client(), "backup6")).toBe(false);
+  });
+});
+
+describe("syncTarget lag window and sweep edges", () => {
+  it("does not replay entries still inside the commit-lag window", async () => {
+    const source = new FakeDb({
+      users: [{ id: 1, name: "Ada", createdAt: T0, updatedAt: T1 }],
+    });
+    source.seedJournal([
+      { table_name: "users", op: "INSERT", pk_json: { id: 1 }, row_json: { id: 1, name: "Ada", createdAt: T0, updatedAt: T1 } },
+    ]);
+    // Fresh journal entry: still inside the 5s lag window.
+    source.journal[0].changed_at = new Date().toISOString();
+    const target = new FakeDb();
+    // Pre-initialize the target so this exercises replay, not the sweep.
+    target.state.set("backup7", { last_applied_seq: 0, origin_backend: "backup6", initialized: true });
+
+    const result = await syncTarget(hop("backup6", source), hop("backup7", target));
+    expect(result.applied).toBe(0);
+    expect(result.cursor).toBe(0);
+    expect(target.rows("users")).toHaveLength(0);
+  });
+
+  it("sweeps a fresh target even when the source journal is empty", async () => {
+    const source = new FakeDb({
+      users: [{ id: 3, name: "PreTrigger", createdAt: T0, updatedAt: T0 }],
+    });
+    const target = new FakeDb();
+
+    const result = await syncTarget(hop("backup6", source), hop("backup7", target));
+    expect(result.swept).toBe(true);
+    expect(target.rows("users").map(r => r.name)).toEqual(["PreTrigger"]);
+    expect(target.state.get("backup7")?.initialized).toBe(true);
+  });
+
+  it("sweep overwrites a divergent row whose timestamps tie", async () => {
+    const source = new FakeDb({
+      users: [{ id: 1, name: "SourceWins", createdAt: T0, updatedAt: T1 }],
+    });
+    source.journal = [{ seq: 900, table_name: "users", op: "UPDATE", pk_json: { id: 1 }, row_json: null }];
+    const target = new FakeDb({
+      users: [{ id: 1, name: "TargetStale", createdAt: T0, updatedAt: T1 }],
+    });
+    target.state.set("backup7", { last_applied_seq: 5 });
+
+    await syncTarget(hop("backup6", source), hop("backup7", target));
+    expect(target.rows("users")[0].name).toBe("SourceWins");
+  });
+
+  it("sweep deletes a target-only row proven deleted by a durable tombstone", async () => {
+    const source = new FakeDb({
+      users: [{ id: 1, name: "Ada", createdAt: T0, updatedAt: T1 }],
+    });
+    source.journal = [{ seq: 900, table_name: "users", op: "UPDATE", pk_json: { id: 1 }, row_json: null }];
+    source.tombstones = [{ table_name: "users", pk_json: { id: 9 } }];
+    const target = new FakeDb({
+      users: [
+        { id: 1, name: "Ada", createdAt: T0, updatedAt: T1 },
+        { id: 9, name: "Deleted", createdAt: T0, updatedAt: T0 },
+      ],
+    });
+    target.state.set("backup7", { last_applied_seq: 5 });
+
+    await syncTarget(hop("backup6", source), hop("backup7", target));
+    expect(target.rows("users").map(r => r.id)).toEqual([1]);
   });
 });

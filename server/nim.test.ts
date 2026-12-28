@@ -160,6 +160,146 @@ describe("runNimChat", () => {
       "The coding specialist finished without a reply."
     );
   });
+
+  it("streams reasoning and content deltas live when callbacks are given", async () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"reasoning_content":"Think "}}]}',
+      'data: {"choices":[{"delta":{"reasoning_content":"hard."}}]}',
+      'data: {"choices":[{"delta":{"content":"Answer: "}}]}',
+      'data: {"choices":[{"delta":{"content":"42"}}]}',
+      "data: [DONE]",
+      "",
+    ].join("\n");
+    fetchStub.mockResolvedValueOnce(
+      new Response(sse, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      })
+    );
+    const reasoningChunks: string[] = [];
+    const contentChunks: string[] = [];
+    const text = await runNimChat({
+      prompt: "p",
+      systemPrompt: "s",
+      onReasoning: chunk => reasoningChunks.push(chunk),
+      onChunk: chunk => contentChunks.push(chunk),
+    });
+    expect(text).toBe("Answer: 42");
+    expect(reasoningChunks).toEqual(["Think ", "hard."]);
+    expect(contentChunks).toEqual(["Answer: ", "42"]);
+    expect(JSON.parse(fetchStub.mock.calls[0][1].body).stream).toBe(true);
+  });
+
+  it("delivers a buffered reply once when the endpoint ignores streaming", async () => {
+    fetchStub.mockResolvedValueOnce(
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              content: "Buffered answer.",
+              reasoning_content: "Buffered reasoning.",
+            },
+          },
+        ],
+      })
+    );
+    const reasoningChunks: string[] = [];
+    const contentChunks: string[] = [];
+    const text = await runNimChat({
+      prompt: "p",
+      systemPrompt: "s",
+      onReasoning: chunk => reasoningChunks.push(chunk),
+      onChunk: chunk => contentChunks.push(chunk),
+    });
+    expect(text).toBe("Buffered answer.");
+    expect(reasoningChunks).toEqual(["Buffered reasoning."]);
+    expect(contentChunks).toEqual(["Buffered answer."]);
+  });
+
+  it("keeps the partial answer when the stream breaks mid-answer", async () => {
+    // The connection drops after part of the analysis has streamed. The
+    // partial text is the reply: retrying would re-deliver the same deltas
+    // and duplicate them in the live panel.
+    // Chunks arrive via pull() so each is handed to the reader before the
+    // drop: erroring synchronously in start() would discard the queue.
+    const chunks = [
+      'data: {"choices":[{"delta":{"reasoning_content":"Weighing it. "}}]}\n',
+      'data: {"choices":[{"delta":{"content":"Partial answer"}}]}\n',
+    ];
+    let index = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (index < chunks.length) {
+          controller.enqueue(new TextEncoder().encode(chunks[index++]));
+          return Promise.resolve();
+        }
+        controller.error(new Error("connection dropped"));
+      },
+    });
+    fetchStub.mockResolvedValueOnce(
+      new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      })
+    );
+    const contentChunks: string[] = [];
+    const text = await runNimChat({
+      prompt: "p",
+      systemPrompt: "s",
+      onChunk: chunk => contentChunks.push(chunk),
+    });
+    expect(text).toBe("Partial answer");
+    expect(contentChunks).toEqual(["Partial answer"]);
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops reading as soon as [DONE] arrives, without waiting for the body to close", async () => {
+    // A provider may send the completion marker and then leave the body
+    // open on keep-alive. The read must finish at [DONE] - here the
+    // stream never closes and would error 5s later if it were read on.
+    const chunks = [
+      'data: {"choices":[{"delta":{"reasoning_content":"Thinking. "}}]}\n',
+      'data: {"choices":[{"delta":{"content":"Done answer"}}]}\n',
+      "data: [DONE]\n",
+      // Anything after the marker must be ignored.
+      'data: {"choices":[{"delta":{"content":"LATE"}}]}\n',
+    ];
+    let index = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (index < chunks.length) {
+          controller.enqueue(new TextEncoder().encode(chunks[index++]));
+          return Promise.resolve();
+        }
+        // Never close: park until cancelled, then error well after the
+        // test's own deadline would have failed it.
+        return new Promise<void>(resolve => {
+          setTimeout(() => {
+            controller.error(new Error("stream should have been cancelled at [DONE]"));
+            resolve();
+          }, 5_000);
+        });
+      },
+      cancel() {
+        index = chunks.length;
+      },
+    });
+    fetchStub.mockResolvedValueOnce(
+      new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      })
+    );
+    const contentChunks: string[] = [];
+    const text = await runNimChat({
+      prompt: "p",
+      systemPrompt: "s",
+      onChunk: chunk => contentChunks.push(chunk),
+    });
+    expect(text).toBe("Done answer");
+    expect(contentChunks).toEqual(["Done answer"]);
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("NIM transient-failure retries", () => {

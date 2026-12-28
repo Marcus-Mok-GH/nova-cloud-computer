@@ -221,9 +221,10 @@ export type ToolActivity = {
   args: Record<string, string>;
   summary?: string;
   /**
-   * Who made the call. Persisted on every row the server writes now; rows
-   * written before the field existed carry none and read as Nova's own
-   * calls (which is how they were emitted).
+   * Who made the call, when the producer knows it was not Nova itself.
+   * Only the Editor specialist's own steps are stamped server-side
+   * (`coding-specialist`); all other rows carry none and the actor is
+   * derived from the tool name (see toolActivityActor).
    */
   owner?: ToolActivityOwner;
   /** When this row was written; read from the ledger row's createdAt. */
@@ -267,7 +268,13 @@ export function mergeToolActivity(
   // Thinking blocks carry the full accumulated reasoning in `detail` on
   // every update, so they overwrite it wholesale instead of appending to
   // the progress log like incremental tool progress notes do.
-  if (incoming.name === "thinking") {
+  // The thinker sub-agent streams the same way while it runs: each update
+  // carries everything it has produced so far, so the panel can watch it
+  // think in real time instead of logging hundreds of tiny deltas.
+  if (
+    incoming.name === "thinking" ||
+    (incoming.name === "thinker" && incoming.state === "running")
+  ) {
     merged.progressLog = undefined;
     return merged;
   }
@@ -743,17 +750,24 @@ export type TurnRenderItem =
     };
 
 /**
- * A live thinking block that is at least as long as its polled ledger row is
- * newer than that row. Reasoning only accumulates, so length orders it; the
- * server streams thinking on a fast beat and persists it on a slower one, and
- * without this a poll landing between the two would render the shorter row and
- * visibly roll the panel back.
+ * A live thinking block - or a running thinker streaming its accumulated
+ * reasoning/analysis - that is at least as long as its polled ledger row is
+ * newer than that row. Both only accumulate, so length orders them; the
+ * server streams on a fast beat and persists on a slower one, and without
+ * this a poll landing between the two would render the shorter row and
+ * visibly roll the panel back. A settled ledger row always wins: its detail
+ * is the finished result, not a mid-stream snapshot.
  */
 function liveThinkingIsFresher(
   live: ToolActivity,
   ledger: ToolActivity
 ): boolean {
-  if (live.name !== "thinking" || ledger.name !== "thinking") return false;
+  const streamed =
+    (live.name === "thinking" && ledger.name === "thinking") ||
+    (live.name === "thinker" &&
+      ledger.name === "thinker" &&
+      ledger.state === "running");
+  if (!streamed) return false;
   return (live.detail ?? "").length >= (ledger.detail ?? "").length;
 }
 

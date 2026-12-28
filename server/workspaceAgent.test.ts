@@ -5390,10 +5390,13 @@ describe("Nova tool-calling workspace agent", () => {
       (tool: { function: { name: string } }) => tool.function.name
     );
     expect(tools).toContain("thinker");
-    expect(runThinkerTaskMock).toHaveBeenCalledWith(
-      "Should we cache?",
-      "The service does 500 rps."
-    );
+    // The question and context lead; the live-stream callbacks follow so
+    // the panel can watch the thinker think in real time.
+    const [question, context, stream] = runThinkerTaskMock.mock.calls[0];
+    expect(question).toBe("Should we cache?");
+    expect(context).toBe("The service does 500 rps.");
+    expect(stream.onReasoning).toEqual(expect.any(Function));
+    expect(stream.onChunk).toEqual(expect.any(Function));
     expect(lastToolResult(chatWithAiGateway.mock.calls[1][1])).toMatchObject({
       role: "tool",
       tool_call_id: "call-think",

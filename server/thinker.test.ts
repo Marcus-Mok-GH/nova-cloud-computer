@@ -99,4 +99,26 @@ describe("runThinkerTask", () => {
       "rate limited"
     );
   });
+
+  it("forwards live reasoning and content callbacks to the model call", async () => {
+    runNimChatMock.mockImplementationOnce(
+      async (options: {
+        onReasoning?: (chunk: string) => void;
+        onChunk?: (chunk: string) => void;
+      }) => {
+        options.onReasoning?.("Thinking ");
+        options.onChunk?.("Analysis.");
+        return "Analysis.";
+      }
+    );
+    const reasoningChunks: string[] = [];
+    const contentChunks: string[] = [];
+    const result = await runThinkerTask("a hard question", undefined, {
+      onReasoning: chunk => reasoningChunks.push(chunk),
+      onChunk: chunk => contentChunks.push(chunk),
+    });
+    expect(result.analysis).toBe("Analysis.");
+    expect(reasoningChunks).toEqual(["Thinking "]);
+    expect(contentChunks).toEqual(["Analysis."]);
+  });
 });

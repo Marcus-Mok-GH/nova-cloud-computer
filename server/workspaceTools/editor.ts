@@ -232,6 +232,11 @@ export async function toolEditor(ctx: ToolCtx): Promise<ToolExecution> {
                     name: activity.name,
                     state: activity.state,
                     args: { arguments: JSON.stringify(activity.args) },
+                    // Without this stamp the client reads the step as
+                    // Nova's own call and never gathers it into the
+                    // Editor panel (its name alone cannot tell who made
+                    // it - read_file/run_command are Nova's tools too).
+                    owner: "coding-specialist",
                     ...(activity.summary ? { summary: activity.summary } : {}),
                   });
                 },

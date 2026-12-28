@@ -47,6 +47,15 @@ export type WorkspaceToolActivity = {
   state: "running" | "completed" | "failed";
   args: Record<string, string>;
   summary?: string;
+  /**
+   * Who made the call, stamped only where the producer knows it is not
+   * Nova itself: the Editor specialist's own steps are forwarded as
+   * `coding-specialist` so the client can gather them into the Editor
+   * panel. Ordinary rows leave it unset and the client derives the actor
+   * from the tool name (delegation tools are sub-agent calls by
+   * construction; everything else is Nova's own call).
+   */
+  owner?: "coding-specialist";
   /** Live progress note while running, or the full tool response once done. */
   detail?: string;
   /**

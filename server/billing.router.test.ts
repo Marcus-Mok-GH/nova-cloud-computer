@@ -49,15 +49,15 @@ const usageStatus = {
   plan: "free" as const,
   multiplier: 1,
   unlimited: false,
-  dailyCredits: 5_000,
-  usedCredits: 1_250,
-  usageLimitUnits: 5_000,
-  usageUsedUnits: 1_250,
+  dailyCredits: 500,
+  usedCredits: 125,
+  usageLimitUnits: 500,
+  usageUsedUnits: 125,
   usagePercent: 25,
   resetsAt: "2026-09-25T00:00:00.000Z",
   inputTokens: 10_000,
   outputTokens: 2_000,
-  remainingCredits: 3_750,
+  remainingCredits: 375,
   creditValueCents: 1,
 };
 const getDailyCreditStatusForUser = vi.fn(async () => usageStatus);
@@ -136,7 +136,7 @@ describe("billing router", () => {
   it("exposes the usage multiplier ladder on the subscription read", async () => {
     const caller = appRouter.createCaller(contextFor(userRow(1)));
     const result = await caller.billing.subscription();
-    expect(result.usage).toEqual({ tier: "free", multiplier: 1, dailyLimitUnits: 5_000 });
+    expect(result.usage).toEqual({ tier: "free", multiplier: 1, dailyLimitUnits: 500 });
     expect(result.plans.map(plan => [plan.plan, plan.multiplier, plan.priceCents])).toEqual([
       ["free", 1, 0],
       ["plus", 1.5, 749],
@@ -153,7 +153,7 @@ describe("billing router", () => {
     hasProAccessForUser.mockResolvedValueOnce(true);
     const caller = appRouter.createCaller(contextFor(userRow(2)));
     const result = await caller.billing.subscription();
-    expect(result.usage).toMatchObject({ tier: "paid", multiplier: 2, dailyLimitUnits: 10_000 });
+    expect(result.usage).toMatchObject({ tier: "paid", multiplier: 2, dailyLimitUnits: 1_000 });
   });
 
   it("flags a throwaway mailbox on the subscription read", async () => {
@@ -302,8 +302,8 @@ describe("billing router", () => {
       const caller = appRouter.createCaller(contextFor(userRow(1)));
       const status = await caller.usage.status();
       expect(status.usagePercent).toBe(25);
-      expect(status.usageLimitUnits).toBe(5_000);
-      expect(status.usageUsedUnits).toBe(1_250);
+      expect(status.usageLimitUnits).toBe(500);
+      expect(status.usageUsedUnits).toBe(125);
       expect(status.resetsAt).toBe("2026-09-25T00:00:00.000Z");
       expect(getDailyCreditStatusForUser).toHaveBeenCalledWith(1);
     });

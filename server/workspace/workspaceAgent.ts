@@ -10,7 +10,7 @@ import {
 import { sleep } from "@shared/timing";
 import { languageForCountry } from "@shared/countries";
 import { languages } from "../../client/src/i18n/languages";
-import { isKimiK3Model } from "@shared/models";
+import { isKimiK3Model, LLMFLUX_MODELS } from "@shared/models";
 import { isE2BConfigured, type E2BSandboxLike } from "../e2b";
 import {
   pauseAgentSandbox,
@@ -640,7 +640,13 @@ ${
     const chatEffort = chatRow?.effort ?? undefined;
     if (!customModel) {
       const status = await getAiGatewayStatus(ownerId);
-      if (!status.configured) {
+      // An LLMFlux selection (Claude Opus 5.5 / Sonnet 5.6) is served by its
+      // own provider: a Pollinations outage or a missing Pollinations key
+      // must not reject the run before the gateway's LLMFlux credential
+      // preflight gets its say. The shared request-allowance check below
+      // still applies to every built-in model.
+      const llmfluxSelection = !!chatModel && LLMFLUX_MODELS.has(chatModel);
+      if (!llmfluxSelection && !status.configured) {
         const reply =
           "Nova's AI is not connected on this workspace yet. An administrator must finish setting it up before chat is available.";
         await options.onChunk?.(reply);
@@ -659,8 +665,9 @@ ${
         return { message, actions: [], outOfBudget: false };
       }
       if (
-        !status.reachable ||
-        (status.providerConfigurationKnown && !status.providerConfigured)
+        !llmfluxSelection &&
+        (!status.reachable ||
+          (status.providerConfigurationKnown && !status.providerConfigured))
       ) {
         const reply =
           "Nova's AI service is temporarily unreachable. Please try again shortly.";

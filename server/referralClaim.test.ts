@@ -65,21 +65,21 @@ beforeEach(() => {
 describe("claimReferralForUser", () => {
   it("grants both parties a 0.5x bonus when every gate passes", async () => {
     const outcome = await claimReferralForUser(2, 1);
-    expect(outcome).toEqual({ granted: true, referralId: 99, refereeBonusUnits: 2500, referrerBonusUnits: 2500 });
+    expect(outcome).toEqual({ granted: true, referralId: 99, refereeBonusUnits: 250, referrerBonusUnits: 250 });
     expect(recordReferralEvent).toHaveBeenCalledWith({
       referrerId: 1,
       refereeId: 2,
-      refereeBonusUnits: 2500,
-      referrerBonusUnits: 2500,
+      refereeBonusUnits: 250,
+      referrerBonusUnits: 250,
     });
   });
 
   it("sizes the bonus off the boosted daily limit, not the unboosted plan allowance", async () => {
-    // The referee holds a 5x usage boost: 0.5x of 25,000 = 12,500 units,
-    // while the unboosted referrer still draws the plain 2,500.
+    // The referee holds a 5x usage boost: 0.5x of 2,500 = 1,250 units,
+    // while the unboosted referrer still draws the plain 250.
     getActiveBoostMultiplierForUser.mockImplementation(async (id: number) => (id === 2 ? 5 : null));
     const outcome = await claimReferralForUser(2, 1);
-    expect(outcome).toEqual({ granted: true, referralId: 99, refereeBonusUnits: 12500, referrerBonusUnits: 2500 });
+    expect(outcome).toEqual({ granted: true, referralId: 99, refereeBonusUnits: 1250, referrerBonusUnits: 250 });
   });
 
   it("counts only signups inside the 48h burst window", async () => {

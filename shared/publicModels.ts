@@ -69,6 +69,12 @@ const NOVA_PLUS_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 const SAVANT_EFFORTS: EffortId[] = ["auto", "low", "high", "max"];
 
 /**
+ * The LLMFlux-served Claude routes take no reasoning field, so their
+ * selectors offer auto alone.
+ */
+const AUTO_ONLY_EFFORTS: EffortId[] = ["auto"];
+
+/**
  * The built-in catalogue as the client may see it: public ids, labels,
  * descriptions, tiers, and pre-capped effort lists. Mirrors
  * `DEFAULT_CHAT_MODELS` in `shared/models.ts` minus the internal routing
@@ -160,6 +166,20 @@ export const PUBLIC_CHAT_MODELS: PublicChatModel[] = [
     description: "Subquadratic's Savant 1.5 - very fast, huge context.",
     tier: "pro",
     efforts: SAVANT_EFFORTS,
+  },
+  {
+    id: "claude-opus-5-5",
+    label: "Claude Opus 5.5",
+    description: "Anthropic's Claude Opus 5.5 - deepest reasoning and coding.",
+    tier: "pro",
+    efforts: AUTO_ONLY_EFFORTS,
+  },
+  {
+    id: "claude-sonnet-5-6",
+    label: "Claude Sonnet 5.6",
+    description: "Anthropic's Claude Sonnet 5.6 - fast, strong coding and reasoning.",
+    tier: "pro",
+    efforts: AUTO_ONLY_EFFORTS,
   },
 ];
 

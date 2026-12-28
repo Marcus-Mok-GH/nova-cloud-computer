@@ -9,11 +9,23 @@
 export const CREDIT_VALUE_CENTS = 1;
 
 /**
- * The daily usage limit the 1x tier grants, in internal ledger units. Every
- * paid tier is this number multiplied by its plan multiplier, so the usage
- * ladder stays a single arithmetic rule.
+ * Internal-only costing basis: one ledger unit is worth one cent of upstream
+ * inference cost. A request's usage charge is its provider-reported token
+ * counts priced at the serving route's per-million-token prices (see
+ * MODEL_TOKEN_CREDIT_RATES below), so usage burns through the daily limit in
+ * proportion to what the request actually costs to serve. These prices are
+ * operator infrastructure - they are never shown to users; the client only
+ * ever sees usage percentages and token counts.
  */
-export const BASE_DAILY_USAGE_UNITS = 5_000;
+export const CREDITS_PER_CURRENCY_UNIT = 100;
+
+/**
+ * The daily usage budget the 1x tier grants: $5.00 of upstream inference cost
+ * per UTC day, in internal ledger units (500 units at one cent each). Every
+ * paid tier is this number multiplied by its plan multiplier - Plus $7.50,
+ * Pro $10.00 - so the usage ladder stays a single arithmetic rule.
+ */
+export const BASE_DAILY_USAGE_UNITS = 500;
 
 /** The usage multiplier each plan tier grants. */
 export const USAGE_PLAN_MULTIPLIERS: Record<PlanTier, number> = {
@@ -64,10 +76,54 @@ const DAILY_CREDITS_BY_REGION: Record<string, number> = {
   global: BASE_DAILY_USAGE_UNITS,
 };
 
-// One internal unit equals one cent. Override these defaults with
-// NOVA_CREDIT_RATES_JSON when the provider's current per-model prices are
-// known. Internal pricing: a user's usage is costed at exactly these rates no
-// matter which usage multiplier their plan holds.
+/**
+ * Internal per-model token prices, in ledger units (cents) per million
+ * tokens, keyed by the model id the gateway settles usage under - the
+ * upstream id a request actually ran on, so a fallback hop prices at the
+ * model that served it. Each entry is the price of the route Nova actually
+ * serves that model through, converted at 100 units per $1:
+ *
+ * - Pollinations-routed models use Pollinations' own published per-token
+ *   prices (gen.pollinations.ai/v1/models) - that is what Nova pays there.
+ * - The Coarena GPTs use Coarena's published list prices, which match
+ *   OpenAI's standard short-context list.
+ * - The NaraRouter slots ride free upstream aliases, so they price at the
+ *   model publishers' list prices instead of the $0 the alias costs today.
+ * - The LLMFlux Claude slots use Anthropic's published list prices; LLMFlux
+ *   publishes no per-token prices of its own.
+ *
+ * Grok 4.7's long-context tier (prompts at or above 200k tokens bill double
+ * upstream) is not modelled here - the ledger prices every token at the
+ * standard rate. `NOVA_CREDIT_RATES_JSON` still overrides any entry (or the
+ * default) wholesale when an operator knows better current prices.
+ */
+const MODEL_TOKEN_CREDIT_RATES: Record<string, TokenCreditRates> = {
+  // Pollinations primary + Nova Lite's upstream (openai/gpt-6-luna there).
+  "openai/gpt-6-luna": { inputCreditsPerMillionTokens: 7.5, outputCreditsPerMillionTokens: 37.5 },
+  // Pollinations-routed premium models.
+  "moonshotai/kimi-k3.1-pro": { inputCreditsPerMillionTokens: 172.5, outputCreditsPerMillionTokens: 862.5 },
+  "deepseek/deepseek-v4.1-flash-1017": { inputCreditsPerMillionTokens: 22.5, outputCreditsPerMillionTokens: 90 },
+  "mistralai/mistral-large-4": { inputCreditsPerMillionTokens: 52.5, outputCreditsPerMillionTokens: 157.5 },
+  "x-ai/grok-4.7": { inputCreditsPerMillionTokens: 150, outputCreditsPerMillionTokens: 450 },
+  "nvidia/nemotron-3.5-lightning": { inputCreditsPerMillionTokens: 4.5, outputCreditsPerMillionTokens: 16.5 },
+  // Nova Pro decision-router candidates served on Pollinations.
+  "z-ai/glm-5.3-flash": { inputCreditsPerMillionTokens: 11.25, outputCreditsPerMillionTokens: 37.5 },
+  // Coarena GPTs (list prices).
+  "gpt-6-1-terra": { inputCreditsPerMillionTokens: 100, outputCreditsPerMillionTokens: 500 },
+  "gpt-6-2-sol": { inputCreditsPerMillionTokens: 200, outputCreditsPerMillionTokens: 1000 },
+  "gpt-6-luna": { inputCreditsPerMillionTokens: 10, outputCreditsPerMillionTokens: 50 },
+  // NaraRouter slots at publisher list prices (free aliases upstream).
+  "glm-5.3-flash-free": { inputCreditsPerMillionTokens: 15, outputCreditsPerMillionTokens: 50 },
+  "subq-savant-1.5": { inputCreditsPerMillionTokens: 10, outputCreditsPerMillionTokens: 50 },
+  // LLMFlux Claude slots at Anthropic list prices.
+  "claude-opus-5-5": { inputCreditsPerMillionTokens: 400, outputCreditsPerMillionTokens: 2000 },
+  "claude-sonnet-5-6": { inputCreditsPerMillionTokens: 200, outputCreditsPerMillionTokens: 1000 },
+  // Built-in chain fallback hop on Pollinations.
+  "gpt-oss-20b": { inputCreditsPerMillionTokens: 3, outputCreditsPerMillionTokens: 14 },
+};
+
+// Unpriced models (BYOK customs, future catalogue entries) settle at a
+// mid-range standard rate rather than free.
 const DEFAULT_TOKEN_CREDIT_RATES: TokenCreditRates = {
   inputCreditsPerMillionTokens: 100,
   outputCreditsPerMillionTokens: 300,
@@ -81,9 +137,14 @@ function validRate(value: unknown, fallback: number) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
-/** Optional JSON keyed by model ID, with a default entry for unmatched models. */
+/**
+ * The per-million-token prices a model settles at. A `NOVA_CREDIT_RATES_JSON`
+ * entry for the model (or its `default`) wins over the built-in route prices;
+ * models with neither settle at the standard default rate.
+ */
 export function getTokenCreditRates(modelId?: string): TokenCreditRates {
-  const fallback = DEFAULT_TOKEN_CREDIT_RATES;
+  const routeRates = modelId ? MODEL_TOKEN_CREDIT_RATES[modelId] : undefined;
+  const fallback = routeRates ?? DEFAULT_TOKEN_CREDIT_RATES;
   const raw = process.env.NOVA_CREDIT_RATES_JSON?.trim();
   if (!raw) return fallback;
   try {
@@ -92,8 +153,10 @@ export function getTokenCreditRates(modelId?: string): TokenCreditRates {
     if (!candidate || typeof candidate !== "object") return fallback;
     const rates = candidate as Record<string, unknown>;
     return {
-      inputCreditsPerMillionTokens: validRate(rates.inputCreditsPerMillionTokens, fallback.inputCreditsPerMillionTokens),
-      outputCreditsPerMillionTokens: validRate(rates.outputCreditsPerMillionTokens, fallback.outputCreditsPerMillionTokens),
+      // An operator override prices wholesale: a field the override leaves
+      // out falls back to the standard default rate, not the route price.
+      inputCreditsPerMillionTokens: validRate(rates.inputCreditsPerMillionTokens, DEFAULT_TOKEN_CREDIT_RATES.inputCreditsPerMillionTokens),
+      outputCreditsPerMillionTokens: validRate(rates.outputCreditsPerMillionTokens, DEFAULT_TOKEN_CREDIT_RATES.outputCreditsPerMillionTokens),
     };
   } catch {
     return fallback;

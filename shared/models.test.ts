@@ -81,6 +81,37 @@ describe("shared model catalogue - effort options", () => {
     expect(pubSavant.efforts).toEqual(["auto", "low", "high", "max"]);
   });
 
+  it("serves Claude Opus 5.5 and Sonnet 5.6 (both Pro) through LLMFlux, auto-only", () => {
+    const opus = getChatModelById("claude-opus-5-5")!;
+    expect(opus.label).toBe("Claude Opus 5.5");
+    expect(opus.tier).toBe("pro");
+    expect(opus.upstreamModel).toBe("claude-opus-5-5");
+    const sonnet = getChatModelById("claude-sonnet-5-6")!;
+    expect(sonnet.label).toBe("Claude Sonnet 5.6");
+    expect(sonnet.tier).toBe("pro");
+    expect(sonnet.upstreamModel).toBe("claude-sonnet-5-6");
+    // Anthropic routes take no reasoning_effort field: both offer auto alone
+    // in both catalogue views, and the routing helper agrees.
+    for (const model of [opus, sonnet]) {
+      expect(model.efforts).toEqual(["auto"]);
+      expect(toPublicChatModel(model).efforts).toEqual(["auto"]);
+      expect(effortLevelsForUpstreamModel(model.upstreamModel)).toEqual(["auto"]);
+      expect(effortOptionsForModelId(model.id)).toEqual(["auto"]);
+    }
+    expect(modelIsUnlocked(opus.tier, "plus")).toBe(false);
+    expect(modelIsUnlocked(opus.tier, "pro")).toBe(true);
+    expect(modelIsUnlocked(sonnet.tier, "plus")).toBe(false);
+    expect(modelIsUnlocked(sonnet.tier, "pro")).toBe(true);
+    const pubOpus = PUBLIC_CHAT_MODELS.find(model => model.id === "claude-opus-5-5")!;
+    expect(pubOpus.tier).toBe("pro");
+    expect(pubOpus.efforts).toEqual(["auto"]);
+    expect(pubOpus).not.toHaveProperty("upstreamModel");
+    const pubSonnet = PUBLIC_CHAT_MODELS.find(model => model.id === "claude-sonnet-5-6")!;
+    expect(pubSonnet.tier).toBe("pro");
+    expect(pubSonnet.efforts).toEqual(["auto"]);
+    expect(pubSonnet).not.toHaveProperty("upstreamModel");
+  });
+
   it("keeps the client-safe public catalogue in sync with the internal defaults", () => {
     // publicModels.ts is what ships to the browser; models.ts is what the
     // server routes on. Same ids, labels, tiers and capped efforts — the

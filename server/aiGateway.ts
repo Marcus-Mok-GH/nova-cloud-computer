@@ -11,7 +11,7 @@ import { claimReferralBonusUnitForUser, settleReferralBonusForUser } from "./db/
 import { calculateInferenceCredits } from "./credits";
 import { createSseLineFramer, sseDataPayload } from "./sse";
 import { classifyRequestEffort, lastUserText } from "./requestEffort";
-import { getChatModelById, isKimiK3Model, modelIsUnlocked, modelUpgradeMessage, NARAROUTER_MODELS } from "@shared/models";
+import { getChatModelById, isKimiK3Model, LLMFLUX_MODELS, modelIsUnlocked, modelUpgradeMessage, NARAROUTER_MODELS } from "@shared/models";
 
 const MAX_CONFIGURED_REQUESTS = 1000;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -146,6 +146,16 @@ const APINEX_MODELS = new Set(["free/gemini-4-hydrogen"]);
  */
 const NARAROUTER_API_BASE_URL = "https://router.bynara.id/v1";
 /**
+ * LLMFlux's OpenAI-compatible endpoint for the Claude Opus 5.5 (Pro) and
+ * Claude Sonnet 5.6 (Pro) slots (see LLMFLUX_MODELS in shared/models.ts).
+ * Only the models named there leave the Pollinations gateway; like every
+ * designated-provider hop, a transient failure still falls back to the
+ * Pollinations chain behind it. LLMFlux forwards the request body to its
+ * upstream without translating provider fields, so these routes are sent
+ * no `reasoning_effort` (see reasoningParamsForModel).
+ */
+const LLMFLUX_API_BASE_URL = "https://api.llmflux.dev/v1";
+/**
  * Pollinations' keyless anonymous text lane (the legacy text.pollinations.ai
  * host). It takes no API key and publishes no usage allowance, and the only
  * model it serves is gpt-oss-20b. Requests for the models named here go to
@@ -197,6 +207,15 @@ export type GatewayChainEntry = {
    * Pollinations instead of crossing providers unentitled.
    */
   nararouterEntitledHop?: boolean;
+  /**
+   * Marks a hop the caller is entitled to route to LLMFlux: the chat's
+   * explicitly selected catalogue model, after the tier check passed.
+   * Only such hops may leave for `LLMFLUX_API_BASE_URL` (see
+   * `providerEndpointFor`); built-in/fallback/public hops never set this,
+   * so a Claude id appearing in the fallback chain stays on Pollinations
+   * instead of crossing providers unentitled.
+   */
+  llmfluxEntitledHop?: boolean;
 };
 
 /** Primary-first chain every built-in inference request walks. */
@@ -221,7 +240,9 @@ export function gatewayModelChain(): GatewayChainEntry[] {
  *
  * The explicit model is the only hop marked `nararouterEntitledHop`: it is
  * the hop the entitled user actually selected, so it alone may route to
- * NaraRouter. Every fallback hop behind it stays on its own provider.
+ * NaraRouter. An explicit LLMFlux model is likewise the only hop marked
+ * `llmfluxEntitledHop`, so it alone may route to LLMFlux. Every fallback
+ * hop behind either stays on its own provider.
  */
 export function chatModelChain(explicitModel?: string): GatewayChainEntry[] {
   const base = gatewayModelChain();
@@ -229,7 +250,9 @@ export function chatModelChain(explicitModel?: string): GatewayChainEntry[] {
   if (!requested) return base;
   const entitled: GatewayChainEntry = NARAROUTER_MODELS.has(requested)
     ? { model: requested, nararouterEntitledHop: true }
-    : { model: requested };
+    : LLMFLUX_MODELS.has(requested)
+      ? { model: requested, llmfluxEntitledHop: true }
+      : { model: requested };
   const alreadyLeading = base[0]?.model === requested;
   if (alreadyLeading) return [entitled, ...base.slice(1)];
   const rest = base.filter(entry => entry.model !== requested);
@@ -307,6 +330,12 @@ function bynaraToken() {
   return token && token.length >= 16 ? token : undefined;
 }
 
+/** The LLMFlux credential from LLMFLUX_API_KEY; shorter values are placeholders. */
+function llmfluxToken() {
+  const token = process.env.LLMFLUX_API_KEY?.trim();
+  return token && token.length >= 16 ? token : undefined;
+}
+
 /** Validates an https base URL, returning it without a trailing slash (or undefined). */
 function httpsBaseUrl(raw: string) {
   try {
@@ -344,22 +373,25 @@ function requestBodyModel(init: RequestInit): string | undefined {
 
 /**
  * The provider a hop routes to, decided by the hop itself — never by the
- * model string alone. NaraRouter is the one provider gated on entitlement:
- * only a hop explicitly marked `nararouterEntitledHop` (the entitled chat's
- * selected catalogue model) may route there. The same model string on any
- * other hop (built-in chain, configured fallback, public/support paths,
- * single-shot completions) stays on Pollinations, so configuring
- * `POLLINATIONS_FALLBACK_MODEL` with a NaraRouter alias cannot silently
- * send unentitled request context to NaraRouter.
+ * model string alone. NaraRouter and LLMFlux are gated on entitlement:
+ * only a hop explicitly marked `nararouterEntitledHop` /
+ * `llmfluxEntitledHop` (the entitled chat's selected catalogue model) may
+ * route there. The same model string on any other hop (built-in chain,
+ * configured fallback, public/support paths, single-shot completions)
+ * stays on Pollinations, so configuring `POLLINATIONS_FALLBACK_MODEL`
+ * with a NaraRouter alias or a Claude id cannot silently send unentitled
+ * request context to NaraRouter or LLMFlux.
  */
-export type GatewayProviderKind = "pollinations" | "coarena" | "apinex" | "nararouter";
+export type GatewayProviderKind = "pollinations" | "coarena" | "apinex" | "nararouter" | "llmflux";
 
 function providerKindForHop(
   model: string | undefined,
-  nararouterEntitledHop?: boolean
+  nararouterEntitledHop?: boolean,
+  llmfluxEntitledHop?: boolean
 ): GatewayProviderKind {
   if (model && COARENA_MODELS.has(model)) return "coarena";
   if (model && APINEX_MODELS.has(model)) return "apinex";
+  if (model && llmfluxEntitledHop && LLMFLUX_MODELS.has(model)) return "llmflux";
   if (model && nararouterEntitledHop && NARAROUTER_MODELS.has(model)) return "nararouter";
   return "pollinations";
 }
@@ -373,13 +405,16 @@ function providerKindForHop(
  */
 function hopCredentialConfigured(
   model: string | undefined,
-  nararouterEntitledHop?: boolean
+  nararouterEntitledHop?: boolean,
+  llmfluxEntitledHop?: boolean
 ): boolean {
-  switch (providerKindForHop(model, nararouterEntitledHop)) {
+  switch (providerKindForHop(model, nararouterEntitledHop, llmfluxEntitledHop)) {
     case "coarena":
       return !!coarenaToken();
     case "apinex":
       return !!apinexToken();
+    case "llmflux":
+      return !!llmfluxToken();
     case "nararouter":
       return !!bynaraToken();
     default:
@@ -396,11 +431,12 @@ function hopCredentialConfigured(
  */
 function assertHopCredentialConfigured(
   model: string | undefined,
-  nararouterEntitledHop?: boolean
+  nararouterEntitledHop?: boolean,
+  llmfluxEntitledHop?: boolean
 ) {
-  if (hopCredentialConfigured(model, nararouterEntitledHop)) return;
+  if (hopCredentialConfigured(model, nararouterEntitledHop, llmfluxEntitledHop)) return;
   throw new AiGatewayClientError(
-    providerKindForHop(model, nararouterEntitledHop) === "pollinations"
+    providerKindForHop(model, nararouterEntitledHop, llmfluxEntitledHop) === "pollinations"
       ? "Nova’s AI service is not connected yet. An administrator must finish setting it up."
       : "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
     "configuration"
@@ -408,12 +444,13 @@ function assertHopCredentialConfigured(
 }
 
 /** Base URL + bearer credential for the provider the request's model routes
- * to: Coarena for its catalogue models, NaraRouter for an entitled chat's
- * selected NaraRouter model, Pollinations for everything else. Throws a
- * configuration error when the needed credential is absent. */
+ * to: Coarena for its catalogue models, NaraRouter / LLMFlux for an entitled
+ * chat's selected model on those providers, Pollinations for everything
+ * else. Throws a configuration error when the needed credential is absent. */
 function providerEndpointFor(
   model: string | undefined,
-  nararouterEntitledHop?: boolean
+  nararouterEntitledHop?: boolean,
+  llmfluxEntitledHop?: boolean
 ): {
   baseUrl: string;
   token: string | undefined;
@@ -439,6 +476,15 @@ function providerEndpointFor(
         "configuration"
       );
     return { baseUrl: APINEX_API_BASE_URL, token };
+  }
+  if (model && llmfluxEntitledHop && LLMFLUX_MODELS.has(model)) {
+    const token = llmfluxToken();
+    if (!token)
+      throw new AiGatewayClientError(
+        "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
+        "configuration"
+      );
+    return { baseUrl: LLMFLUX_API_BASE_URL, token };
   }
   if (model && nararouterEntitledHop && NARAROUTER_MODELS.has(model)) {
     const token = bynaraToken();
@@ -563,11 +609,13 @@ async function gatewayFetch(
   init: RequestInit = {},
   timeoutMs = REQUEST_TIMEOUT_MS,
   externalSignal?: AbortSignal,
-  nararouterEntitledHop?: boolean
+  nararouterEntitledHop?: boolean,
+  llmfluxEntitledHop?: boolean
 ) {
   const { baseUrl, token } = providerEndpointFor(
     requestBodyModel(init),
-    nararouterEntitledHop
+    nararouterEntitledHop,
+    llmfluxEntitledHop
   );
   const controller = new AbortController();
   // A user's /stop aborts the in-flight request just like the timeout does.
@@ -688,17 +736,19 @@ async function assertActiveAccess(ownerId: number) {
  * environment configuration plus the (cached) health probe only.
  *
  * Provider-aware: the default gate probes Pollinations, but an entitled
- * chat whose selected model routes to NaraRouter is gated on the NaraRouter
- * credential alone. A Pollinations outage or a missing Pollinations key
- * must not disable GLM 5.3 Flash / Subq Savant 1.5 when NaraRouter itself is
- * configured; the Pollinations fallback hops behind them still fail or
- * recover on their own merits when the chain reaches them. No remote probe
- * is issued for NaraRouter readiness — the local credential check is the
- * gate, and the hop's own response surfaces a rejected key as a
+ * chat whose selected model routes to NaraRouter or LLMFlux is gated on that
+ * provider's credential alone. A Pollinations outage or a missing
+ * Pollinations key must not disable GLM 5.3 Flash / Subq Savant 1.5 when
+ * NaraRouter itself is configured, nor Claude Opus 5.5 / Sonnet 5.6 when
+ * LLMFlux itself is configured; the Pollinations fallback hops behind them
+ * still fail or recover on their own merits when the chain reaches them. No
+ * remote probe is issued for these readiness paths — the local credential
+ * check is the gate, and the hop's own response surfaces a rejected key as a
  * configuration error.
  */
 async function assertAiGatewayReady(options?: {
   nararouterEntitledHop?: boolean;
+  llmfluxEntitledHop?: boolean;
   model?: string;
 }) {
   if (
@@ -707,6 +757,19 @@ async function assertAiGatewayReady(options?: {
     NARAROUTER_MODELS.has(options.model)
   ) {
     if (!bynaraToken()) {
+      throw new AiGatewayClientError(
+        "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
+        "configuration"
+      );
+    }
+    return;
+  }
+  if (
+    options?.llmfluxEntitledHop &&
+    options.model &&
+    LLMFLUX_MODELS.has(options.model)
+  ) {
+    if (!llmfluxToken()) {
       throw new AiGatewayClientError(
         "Nova’s AI service is not connected to this model yet. An administrator must finish setting it up.",
         "configuration"
@@ -742,6 +805,11 @@ export async function getAiGatewayStatus(ownerId: number) {
     // so operators can tell a missing BYNARA_API_KEY_1 from a Pollinations
     // outage in the status surfaces that read this shape.
     nararouterConfigured: !!bynaraToken(),
+    // Whether the LLMFlux slots (Claude Opus 5.5 / Sonnet 5.6) have their
+    // server-only credential. Local configuration only — no probe — so
+    // operators can tell a missing LLMFLUX_API_KEY from a Pollinations
+    // outage in the status surfaces that read this shape.
+    llmfluxConfigured: !!llmfluxToken(),
     allowance: {
       usedRequests: allowance.usedRequests,
       maxRequests,
@@ -796,6 +864,11 @@ export function reasoningParamsForModel(
   // rejected field is a permanent 400 that never falls back, so its models
   // get the bare OpenAI-compatible body until the provider documents one.
   if (APINEX_MODELS.has(modelId.trim())) return {};
+  // LLMFlux forwards the body to its Anthropic upstream without translating
+  // provider fields, and Anthropic routes take no OpenAI reasoning_effort —
+  // sending one risks the same permanent 400, so these models get the bare
+  // OpenAI-compatible body (their selector offers auto alone to match).
+  if (LLMFLUX_MODELS.has(modelId.trim())) return {};
   // Subq Savant 1.5 (NaraRouter) always reasons upstream: SubQ accepts
   // reasoning_effort low | high | max (default high; `none` rejected) and
   // NaraRouter forwards the field, clamping unsupported levels instead of
@@ -1532,6 +1605,7 @@ export async function readGatewayStreamedChatResult(
   let streamError: string | null = null;
   let finishReason: string | null = null;
   let malformedFragments = 0;
+  let streamUsage: GatewayCompletion["usage"] | null = null;
   const calls: Array<{ id: string; name: string; arguments: string }> = [];
   try {
     const reader = response.body!.getReader();
@@ -1543,6 +1617,7 @@ export async function readGatewayStreamedChatResult(
           const event = JSON.parse(data) as {
             error?: { message?: string } | string;
             model?: string;
+            usage?: GatewayCompletion["usage"] | null;
             choices?: Array<{
               finish_reason?: string;
               delta?: {
@@ -1558,6 +1633,13 @@ export async function readGatewayStreamedChatResult(
           };
           if (typeof event.model === "string" && event.model) {
             model = event.model;
+          }
+          // Streamed usage arrives on the final event, often as a
+          // usage-only chunk with no delta. Capture it before the delta
+          // guard below so settlement prices streamed replies at the same
+          // model rate as buffered ones instead of the one-unit floor.
+          if (event.usage) {
+            streamUsage = event.usage;
           }
           if (typeof event.error === "string") {
             streamError = streamError ?? event.error;
@@ -1651,7 +1733,7 @@ export async function readGatewayStreamedChatResult(
     text,
     toolCalls,
     model: model ?? resolvedModel,
-    usage: null,
+    usage: streamUsage,
     error: streamError,
     finishReason,
     malformedFragments,
@@ -1709,17 +1791,23 @@ export async function chatWithAiGateway(
   // claimed: a missing/placeholder credential for the selected model's
   // provider (e.g. BYNARA_API_KEY_1 for the NaraRouter slots) must fail fast
   // without burning the daily credit, referral unit, or workspace request
-  // count. An entitled NaraRouter selection is gated on the NaraRouter
-  // credential alone — Pollinations health no longer blocks it.
+  // count. An entitled NaraRouter selection and an LLMFlux selection are
+  // gated on their own provider's credential alone — Pollinations health no
+  // longer blocks either.
   const selectedUpstream = selectedModel?.upstreamModel;
   const nararouterEntitledHop = !!(
     selectedUpstream && NARAROUTER_MODELS.has(selectedUpstream)
   );
-  assertHopCredentialConfigured(selectedUpstream, nararouterEntitledHop);
+  const llmfluxEntitledHop = !!(
+    selectedUpstream && LLMFLUX_MODELS.has(selectedUpstream)
+  );
+  assertHopCredentialConfigured(selectedUpstream, nararouterEntitledHop, llmfluxEntitledHop);
   await assertAiGatewayReady(
     nararouterEntitledHop
       ? { nararouterEntitledHop: true, model: selectedUpstream }
-      : undefined
+      : llmfluxEntitledHop
+        ? { model: selectedUpstream, llmfluxEntitledHop: true }
+        : undefined
   );
   const fundedBy = await claimDailyUsageOrThrow(ownerId);
   const maxRequests = getMaxRequests();
@@ -2032,12 +2120,17 @@ async function attemptGatewayChat(
           ...(options.tools?.length
             ? { tools: options.tools, tool_choice: "auto" }
             : {}),
-          ...(options.onChunk ? { stream: true } : {}),
+          // Ask streamed routes for a final usage chunk so streamed replies
+          // settle at their model rate instead of the one-unit floor.
+          ...(options.onChunk
+            ? { stream: true, stream_options: { include_usage: true } }
+            : {}),
         }),
       },
       requestTimeoutMs,
       options.signal,
-      entry.nararouterEntitledHop
+      entry.nararouterEntitledHop,
+      entry.llmfluxEntitledHop
     );
   const describeEmptyCompletion = (details: string[]) => {
     const suffix = details.length ? ` (${details.join("; ")})` : "";

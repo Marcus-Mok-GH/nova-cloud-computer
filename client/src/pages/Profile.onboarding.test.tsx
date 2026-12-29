@@ -23,6 +23,7 @@ let mockOnboarding: {
   firstJob: "Draft a launch plan for my app",
   firstJobContext: "For freelancers",
 };
+let mockOnboardingLoading = false;
 
 vi.mock("@/_core/hooks/useAuth", () => ({
   useAuth: () => ({
@@ -46,7 +47,9 @@ vi.mock("@/lib/trpc", () => ({
     auth: {
       setUsername: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
       setPreferredLanguage: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
-      onboarding: { useQuery: () => ({ data: mockOnboarding }) },
+      onboarding: {
+        useQuery: () => ({ data: mockOnboarding, isLoading: mockOnboardingLoading }),
+      },
     },
     workspace: {
       computer: { useQuery: () => ({ data: { chats: [], files: [] } }) },
@@ -123,5 +126,12 @@ describe("Profile onboarding replay", () => {
     const html = renderToStaticMarkup(<Profile />);
     expect(html).toContain("Replay the tour");
     expect(html).not.toContain("First job:");
+    expect(html).not.toContain('disabled=""');
+  });
+
+  it("disables replay until saved onboarding answers have loaded", () => {
+    mockOnboardingLoading = true;
+    const html = renderToStaticMarkup(<Profile />);
+    expect(html).toContain('disabled=""');
   });
 });

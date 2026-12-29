@@ -65,6 +65,7 @@ vi.mock("@/lib/trpc", () => ({
       setModel: { useMutation: () => mutation },
     },
     billing: { createCheckout: { useMutation: () => mutation }, subscription: { useQuery: () => ({ data: { plan: "free", proAccess: true, accessActive: true } }) } },
+    auth: { onboarding: { useQuery: () => ({ data: undefined, isLoading: false }) } },
     automations: { list: { useQuery: () => ({ data: [] }) } },
     useUtils: () => ({
       workspace: { computer: { invalidate: vi.fn() }, envVarRequests: { invalidate: vi.fn() } },

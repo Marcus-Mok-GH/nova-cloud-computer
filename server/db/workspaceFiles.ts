@@ -1,5 +1,5 @@
 import { and, asc, desc, eq } from "drizzle-orm";
-import { workspaceFiles, workspaceFolders } from "../../drizzle/schema";
+import { chatMessages, chats, workspaceFiles, workspaceFolders } from "../../drizzle/schema";
 import { wouldCreateWorkspaceFolderCycle } from "../workspace/workspaceFolderTree";
 import { searchWorkspaceFiles, type FileSearchOptions } from "../fileSearch";
 import { isUniqueViolation, requireDb } from "./core";
@@ -106,13 +106,26 @@ export async function listWorkspaceFileMetadataByWorkspaceId(workspaceId: number
 
 export async function getWorkspaceComputerOverview(ownerId: number) {
   const workspace = await getOrCreateWorkspace(ownerId);
-  const [folders, files, chatRows, settings] = await Promise.all([
+  const db = await requireDb();
+  const [folders, files, chatRows, settings, userMessage] = await Promise.all([
     listWorkspaceFoldersByWorkspaceId(workspace.id),
     listWorkspaceFileMetadataByWorkspaceId(workspace.id),
     listChatsByWorkspaceId(workspace.id),
     getWorkspaceModelSettingsByWorkspaceId(workspace.id),
+    db.select({ id: chatMessages.id })
+      .from(chatMessages)
+      .innerJoin(chats, eq(chatMessages.chatId, chats.id))
+      .where(and(eq(chats.workspaceId, workspace.id), eq(chatMessages.role, "user")))
+      .limit(1),
   ]);
-  return { workspace, folders, files, chats: chatRows, settings };
+  return {
+    workspace,
+    folders,
+    files,
+    chats: chatRows,
+    settings,
+    hasUserMessage: userMessage.length > 0,
+  };
 }
 
 export async function getWorkspaceFileForUser(ownerId: number, fileId: number) {

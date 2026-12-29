@@ -48,6 +48,7 @@ function execute(table: unknown) {
 /** A drizzle query chain: nothing is recorded until the statement runs. */
 function chain(table: unknown): unknown {
   const node: Record<string, unknown> = {
+    innerJoin: () => chain(table),
     where: () => chain(table),
     orderBy: () => chain(table),
     limit: () => execute(table),
@@ -96,7 +97,7 @@ describe("database round-trip budget", () => {
     expect(computer.workspace).toMatchObject({ id: 42 });
     expect(computer.files).toEqual([]);
     expect([...statements].sort()).toEqual(
-      ["workspaces", "workspaceFolders", "workspaceFiles", "chats", "workspaceSettings", "customModels"].sort()
+      ["workspaces", "workspaceFolders", "workspaceFiles", "chats", "workspaceSettings", "customModels", "chatMessages"].sort()
     );
   });
 

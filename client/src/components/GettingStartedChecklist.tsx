@@ -47,10 +47,10 @@ type ChecklistItem = {
  * dismissed, so it never becomes permanent furniture.
  *
  * Completion is read from queries the workspace already loads:
- * - first message: any chat exists in `workspace.computer`
+ * - first message: a user message exists in `workspace.computer`
  * - file added: any file exists in `workspace.computer`
  * - automation: `automations.list` is non-empty
- * - connection: any Composio toolkit connected, or Telegram configured
+ * - connection: any Composio toolkit connected, or Telegram chat linked
  */
 export function GettingStartedChecklist({
   onFocusComposer,
@@ -104,8 +104,8 @@ export function GettingStartedChecklist({
     Object.values(composio.data.toolkits ?? {}).some(
       toolkit => toolkit?.connected
     ) ||
-    // Telegram settings report `configured` once a bot token is saved.
-    Boolean((telegram.data as { configured?: boolean })?.configured);
+    // A saved bot token alone is not connected until the Telegram chat is linked.
+    Boolean(telegram.data.chatId);
 
   const items: ChecklistItem[] = [
     {
@@ -119,7 +119,7 @@ export function GettingStartedChecklist({
       labelKey: "onboarding.checklistFirstMessage",
       hintKey: "onboarding.checklistFirstMessageHint",
       icon: MessageSquareText,
-      done: (computer.data.chats?.length ?? 0) > 0,
+      done: computer.data.hasUserMessage,
     },
     {
       id: "upload-file",
@@ -142,13 +142,15 @@ export function GettingStartedChecklist({
       labelKey: "onboarding.checklistConnect",
       hintKey: "onboarding.checklistConnectHint",
       icon: Plug,
-      path: "/app/settings",
+      path: "/app/settings?tab=connections",
       done: anyConnection,
     },
   ];
 
   const doneCount = items.filter(item => item.done).length;
   const allDone = doneCount === items.length;
+
+  if (allDone) return null;
 
   const activate = (item: ChecklistItem) => {
     if (item.done) return;

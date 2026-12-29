@@ -122,8 +122,13 @@ export function OnboardingFlow({
   const [anim, setAnim] = useState<"enter" | "out" | "in" | "idle">("enter");
   const [dir, setDir] = useState<1 | -1>(1);
   const timers = useRef<number[]>([]);
+  const utils = trpc.useUtils();
   const createChat = trpc.chats.create.useMutation();
-  const saveFlow = trpc.auth.saveOnboardingFlow.useMutation();
+  const saveFlow = trpc.auth.saveOnboardingFlow.useMutation({
+    onSuccess: () => {
+      void utils.auth.onboarding.invalidate();
+    },
+  });
   const jobInputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -354,6 +359,7 @@ export function OnboardingFlow({
                       <textarea
                         ref={jobInputRef}
                         value={job}
+                        maxLength={4000}
                         onChange={event => setJob(event.target.value)}
                         onKeyDown={event => {
                           if (event.key === "Enter" && !event.shiftKey) {
@@ -392,6 +398,7 @@ export function OnboardingFlow({
                   <div className="ios-card mt-2 px-4 py-3 focus-within:ring-2 focus-within:ring-primary/40">
                     <textarea
                       value={context}
+                      maxLength={4000}
                       onChange={event => setContext(event.target.value)}
                       onKeyDown={event => {
                         if (event.key === "Enter" && !event.shiftKey) {

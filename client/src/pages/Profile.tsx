@@ -136,7 +136,7 @@ export default function Profile() {
               <span className="min-w-0 break-words">{t("onboarding.replayCaptured", { job: onboarding.data.firstJob })}</span>
             </p>
           )}
-          <Button variant="outline" size="sm" className="mt-4 gap-2" onClick={() => setOnboardingOpen(true)}>
+          <Button variant="outline" size="sm" className="mt-4 gap-2" onClick={() => setOnboardingOpen(true)} disabled={onboarding.isLoading}>
             <RotateCcw size={15} /> {t("onboarding.replayAction")}
           </Button>
         </section>

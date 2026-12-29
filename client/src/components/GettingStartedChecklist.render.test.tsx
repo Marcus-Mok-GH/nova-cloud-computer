@@ -9,10 +9,14 @@ import { GettingStartedChecklist } from "./GettingStartedChecklist";
  * automations.list, composio.status, and telegram.status.
  */
 const data = vi.hoisted(() => ({
-  computer: { chats: [] as unknown[], files: [] as unknown[] },
+  computer: {
+    chats: [] as unknown[],
+    files: [] as unknown[],
+    hasUserMessage: false,
+  },
   automations: [] as unknown[],
   composio: { toolkits: {} as Record<string, { connected: boolean }> },
-  telegram: { configured: false } as { configured?: boolean },
+  telegram: { configured: false, chatId: null as string | null },
 }));
 
 vi.mock("@/lib/trpc", () => ({
@@ -87,10 +91,10 @@ Object.defineProperty(globalThis, "window", {
 });
 
 function resetData() {
-  data.computer = { chats: [], files: [] };
+  data.computer = { chats: [], files: [], hasUserMessage: false };
   data.automations = [];
   data.composio = { toolkits: {} };
-  data.telegram = { configured: false };
+  data.telegram = { configured: false, chatId: null };
 }
 
 beforeEach(() => {
@@ -115,22 +119,37 @@ describe("GettingStartedChecklist", () => {
   });
 
   it("marks items complete from real workspace events", () => {
-    data.computer = { chats: [{ id: "c1" }], files: [{ id: 1 }] };
+    data.computer = {
+      chats: [{ id: "c1" }],
+      files: [{ id: 1 }],
+      hasUserMessage: true,
+    };
     data.automations = [{ id: 7 }];
     data.composio = { toolkits: { github: { connected: true } } };
-    const html = renderToStaticMarkup(<GettingStartedChecklist />);
-    expect(html).toContain("5 of 5 done");
-    // Static markup escapes the apostrophe in the all-done line.
-    expect(html).toContain("all set — everything below is yours to explore.");
-    // Completed items are struck through and lose their hints.
-    expect(html).toContain("line-through");
-    expect(html).not.toContain("Attach a document, spreadsheet, or image to a chat.");
+    expect(renderToStaticMarkup(<GettingStartedChecklist />)).toBe("");
   });
 
-  it("counts a configured Telegram bot as a connection", () => {
-    data.telegram = { configured: true };
+  it("does not count a configured but unlinked Telegram bot as a connection", () => {
+    data.telegram = { configured: true, chatId: null };
+    const html = renderToStaticMarkup(<GettingStartedChecklist />);
+    expect(html).toContain("1 of 5 done");
+  });
+
+  it("counts Telegram as a connection only after its chat is linked", () => {
+    data.telegram = { configured: true, chatId: "12345" };
     const html = renderToStaticMarkup(<GettingStartedChecklist />);
     expect(html).toContain("2 of 5 done");
+  });
+
+  it("does not count an onboarding-created chat without a sent message", () => {
+    data.computer = {
+      chats: [{ id: "empty-onboarding-chat" }],
+      files: [],
+      hasUserMessage: false,
+    };
+    const html = renderToStaticMarkup(<GettingStartedChecklist />);
+    expect(html).toContain("1 of 5 done");
+    expect(html).toContain("Send your first message to Nova");
   });
 
   it("renders nothing once dismissed on this browser", () => {

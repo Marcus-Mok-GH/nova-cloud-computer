@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    useUtils: () => ({ auth: { onboarding: { invalidate: vi.fn() } } }),
     chats: {
       create: { useMutation: () => ({ isPending: false, mutateAsync: vi.fn() }) },
     },

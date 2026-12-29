@@ -236,6 +236,13 @@ export default function Workspace() {
     fulfillingEnvVarRequest,
   } = useWorkspaceChat({ chatId, utils, computer });
 
+  // Keep these hooks above route-dependent returns: switching between the
+  // overview and a chat must not change the number of hooks in this component.
+  const { t } = useTranslation();
+  const onboardingState = trpc.auth.onboarding.useQuery(undefined, {
+    retry: false,
+  });
+
   // A draft handed over by the first-run onboarding: seed the composer, then
   // clear it from the URL so a refresh does not re-seed it. This is what makes
   // the first screen read as the visitor's, not a blank box.
@@ -1416,12 +1423,10 @@ export default function Workspace() {
   // The job the first-run flow captured, offered back as the primary starter:
   // the fastest path to value is the user's own words, not a generic chip.
   // Hidden once any chat exists - by then the user has found their own way in.
-  const { t } = useTranslation();
-  const onboardingState = trpc.auth.onboarding.useQuery(undefined, {
-    retry: false,
-  });
   const capturedFirstJob =
-    (computer.data?.chats?.length ?? 0) === 0
+    computer.data &&
+    !computer.isLoading &&
+    (computer.data.chats?.length ?? 0) === 0
       ? onboardingState.data?.firstJob?.trim() || undefined
       : undefined;
 
@@ -1440,6 +1445,7 @@ export default function Workspace() {
           onSubmit={startSession}
         >
           <textarea
+            ref={composerRef}
             value={draft}
             onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {

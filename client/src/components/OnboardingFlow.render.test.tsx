@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 const mutateAsync = vi.fn();
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    useUtils: () => ({ auth: { onboarding: { invalidate: vi.fn() } } }),
     chats: {
       create: { useMutation: () => ({ isPending: false, mutateAsync }) },
     },
@@ -82,6 +83,7 @@ describe("OnboardingFlow screens", () => {
     expect(html).toContain("Its first job");
     expect(html).toContain("What’s the first thing you want Nova to do?");
     expect(html).toContain("Continue");
+    expect(html).toContain('maxLength="4000"');
     expect(html).toContain("What happens:");
     expect(html).toContain(
       "your answer becomes the first conversation in your workspace"
@@ -100,6 +102,7 @@ describe("OnboardingFlow screens", () => {
     expect(html).toContain("What should Nova know about it?");
     expect(html).toContain("Skip");
     expect(html).toContain("Start the job");
+    expect(html).toContain('maxLength="4000"');
     expect(html).toContain("Nova reads it before it starts");
     expect(html).toContain('src="/landing/workspace-automations.png"');
   });

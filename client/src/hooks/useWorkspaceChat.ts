@@ -135,9 +135,13 @@ export function useWorkspaceChat({
   // Mirror of runStartedAt for the stream settle path, which runs outside
   // React's render cycle and must not read a stale closure.
   const runStartedAtRef = useRef<number | null>(null);
+  // Mirror of queueNotice for the same settle path: a queued turn's stream
+  // closes at admission, and the freeze must know the notice is still up.
+  const queueNoticeRef = useRef<string | null>(null);
   const viewedChatIdRef = useRef<string | undefined>(chatId);
   viewedChatIdRef.current = chatId;
   runStartedAtRef.current = runStartedAt;
+  queueNoticeRef.current = queueNotice;
   // The in-flight stream's abort handle, and the chat that owns it, so leaving
   // that chat can stop the reader from receiving a turn it no longer shows.
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -400,15 +404,21 @@ export function useWorkspaceChat({
   // browser's send, or the poll first seeing work started elsewhere) and
   // freeze its duration when the run settles. Queued and paused time
   // counts: the label is the wall-clock span from when the run began to
-  // when it settled. A streamed turn also freezes in finalizeStream below,
-  // before its live rows clear; this effect is the backstop for work this
-  // browser did not stream.
+  // when it settled. A queued turn's stream closes at admission, so
+  // finalizeStream must not freeze it there: while the queue notice is up
+  // the turn is still pending, and the freeze waits until the worker's run
+  // actually settles (the stream-close freeze below likewise skips it). A
+  // streamed turn also freezes in finalizeStream, before its live rows
+  // clear; this effect is the backstop for work this browser did not stream.
   const previouslyWorkingRef = useRef(false);
   useEffect(() => {
     const wasWorking = previouslyWorkingRef.current;
     previouslyWorkingRef.current = agentIsWorking;
     if (!wasWorking && agentIsWorking) {
-      if (runStartedAt === null || runDurationSec !== null) {
+      // A queued turn already stamped its start at send and has not
+      // settled, so when the poll first sees the worker there is nothing
+      // to restamp: keep the original start so the queued wait counts.
+      if (runStartedAt === null) {
         setRunStartedAt(Date.now());
         setRunDurationSec(null);
       }
@@ -417,12 +427,13 @@ export function useWorkspaceChat({
     if (
       wasWorking &&
       !agentIsWorking &&
+      !queueNotice &&
       runStartedAt !== null &&
       runDurationSec === null
     ) {
       setRunDurationSec((Date.now() - runStartedAt) / 1000);
     }
-  }, [agentIsWorking, runStartedAt, runDurationSec]);
+  }, [agentIsWorking, runStartedAt, runDurationSec, queueNotice]);
   const canStopRun =
     serverAcceptedTurn ||
     canStopChatWork({
@@ -531,6 +542,10 @@ export function useWorkspaceChat({
     // The server's ledger holds the turn and the poller will surface it when
     // that chat is opened again, so do not touch the state on screen now.
     if (!ownsAttempt()) return true;
+    // The stream has ended: stamp the settle time now, before the ledger
+    // refresh below. A slow refresh must not stretch the displayed
+    // duration past when the run actually finished.
+    const settledAt = Date.now();
     const refreshed = await refreshMessages();
     if (!ownsAttempt()) return true;
     // The status poll now runs every few seconds, so the run is checked once
@@ -538,12 +553,18 @@ export function useWorkspaceChat({
     // Stop (and hide the reply's follow-up chips) until the next poll.
     // Freeze the watched run's duration as the stream closes, while the
     // start stamp is still on record and the live rows are still on screen.
-    setRunDurationSec(current =>
-      current ??
-      (runStartedAtRef.current !== null
-        ? (Date.now() - runStartedAtRef.current) / 1000
-        : null)
-    );
+    // A queued turn's stream closes at admission, while its notice is still
+    // up and the worker has not run yet: freezing here would record only
+    // the queue wait and drop the run itself, so leave the stamp in place
+    // for the settle effect above to freeze when the work actually ends.
+    if (!queueNoticeRef.current) {
+      setRunDurationSec(current =>
+        current ??
+        (runStartedAtRef.current !== null
+          ? (settledAt - runStartedAtRef.current) / 1000
+          : null)
+      );
+    }
     void runStatus.refetch();
     setIsStreaming(false);
     setServerAcceptedTurn(false);

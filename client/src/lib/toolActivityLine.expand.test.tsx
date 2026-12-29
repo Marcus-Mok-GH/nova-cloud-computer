@@ -99,7 +99,8 @@ describe("tool expanders default to open", () => {
     // Only the running step is on stage; earlier steps are folded away.
     expect(container!.textContent).toContain("Read File t-5.txt");
     expect(container!.textContent).not.toContain("Read File t-1.txt");
-    expect(container!.textContent).toContain("4 files read");
+    // The tally counts all five calls made, the one on stage included.
+    expect(container!.textContent).toContain("5 files read");
 
     const toggle = container!.querySelector<HTMLButtonElement>(
       '[data-testid="tool-history-toggle"] button'

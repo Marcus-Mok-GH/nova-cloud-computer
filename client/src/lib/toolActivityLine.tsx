@@ -1707,10 +1707,12 @@ export function formatWorkedFor(totalSec: number): string {
  * reads "Worked for N mins and N secs". Expanding it reveals that same
  * tally above the previous calls as Nova rows, each with its own
  * expandable detail. It starts collapsed, appears only after the first
- * call has settled, and while open newly settled calls stack into the
+ * call has arrived, and while open newly settled calls stack into the
  * list without animation (the current call keeps its place in the stage
- * below). Grouping first keeps an Editor delegation and the steps it made
- * together, exactly as the rest of the transcript renders them.
+ * below). A one-call run keeps the bar once finished - previous is empty
+ * then, but the tally source still holds the call - so its "Worked for …"
+ * label shows. Grouping first keeps an Editor delegation and the steps it
+ * made together, exactly as the rest of the transcript renders them.
  */
 export function ToolHistoryToggle({
   previous,
@@ -1751,7 +1753,10 @@ export function ToolHistoryToggle({
     if (el) el.scrollTop = el.scrollHeight;
   }, [open, previous.length]);
 
-  if (previous.length === 0) return null;
+  // Visible once the run has any call to tally, not only once a call has
+  // settled into `previous`: the first (still running) call already counts,
+  // and a finished one-call run would otherwise hide its "Worked for …".
+  if ((tallyFrom ?? previous).length === 0) return null;
 
   const groups = groupActivities(previous);
 
@@ -2037,6 +2042,18 @@ export function LiveActivityCard({
     .filter(activity => activity.state !== "running");
   const done =
     !working && !activities.some(activity => activity.state === "running");
+  // The tally counts settled calls plus the current one while working (the
+  // running call is already a call the run has made), and every call once
+  // finished. The expanded list still shows only `previous` above.
+  const currentGroup = groups[groups.length - 1];
+  const tallyFrom = done
+    ? activities
+    : [
+        ...previous,
+        ...(currentGroup
+          ? [currentGroup.activity, ...currentGroup.editorSteps]
+          : []),
+      ];
   return (
     <div
       data-testid="live-activity-card"
@@ -2044,7 +2061,7 @@ export function LiveActivityCard({
     >
       <ToolHistoryToggle
         previous={previous}
-        tallyFrom={done ? activities : undefined}
+        tallyFrom={tallyFrom}
         done={done}
         durationSec={durationSec}
       />

@@ -1195,7 +1195,8 @@ describe("LiveActivityCard", () => {
     // The running call takes the stage; the settled one waits in history.
     expect(html).toContain("Read File t-2.txt");
     expect(html).not.toContain("Read File t-1.txt");
-    expect(html).toContain("1 file read");
+    // The tally counts every call made so far, the one on stage included.
+    expect(html).toContain("2 files read");
   });
 
   it("keeps a long run to one visible step plus its history tally", () => {
@@ -1209,7 +1210,7 @@ describe("LiveActivityCard", () => {
     const html = renderToStaticMarkup(
       React.createElement(LiveActivityCard, { activities, working: true })
     );
-    expect(html).toContain("4 files read");
+    expect(html).toContain("5 files read");
     expect(html).toContain("Read File t-5.txt");
     expect(html).not.toContain("Read File t-1.txt");
     expect(html).not.toContain("Read File t-4.txt");
@@ -1242,14 +1243,28 @@ describe("LiveActivityCard", () => {
     expect(html).toContain('data-testid="working-animation"');
   });
 
-  it("shows no history toggle until the first call has settled", () => {
+  it("shows the history toggle from the first call on, tallying it while it runs", () => {
     const html = renderToStaticMarkup(
       React.createElement(LiveActivityCard, {
         activities: [step("t-1", "running")],
         working: true,
       })
     );
-    expect(html).not.toContain('data-testid="tool-history-toggle"');
+    expect(html).toContain('data-testid="tool-history-toggle"');
+    expect(html).toContain("1 file read");
+    expect(html).toContain("Read File t-1.txt");
+  });
+
+  it("keeps the history toggle for a finished one-call run, reading Worked for …", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LiveActivityCard, {
+        activities: [step("t-1", "completed")],
+        working: false,
+        durationSec: 23,
+      })
+    );
+    expect(html).toContain('data-testid="tool-history-toggle"');
+    expect(html).toContain("Worked for 23 secs");
     expect(html).toContain("Read File t-1.txt");
   });
 

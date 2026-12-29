@@ -127,38 +127,58 @@ function toEpochMs(value: unknown): number | null {
 }
 
 /**
+ * The tool rows of one tool-run group with their timestamps, or null when
+ * the group carries none. Dates a ledger-only run for its "Worked for …"
+ * label and tells whether a group belongs to the run the hook watched.
+ */
+function toolRunSpan(
+  row: Extract<TurnRenderItem, { kind: "toolRun" }>
+): { first: number; last: number } | null {
+  const times = row.activities
+    .map(activity => toEpochMs(activity.createdAt))
+    .filter((value): value is number => value !== null);
+  if (times.length === 0) return null;
+  return { first: Math.min(...times), last: Math.max(...times) };
+}
+
+/**
  * How long one finished tool run took, in seconds, for its "Worked for …"
- * label. The hook freezes the duration of the run it watched end-to-end,
- * matched here by its start stamp; a run only ever seen in the ledger (a
- * reload, or work started elsewhere) is dated from the rows themselves:
- * the turn's user message to the run's last tool row, or first-to-last
- * call when the user row carries no timestamp. Undefined when neither
- * source can date the run, so the group keeps its outcome headline.
+ * label. The hook freezes the duration of the one run it watched
+ * end-to-end; that full span belongs only to the group that represents
+ * the whole watched run - it starts no earlier than the run, settles no
+ * later than the run did, and no other tool group falls inside it (a
+ * reply can split one run into several groups, and a later run the poll
+ * never saw working must not inherit the span). Every other group is
+ * dated from its own boundaries: its turn's user message to its last
+ * tool row, or first-to-last call when the user row carries no timestamp.
+ * Undefined when neither source can date the group, so it keeps its
+ * outcome headline.
  */
 function rowDurationSec(
   row: Extract<TurnRenderItem, { kind: "toolRun" }>,
   turnStartedAtMs: number | null,
   runStartedAt: number | null,
-  runDurationSec: number | null
+  runDurationSec: number | null,
+  watchedSpan: { first: number; last: number } | null
 ): number | undefined {
   if (row.live) return runDurationSec ?? undefined;
-  const toolTimes = row.activities
-    .map(activity => toEpochMs(activity.createdAt))
-    .filter((value): value is number => value !== null);
-  if (toolTimes.length === 0) return undefined;
-  const firstToolAt = Math.min(...toolTimes);
-  const lastToolAt = Math.max(...toolTimes);
+  const span = toolRunSpan(row);
+  if (!span) return undefined;
   if (
     runDurationSec !== null &&
     runStartedAt !== null &&
-    firstToolAt >= runStartedAt
+    watchedSpan !== null &&
+    span.first >= runStartedAt &&
+    span.last <= runStartedAt + runDurationSec * 1000 &&
+    watchedSpan.first >= span.first &&
+    watchedSpan.last <= span.last
   )
     return runDurationSec;
   const startAt =
-    turnStartedAtMs !== null && turnStartedAtMs <= firstToolAt
+    turnStartedAtMs !== null && turnStartedAtMs <= span.first
       ? turnStartedAtMs
-      : firstToolAt;
-  return lastToolAt > startAt ? (lastToolAt - startAt) / 1000 : undefined;
+      : span.first;
+  return span.last > startAt ? (span.last - startAt) / 1000 : undefined;
 }
 
 /**
@@ -775,7 +795,24 @@ export default function Workspace() {
                           row,
                           turnStartedAtMs,
                           runStartedAt,
-                          runDurationSec
+                          runDurationSec,
+                          // Span of every tool group on screen: the frozen
+                          // duration applies only when this group contains
+                          // them all (it is the whole watched run).
+                          rows.reduce<{ first: number; last: number } | null>(
+                            (span, candidate) => {
+                              if (candidate.kind !== "toolRun") return span;
+                              const candidateSpan = toolRunSpan(candidate);
+                              if (!candidateSpan) return span;
+                              return span === null
+                                ? candidateSpan
+                                : {
+                                    first: Math.min(span.first, candidateSpan.first),
+                                    last: Math.max(span.last, candidateSpan.last),
+                                  };
+                            },
+                            null
+                          )
                         );
                         return row.live ? (
                           <div

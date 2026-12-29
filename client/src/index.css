@@ -1270,6 +1270,14 @@ html.reveals-ready .is-revealed {
     animation: nova-tool-stage-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  /* The outgoing copy stays mounted for its exit window; with no exit
+     animation it would sit over the incoming call, so hide it outright
+     and let the handoff read as an instant swap. */
+  .tool-stage-leaving {
+    display: none;
+  }
+}
 
 /* Tool-panel expansion: detail bodies open with a smooth grid-row unfold
    instead of snapping in. Mounts animate; collapses unmount (quiet). */

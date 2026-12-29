@@ -3,6 +3,7 @@ import { Analytics } from "@vercel/analytics/react";
 import { shouldShowWaitlist } from "@shared/waitlist";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { lazy, Suspense } from "react";
 import NotFound from "@/pages/NotFound";
 import { Route, Switch, useLocation, useSearch } from "wouter";
 import { useEffect } from "react";
@@ -13,25 +14,51 @@ import { isSupportBotRoute } from "./lib/supportBot";
 import { LanguageProvider } from "./contexts/LanguageContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { useWaitlistReopen } from "./hooks/useWaitlistReopen";
-import Home from "./pages/Home";
-import SignInRoute from "./pages/SignInRoute";
-import Chats from "./pages/Chats";
-import Agents from "./pages/Agents";
-import Skills from "./pages/Skills";
-import Automations from "./pages/Automations";
-import Deployments from "./pages/Deployments";
-import Terminal from "./pages/Terminal";
-import Files from "./pages/Files";
-import More from "./pages/More";
-import Profile from "./pages/Profile";
-import Workspace from "./pages/Workspace";
-import WorkspaceSettings from "./pages/WorkspaceSettings";
-import Billing from "./pages/Billing";
-import Status from "./pages/Status";
-import Admin from "./pages/Admin";
-import ApiDocs from "./pages/ApiDocs";
-import Checkout from "./pages/Checkout";
 import Waitlist from "./pages/Waitlist";
+
+/*
+ * Every destination is code-split: the shell boots from one small chunk and
+ * each page's code (and the heavy libraries only it needs - the terminal,
+ * charts, document builders) streams in when the user first navigates there.
+ * Shipping all eighteen pages in one bundle made the first paint wait on
+ * several megabytes of JavaScript before anything could render. NotFound
+ * stays eager: it is tiny, and it doubles as the catch-all route that must
+ * render even while another chunk is still arriving.
+ */
+const Home = lazy(() => import("./pages/Home"));
+const SignInRoute = lazy(() => import("./pages/SignInRoute"));
+const Chats = lazy(() => import("./pages/Chats"));
+const Agents = lazy(() => import("./pages/Agents"));
+const Skills = lazy(() => import("./pages/Skills"));
+const Automations = lazy(() => import("./pages/Automations"));
+const Deployments = lazy(() => import("./pages/Deployments"));
+const Terminal = lazy(() => import("./pages/Terminal"));
+const Files = lazy(() => import("./pages/Files"));
+const More = lazy(() => import("./pages/More"));
+const Profile = lazy(() => import("./pages/Profile"));
+const Workspace = lazy(() => import("./pages/Workspace"));
+const WorkspaceSettings = lazy(() => import("./pages/WorkspaceSettings"));
+const Billing = lazy(() => import("./pages/Billing"));
+const Status = lazy(() => import("./pages/Status"));
+const Admin = lazy(() => import("./pages/Admin"));
+const ApiDocs = lazy(() => import("./pages/ApiDocs"));
+const Checkout = lazy(() => import("./pages/Checkout"));
+
+/**
+ * The chunk-arrival placeholder. Theme tokens only, so it matches whatever
+ * palette the boot guard applied before first paint.
+ */
+function RouteSplash() {
+  return (
+    <div
+      className="flex min-h-dvh items-center justify-center bg-background"
+      role="status"
+      aria-label="Loading"
+    >
+      <div className="size-5 animate-pulse rounded-full bg-muted-foreground/30" />
+    </div>
+  );
+}
 
 function currentSearch(): string {
   return typeof window === "undefined" ? "" : window.location.search;
@@ -63,32 +90,34 @@ function Router() {
   // API docs are static and stay up - the landing page is the way in.
   if (showWaitlist) return <Waitlist />;
   return (
-    <Switch>
-      <Route path={"/"} component={Home} />
-      <Route path={"/sign-in"} component={SignInRoute} />
-      <Route path={"/app"} component={Workspace} />
-      <Route path={"/app/files"} component={Files} />
-      <Route path={"/app/chats"} component={Chats} />
-      <Route path={"/app/agents"} component={Agents} />
-      <Route path={"/app/skills"} component={Skills} />
-      <Route path={"/app/automations"} component={Automations} />
-      <Route path={"/app/deployments"} component={Deployments} />
-      <Route path={"/app/terminal"} component={Terminal} />
-      <Route path={"/app/profile"} component={Profile} />
-      <Route path={"/app/settings"} component={WorkspaceSettings} />
-      <Route path={"/app/billing"} component={Billing} />
-      <Route path={"/app/status"} component={Status} />
-      <Route path={"/app/more"} component={More} />
-      <Route path={"/app/admin"} component={Admin} />
-      <Route path={"/app/admin/notifications"} component={Admin} />
-      <Route path={"/app/admin/database"} component={Admin} />
-      <Route path={"/checkout"} component={Checkout} />
-      <Route path={"/app/checkout"} component={Checkout} />
-      <Route path={"/docs"} component={ApiDocs} />
-      <Route path={"/docs/api"} component={ApiDocs} />
-      <Route path={"/404"} component={NotFound} />
-      <Route component={NotFound} />
-    </Switch>
+    <Suspense fallback={<RouteSplash />}>
+      <Switch>
+        <Route path={"/"} component={Home} />
+        <Route path={"/sign-in"} component={SignInRoute} />
+        <Route path={"/app"} component={Workspace} />
+        <Route path={"/app/files"} component={Files} />
+        <Route path={"/app/chats"} component={Chats} />
+        <Route path={"/app/agents"} component={Agents} />
+        <Route path={"/app/skills"} component={Skills} />
+        <Route path={"/app/automations"} component={Automations} />
+        <Route path={"/app/deployments"} component={Deployments} />
+        <Route path={"/app/terminal"} component={Terminal} />
+        <Route path={"/app/profile"} component={Profile} />
+        <Route path={"/app/settings"} component={WorkspaceSettings} />
+        <Route path={"/app/billing"} component={Billing} />
+        <Route path={"/app/status"} component={Status} />
+        <Route path={"/app/more"} component={More} />
+        <Route path={"/app/admin"} component={Admin} />
+        <Route path={"/app/admin/notifications"} component={Admin} />
+        <Route path={"/app/admin/database"} component={Admin} />
+        <Route path={"/checkout"} component={Checkout} />
+        <Route path={"/app/checkout"} component={Checkout} />
+        <Route path={"/docs"} component={ApiDocs} />
+        <Route path={"/docs/api"} component={ApiDocs} />
+        <Route path={"/404"} component={NotFound} />
+        <Route component={NotFound} />
+      </Switch>
+    </Suspense>
   );
 }
 

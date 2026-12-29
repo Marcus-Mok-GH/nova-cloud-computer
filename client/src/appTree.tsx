@@ -14,17 +14,32 @@ import App from "./App";
  */
 export function createAppTrpcClient() {
   return trpc.createClient({
-    links: [httpBatchLink({
-      url: "/api/trpc",
-      transformer: superjson,
-      fetch: (url, options) => fetch(url, { ...options, credentials: "include" }),
-      headers: trpcAuthHeaders,
-    })],
+    links: [
+      httpBatchLink({
+        url: "/api/trpc",
+        transformer: superjson,
+        fetch: (url, options) =>
+          fetch(url, { ...options, credentials: "include" }),
+        headers: trpcAuthHeaders,
+      }),
+    ],
   });
 }
 
 export function createAppQueryClient() {
-  return new QueryClient();
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        // Destinations are revisited constantly, and every refetch is a
+        // serverless invocation that may start from cold. Within this window a
+        // revisit renders from cache instead of re-asking for data that has
+        // not had time to change; anything that needs fresher data either
+        // polls on its own refetchInterval (ledger, run status, chats list)
+        // or is invalidated by the mutation that changed it.
+        staleTime: 30_000,
+      },
+    },
+  });
 }
 
 interface AppTreeProps {

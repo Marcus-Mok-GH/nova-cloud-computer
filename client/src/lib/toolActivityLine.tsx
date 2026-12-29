@@ -1840,7 +1840,11 @@ export function SingleToolStage({
   const current = groups[groups.length - 1];
   const summary = summarizeActivities(activities);
   const failed = summary.failed;
-  const finished = !working && summary.running === 0;
+  // Settled is read from the activities themselves, not only the working
+  // flag: the status poll can lag a beat behind the ledger, and a run whose
+  // calls have all settled should stop saying "Working now" (and stop
+  // animating handoffs) as soon as that is true on screen.
+  const finished = summary.running === 0;
   const [leaving, setLeaving] = useState<ActivityGroup | null>(null);
   const leavingTimerRef = useRef<number | undefined>(undefined);
   const groupsRef = useRef(groups);
@@ -1858,7 +1862,7 @@ export function SingleToolStage({
   useEffect(() => {
     const previousId = previousCurrentIdRef.current;
     previousCurrentIdRef.current = currentId;
-    if (finished) {
+    if (!working && finished) {
       setLeaving(null);
       return;
     }
@@ -1868,13 +1872,13 @@ export function SingleToolStage({
     setLeaving(previousGroup);
     window.clearTimeout(leavingTimerRef.current);
     leavingTimerRef.current = window.setTimeout(() => setLeaving(null), 360);
-  }, [currentId, finished]);
+  }, [currentId, working, finished]);
   useEffect(
     () => () => window.clearTimeout(leavingTimerRef.current),
     []
   );
 
-  const stageLabel = working
+  const stageLabel = !finished
     ? "Working now"
     : failed > 0
       ? "Finished with problems"
@@ -1883,7 +1887,7 @@ export function SingleToolStage({
   return (
     <div data-testid="single-tool-stage" className="flex w-full min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-2 px-1">
-        {working ? (
+        {!finished ? (
           <WorkingAnimation size={24} />
         ) : failed > 0 ? (
           <TriangleAlert className="size-4 shrink-0 text-red-600 dark:text-red-400" />
@@ -1893,7 +1897,7 @@ export function SingleToolStage({
         <p
           data-testid="single-tool-stage-label"
           className={`min-w-0 truncate text-[13px] font-medium leading-5 ${
-            working ? "text-foreground" : "text-muted-foreground"
+            !finished ? "text-foreground" : "text-muted-foreground"
           }`}
         >
           {stageLabel}

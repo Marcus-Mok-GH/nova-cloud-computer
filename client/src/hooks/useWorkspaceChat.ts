@@ -411,9 +411,18 @@ export function useWorkspaceChat({
   // streamed turn also freezes in finalizeStream, before its live rows
   // clear; this effect is the backstop for work this browser did not stream.
   const previouslyWorkingRef = useRef(false);
+  // The chat the last working observation belonged to. Leaving a chat
+  // mid-run flips agentIsWorking false; without this guard that edge would
+  // freeze a duration for a run that has not settled (and block the
+  // restamp when the reader returns), so a chat switch is treated as a
+  // fresh observation with no edge of its own.
+  const previouslyWorkingChatRef = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const sameChat = previouslyWorkingChatRef.current === chatId;
+    previouslyWorkingChatRef.current = chatId;
     const wasWorking = previouslyWorkingRef.current;
     previouslyWorkingRef.current = agentIsWorking;
+    if (!sameChat) return;
     if (!wasWorking && agentIsWorking) {
       // A queued turn already stamped its start at send and has not
       // settled, so when the poll first sees the worker there is nothing
@@ -433,7 +442,7 @@ export function useWorkspaceChat({
     ) {
       setRunDurationSec((Date.now() - runStartedAt) / 1000);
     }
-  }, [agentIsWorking, runStartedAt, runDurationSec, queueNotice]);
+  }, [agentIsWorking, chatId, runStartedAt, runDurationSec, queueNotice]);
   const canStopRun =
     serverAcceptedTurn ||
     canStopChatWork({

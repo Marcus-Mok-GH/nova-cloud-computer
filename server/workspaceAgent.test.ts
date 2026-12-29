@@ -7244,7 +7244,6 @@ describe("the /goal chase", () => {
           role: "Researcher",
           instructions: null,
           emailAlias: "mira",
-          phoneHandle: "mira",
           walletBudgetCredits: null,
           walletSpentCredits: 0,
         },
@@ -7600,7 +7599,6 @@ describe("agent identity prompt wallet line", () => {
     role: "Researcher",
     instructions: null,
     emailAlias: "mira-4f2a@nova.local",
-    phoneHandle: "+1-555-0142",
     walletBudgetCredits: 500 as number | null,
     walletSpentCredits: 120,
   };

@@ -440,7 +440,7 @@ export type InferenceQueueItem = typeof inferenceQueue.$inferSelect;
 /**
  * A personal agent in a workspace - Nova's Cue-style agent identity. Each
  * agent carries its own name/role/instructions, a Nova-native identity (an
- * internal email alias and a virtual phone handle), and a spending wallet the
+ * internal email alias), and a spending wallet the
  * user tops up as a credit budget. Agents chat in 1:1 conversations and in
  * team chats (see chats.kind / chat_agents).
  */
@@ -460,8 +460,6 @@ export const agentProfiles = pgTable("agent_profiles", {
    * provisioning failed), so agent identity never depends on the mail provider.
    */
   agentmailAddress: varchar("agentmailAddress", { length: 200 }),
-  /** Virtual phone handle, e.g. `+1-555-0142` (a handle, not real telephony). */
-  phoneHandle: varchar("phoneHandle", { length: 40 }).notNull(),
   /**
    * Spending budget in workspace credits the user grants this agent. Null
    * means the wallet has no cap at all (unlimited - an empty budget field in

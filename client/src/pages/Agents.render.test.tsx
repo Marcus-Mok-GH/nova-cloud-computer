@@ -10,7 +10,6 @@ const state = vi.hoisted(() => ({
     role: string | null;
     instructions: string | null;
     emailAlias: string;
-    phoneHandle: string;
     walletBudgetCredits: number | null;
     walletSpentCredits: number;
   }>,
@@ -153,7 +152,6 @@ describe("Agents page rendered states", () => {
         role: "Researcher",
         instructions: "Research first.",
         emailAlias: "mira-4f2a@nova.local",
-        phoneHandle: "+1-555-0142",
         walletBudgetCredits: 500,
         walletSpentCredits: 120,
       },
@@ -163,7 +161,6 @@ describe("Agents page rendered states", () => {
     expect(markup).toContain("Mira");
     expect(markup).toContain("Researcher");
     expect(markup).toContain("mira-4f2a@nova.local");
-    expect(markup).toContain("+1-555-0142");
     expect(markup).toContain("$0.38 of $0.50 left");
     expect(markup).toContain("Open chat");
     // The empty-state prompt disappears once an agent exists.
@@ -178,7 +175,6 @@ describe("Agents page rendered states", () => {
         role: null,
         instructions: null,
         emailAlias: "orla-7b3c@nova.local",
-        phoneHandle: "+1-555-0107",
         walletBudgetCredits: null,
         walletSpentCredits: 40,
       },
@@ -262,8 +258,8 @@ describe("Agents page rendered states", () => {
 
   it("enables team creation once two agents exist", () => {
     state.agents = [
-      { id: 11, name: "Mira", role: null, instructions: null, emailAlias: "mira-1@nova.local", phoneHandle: "+1-555-0101", walletBudgetCredits: 500, walletSpentCredits: 0 },
-      { id: 12, name: "Pip", role: null, instructions: null, emailAlias: "pip-2@nova.local", phoneHandle: "+1-555-0102", walletBudgetCredits: 500, walletSpentCredits: 0 },
+      { id: 11, name: "Mira", role: null, instructions: null, emailAlias: "mira-1@nova.local", walletBudgetCredits: 500, walletSpentCredits: 0 },
+      { id: 12, name: "Pip", role: null, instructions: null, emailAlias: "pip-2@nova.local", walletBudgetCredits: 500, walletSpentCredits: 0 },
     ];
     const markup = renderAgents();
     expect(markup).toContain("No teams yet");
@@ -277,8 +273,8 @@ describe("Agents page rendered states", () => {
     state.plan = "free";
     state.proAccess = false;
     state.agents = [
-      { id: 11, name: "Mira", role: null, instructions: null, emailAlias: "mira-1@nova.local", phoneHandle: "+1-555-0101", walletBudgetCredits: 500, walletSpentCredits: 0 },
-      { id: 12, name: "Pip", role: null, instructions: null, emailAlias: "pip-2@nova.local", phoneHandle: "+1-555-0102", walletBudgetCredits: 500, walletSpentCredits: 0 },
+      { id: 11, name: "Mira", role: null, instructions: null, emailAlias: "mira-1@nova.local", walletBudgetCredits: 500, walletSpentCredits: 0 },
+      { id: 12, name: "Pip", role: null, instructions: null, emailAlias: "pip-2@nova.local", walletBudgetCredits: 500, walletSpentCredits: 0 },
     ];
     const markup = renderAgents();
     // The New team control stays openable so the upgrade CTA in the dialog
@@ -299,7 +295,7 @@ describe("Agents page rendered states", () => {
 
   it("leaves agent creation unbadged for a paid account", () => {
     state.agents = [
-      { id: 11, name: "Mira", role: null, instructions: null, emailAlias: "mira-1@nova.local", phoneHandle: "+1-555-0101", walletBudgetCredits: 500, walletSpentCredits: 0 },
+      { id: 11, name: "Mira", role: null, instructions: null, emailAlias: "mira-1@nova.local", walletBudgetCredits: 500, walletSpentCredits: 0 },
     ];
     const markup = renderAgents();
     expect(agentCreateButtonTag(markup)).not.toContain("Pro</span>");
@@ -322,8 +318,8 @@ describe("Agents page rendered states", () => {
     state.plan = "free";
     state.proAccess = true;
     state.agents = [
-      { id: 11, name: "Mira", role: null, instructions: null, emailAlias: "mira-1@nova.local", phoneHandle: "+1-555-0101", walletBudgetCredits: 500, walletSpentCredits: 0 },
-      { id: 12, name: "Pip", role: null, instructions: null, emailAlias: "pip-2@nova.local", phoneHandle: "+1-555-0102", walletBudgetCredits: 500, walletSpentCredits: 0 },
+      { id: 11, name: "Mira", role: null, instructions: null, emailAlias: "mira-1@nova.local", walletBudgetCredits: 500, walletSpentCredits: 0 },
+      { id: 12, name: "Pip", role: null, instructions: null, emailAlias: "pip-2@nova.local", walletBudgetCredits: 500, walletSpentCredits: 0 },
     ];
     const markup = renderAgents();
     expect(markup).not.toContain("New agent<span");

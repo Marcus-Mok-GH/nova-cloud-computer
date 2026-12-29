@@ -10,7 +10,6 @@ const state = vi.hoisted(() => ({
     role: string | null;
     instructions: string | null;
     emailAlias: string;
-    phoneHandle: string;
     walletBudgetCredits: number | null;
     walletSpentCredits: number;
   }>,
@@ -163,7 +162,6 @@ describe("the starter galleries", () => {
         role: "Researcher",
         instructions: "mine now",
         emailAlias: "scout-1@nova.local",
-        phoneHandle: "+1-555-0100",
         walletBudgetCredits: 500,
         walletSpentCredits: 0,
       },

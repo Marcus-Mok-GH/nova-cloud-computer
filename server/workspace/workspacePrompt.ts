@@ -301,7 +301,7 @@ export function agentIdentityPromptBlock(
       profile.agentmailAddress
         ? "a real inbox that can send to and receive from outside addresses"
         : "Nova-internal mail"
-    }; send with send_agent_email), phone: ${profile.phoneHandle} (a virtual handle, not real telephony), wallet: ${wallet}.`,
+    }; send with send_agent_email), wallet: ${wallet}.`,
     `\nGated actions - request_purchase and send_agent_email do not act immediately: they record a request that only the user can confirm in Nova's Agents page. Approval state: ${approvalsLine}. Always tell the user when something you asked for is waiting, approved, denied, or failed.`,
     "\nYour memory is yours alone: search_memories / read_memory / save_memory work in your agent-private scope plus the shared workspace notes - other agents' memories are invisible to you, and yours to them.",
     team

@@ -18,7 +18,6 @@ const profile = (
   role,
   instructions: null,
   emailAlias: `${name.toLowerCase()}-${id}@nova.local`,
-  phoneHandle: `+1-555-010${id}`,
   walletBudgetCredits: 500,
   walletSpentCredits: 0,
 });

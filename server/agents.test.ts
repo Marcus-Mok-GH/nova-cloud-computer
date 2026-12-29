@@ -139,7 +139,6 @@ const {
   AgentNameTakenError,
   agentEmailAliasFor,
   backfillAgentMailInboxes,
-  agentPhoneHandleFor,
   claimInboundAgentEmailForAutoReply,
   createAgentForUser,
   describeApprovalsForPrompt,
@@ -177,7 +176,6 @@ const agentRow = (overrides: Row = {}) => ({
   role: "Researcher",
   instructions: null,
   emailAlias: "mira-4f2a@nova.local",
-  phoneHandle: "+1-555-0142",
   walletBudgetCredits: 500,
   walletSpentCredits: 120,
   createdAt: new Date(),
@@ -216,12 +214,6 @@ describe("agent identity helpers", () => {
 
   it("mints aliases in the non-routable .local zone", () => {
     expect(agentEmailAliasFor("Mira", "4f2a")).toBe("mira-4f2a@nova.local");
-  });
-
-  it("issues phone handles only in the fictional +1-555-01XX range", () => {
-    for (let i = 0; i < 25; i += 1) {
-      expect(agentPhoneHandleFor()).toMatch(/^\+1-555-01\d{2}$/);
-    }
   });
 
   it("computes wallet remaining credits and never goes negative", () => {

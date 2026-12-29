@@ -24,7 +24,6 @@ const createAgentForUser = vi.fn(async (userId: number, input: unknown) => ({
   role: null,
   instructions: null,
   emailAlias: "mira-9e1d@nova.local",
-  phoneHandle: "+1-555-0199",
   walletBudgetCredits: null,
   walletSpentCredits: 0,
 }));

@@ -10,7 +10,6 @@ import {
   Mail,
   MessageSquareText,
   Pencil,
-  Phone,
   Plus,
   Sparkles,
   Trash2,
@@ -42,7 +41,7 @@ import { resolveRosterIds } from "@/lib/starterTeams";
 
 /**
  * The Agents destination: Nova's Cue-style personal agents. Each agent gets
- * an identity (email alias, phone handle), a wallet the user tops up as a
+ * an identity (email alias), a wallet the user tops up as a
  * credit budget, its own chat, and team chats where several agents work
  * toward one goal. Gated actions (purchases, outbound email) land here as
  * approvals the user runs.
@@ -56,7 +55,6 @@ type AgentRow = {
   emailAlias: string;
   /** Real AgentMail address; null falls back to the Nova-internal alias. */
   agentmailAddress: string | null;
-  phoneHandle: string;
   /** Granted budget in credits; null means the wallet is unlimited. */
   walletBudgetCredits: number | null;
   walletSpentCredits: number;
@@ -247,7 +245,7 @@ function AgentDialog({
           <DialogDescription className="text-start leading-6">
             {agent
               ? "Tune this agent's role, instructions, and wallet. The wallet budget can never drop below what it has already spent."
-              : "Give your agent a name, a role, and a budget. Nova mints its email alias and phone handle automatically."}
+              : "Give your agent a name, a role, and a budget. Nova mints its email alias automatically."}
           </DialogDescription>
         </DialogHeader>
         {locked ? (
@@ -980,10 +978,6 @@ export default function Agents() {
                   <span className="truncate">
                     {agent.agentmailAddress ?? agent.emailAlias}
                   </span>
-                </span>
-                <span className={chipClass} title="Virtual phone handle">
-                  <Phone className="size-3 shrink-0" />
-                  {agent.phoneHandle}
                 </span>
               </div>
               <WalletBar agent={agent} />

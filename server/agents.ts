@@ -56,7 +56,6 @@ export type AgentProfileContext = {
   emailAlias: string;
   /** Real AgentMail address once provisioned; null falls back to the alias. */
   agentmailAddress?: string | null;
-  phoneHandle: string;
   /** Granted budget in credits; null means the wallet has no cap at all. */
   walletBudgetCredits: number | null;
   walletSpentCredits: number;
@@ -217,17 +216,6 @@ export async function backfillAgentMailInboxes(): Promise<AgentMailBackfillSumma
 }
 
 /**
- * A fictional virtual phone handle in the reserved +1-555-01XX range (the
- * range reserved for fiction - it can never dial a real subscriber).
- */
-export function agentPhoneHandleFor(): string {
-  const block = Math.floor(Math.random() * 100)
-    .toString()
-    .padStart(2, "0");
-  return `+1-555-01${block}`;
-}
-
-/**
  * Credits left in an agent's wallet (never negative). An uncapped wallet -
  * `walletBudgetCredits === null` - always has room, so it reports Infinity.
  */
@@ -254,7 +242,6 @@ export function toProfileContext(row: AgentProfileRow): AgentProfileContext {
     instructions: row.instructions,
     emailAlias: row.emailAlias,
     agentmailAddress: row.agentmailAddress,
-    phoneHandle: row.phoneHandle,
     walletBudgetCredits: row.walletBudgetCredits,
     walletSpentCredits: row.walletSpentCredits,
   };
@@ -333,7 +320,6 @@ export async function createAgentForUser(
           emailAlias: agentEmailAliasFor(name, suffix),
           agentmailInboxId: inbox?.inboxId ?? null,
           agentmailAddress: inbox?.address ?? null,
-          phoneHandle: agentPhoneHandleFor(),
           walletBudgetCredits: budget,
           walletSpentCredits: 0,
         })

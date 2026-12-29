@@ -1,6 +1,6 @@
 # Nova Brand Kit
 
-**Version 1.0 — Soft & Lightweight**
+**Version 3.0 — Fancy “N” mark · Soft & Lightweight**
 
 Nova is a personal cloud computer. The brand should feel like a warm, quiet room you can work in: soft surfaces, generous space, nothing shouting. Weight is the enemy — every choice below exists to keep the product feeling airy rather than dense.
 
@@ -132,32 +132,43 @@ Prefer **one elevation step**. A card sits on the page; it does not also contain
 
 ## 5. The mark
 
+**The fancy “N”.** The mark is a single letter — a bold geometric **N** for Nova Cloud Computer, given word-art energy: the whole letterform is sheared so it leans forward, and its diagonal is a separate accent-coloured slash, detached from both stems by a clean gap. It is inspired by modern geometric monograms (a solid letterform cut by a contrasting diagonal), drawn originally for Nova. Recognisable as “N” at a glance, with no tile, caption, border or decoration — simple enough to read at 18px, distinctive enough to remember at 1024px.
+
+The artwork is transparent (no background tile), so it sits directly on any surface. Stems use the theme's ink and the slash its accent: ink `#2A211C` / ember `#D2622C` (daylight), warm off-white / sunrise `#F08A3C` (midnight), deep green / leafy green (leafy), mint-white / bright green (evergreen), pale silver / silver-blue (moonlight).
+
+Every size is the identical artwork: drawn once at 1024px and downscaled, so the mark never changes shape as it shrinks. The only opaque file is `apple-touch-icon.png`, flattened on the daylight page colour because iOS requires an opaque touch icon.
+
+Regenerate every file with `brand/generate-logo.py` (Pillow; edit the palette table at the top of the script to restyle).
+
 **Files** (in `logo/`):
 
 | File | Use |
 | --- | --- |
-| `brand-icon-1024.png` | Master light mark |
-| `brand-icon-dark-1024.png` | Master dark mark |
-| `logo-96.png` | App chrome, small placements |
+| `brand-icon-1024.png` | Master mark, daylight colourway |
+| `brand-icon-dark-1024.png` | Master mark, midnight colourway |
+| `brand-icon-leafy-1024.png` | Master mark, leafy colourway |
+| `brand-icon-evergreen-1024.png` | Master mark, evergreen colourway |
+| `brand-icon-moonlight-1024.png` | Master mark, moonlight colourway |
+| `logo-96.png` / `logo-dark-96.png` / `logo-leafy-96.png` / `logo-evergreen-96.png` / `logo-moonlight-96.png` | App chrome, small placements (one per theme) |
 | `favicon-32.png` / `favicon-dark-32.png` | Browser tab |
-| `apple-touch-icon.png` | iOS home screen |
+| `apple-touch-icon.png` | iOS home screen (opaque, flattened on cloud) |
 
 **Clear space:** a margin equal to 25% of the mark's height on every side. Nothing enters that box — no text, no border, no other icon.
 
-**Minimum size:** 24px. Below that, use the favicon crop rather than scaling the full mark.
+**Minimum size:** 18px. The mark is one master artwork downscaled, so it stays legible at header and favicon sizes without a separate crop.
 
 **Placement:**
 
-- On `cloud` or `feather` — light mark.
-- On `night` or any surface below oklch(0.35) — dark mark.
-- Never place the mark on `ember`, `sunrise`, or a photograph.
-- Never add a glow, drop shadow, or outline to the mark.
+- On `cloud` or `feather` — daylight colourway (dark stems, ember slash).
+- On `night` or any surface below oklch(0.35) — midnight colourway (pale stems, sunrise slash). Leafy, evergreen and moonlight themes use their own colourways.
+- Never place the mark on a busy photograph or a surface close in colour to its stems — give it clear space instead.
+- Never add a glow, drop shadow, outline or box around the mark. The artwork is transparent by design; the letterform carries itself.
 
 **Don't:**
 
-- Recolour the mark to ember or any status colour.
-- Stretch, rotate, or apply a gradient.
-- Rebuild the mark in a different typeface or redraw its curves.
+- Recolour the stems or slash to a status colour, or use one theme's colourway on another theme's surface.
+- Stretch, rotate, or apply a gradient over the letterform.
+- Rebuild the mark in a typeface, or add anything to it — a tile, caption, symbol, border or decoration of any kind. If it is not just the fancy N, it is not the mark.
 - Put it inside another shape (a circle badge, a rounded square) unless that shape is the app icon itself.
 
 ---

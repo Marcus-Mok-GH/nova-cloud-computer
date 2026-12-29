@@ -217,7 +217,10 @@
         margin: 0 0 18px;
         font-family: "DM Serif Display", ui-serif, Georgia, "Times New Roman", serif;
         font-weight: 400;
-        font-size: 44px;
+        /* A single letter carries the whole loading screen, so it is sized
+           up from the old four-letter wordmark: it must read as the brand
+           at a glance before any JavaScript runs. */
+        font-size: 72px;
         line-height: 1;
         letter-spacing: -0.02em;
         color: var(--foreground, #2A211C);
@@ -267,7 +270,7 @@
          there is always something on screen. Hidden as soon as React renders. -->
     <div id="boot" style="position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;background:var(--background,#FCF8F3);color:var(--foreground,#2A211C);font-family:'DM Sans',ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;">
       <div>
-        <p id="boot-word" aria-hidden="true"><span>Nova</span><span class="bw-flow">Nova</span></p>
+        <p id="boot-word" aria-hidden="true"><span>N</span><span class="bw-flow">N</span></p>
         <!-- Empty while loading - the animated wordmark above IS the loading
              state. This element must stay: it is the slot the boot guard writes
              its error headline into ("Nova could not start"), and fail() returns

@@ -383,12 +383,12 @@ a,
   -webkit-overflow-scrolling: touch;
 }
 
-/* Each palette family carries its own brand mark: leafy and evergreen use
-   the document-stack mark in their family's tones (pale sage tile with a
-   deep emerald mark for leafy, deep forest tile with a glowing mint mark
-   for evergreen); moonlight gets its silver-blue mark; every other theme
-   keeps the portal mark and lets the `.dark` class choose its surface
-   variant. */
+/* Each palette family carries its own brand mark: every theme uses the
+   same fancy "N" - stems in the theme ink, diagonal slash in the theme
+   accent (ember for daylight, sunrise for midnight, greens for leafy and
+   evergreen, silver-blue for moonlight) - with the `.dark` class choosing
+   between the daylight and midnight colourways. The mark is transparent
+   artwork with no tile, so it needs no outline to stay legible. */
 .nova-logo-leafy,
 .nova-logo-evergreen,
 .nova-logo-moonlight {
@@ -410,18 +410,9 @@ a,
 [data-theme="moonlight"] .nova-logo-moonlight {
   display: inline-block;
 }
-/* Hairlines keep the tiles legible where tile and page surface are close in
-   tone: the pale leafy tile on the sage page, and the dark tiles on the
-   evergreen and moonlight surfaces. */
-[data-theme="leafy"] .nova-logo-leafy {
-  box-shadow: 0 0 0 1px oklch(0.45 0.06 140 / 18%);
-}
-[data-theme="evergreen"] .nova-logo-evergreen {
-  box-shadow: 0 0 0 1px oklch(0.95 0.05 150 / 18%);
-}
-[data-theme="moonlight"] .nova-logo-moonlight {
-  box-shadow: 0 0 0 1px oklch(0.9 0.03 240 / 18%);
-}
+/* No hairline outline: the fancy "N" is transparent artwork, so an
+   outline would float as an empty box around the letter. Contrast comes
+   from the ink/accent colourways themselves. */
 
 /* ---------------- Landing page ----------------
    One editorial system: paper and ink, one ember accent, a dark product

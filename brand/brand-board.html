@@ -211,9 +211,9 @@
   <header class="masthead">
     <div class="masthead__brand">
       <img class="masthead__mark masthead__mark--light" src="./logo/logo-96.png" alt="Nova Cloud Computer mark" width="36" height="36" />
-      <img class="masthead__mark masthead__mark--dark" src="./logo/logo-96.png" alt="" width="36" height="36" />
+      <img class="masthead__mark masthead__mark--dark" src="./logo/logo-dark-96.png" alt="" width="36" height="36" />
       <span class="masthead__name">Nova</span>
-      <span class="masthead__meta">Brand board · v1</span>
+      <span class="masthead__meta">Brand board · v3</span>
     </div>
     <button class="toggle" id="themeToggle" type="button" aria-live="polite">
       <span id="themeLabel">Daylight</span>
@@ -290,8 +290,8 @@
 
   <section id="logo">
     <span class="eyebrow">03 — Logo</span>
-    <h2>One mark, two surfaces, no effects.</h2>
-    <p class="lede">The mark is never recoloured, never glowed, never rotated. Keep 25% of its height clear on every side, and switch to the dark variant below oklch(0.35).</p>
+    <h2>One fancy N, every surface.</h2>
+    <p class="lede">A single bold geometric N (Nova) with word-art energy: the letterform leans forward, and its diagonal is a separate accent slash detached by a clean gap. Transparent artwork, no tile or decoration — recognisable at a glance from app icon to favicon. Regenerate with <code>brand/generate-logo.py</code>. Keep 25% of its height clear on every side, and switch to the dark colourway below oklch(0.35).</p>
 
     <div class="grid grid--3">
       <div>
@@ -312,9 +312,9 @@
       <div class="panel">
         <h3>Do</h3>
         <ul class="rule-list">
-          <li><span class="yes">✓</span><span>Use the light mark on cloud, mist, or feather surfaces.</span></li>
+          <li><span class="yes">✓</span><span>Use the daylight colourway on cloud, mist, or feather surfaces.</span></li>
           <li><span class="yes">✓</span><span>Keep a clear space equal to 25% of the mark's height.</span></li>
-          <li><span class="yes">✓</span><span>Hold a minimum size of 24px; below that, use the favicon crop.</span></li>
+          <li><span class="yes">✓</span><span>Hold a minimum size of 18px; the single master artwork downscales cleanly to favicon sizes.</span></li>
         </ul>
       </div>
       <div class="panel">
@@ -322,16 +322,17 @@
         <ul class="rule-list">
           <li><span class="no">✕</span><span>Recolour the mark to ember or any status colour.</span></li>
           <li><span class="no">✕</span><span>Add glow, drop shadow, outline, stretch, or rotation.</span></li>
-          <li><span class="no">✕</span><span>Place the mark on ember, sunrise, or a photograph.</span></li>
+          <li><span class="no">✕</span><span>Place the mark on a busy photograph or a surface close to its stem colour.</span></li>
         </ul>
       </div>
     </div>
 
     <div class="panel" style="margin-top:var(--nova-space-6)">
       <h3>Asset inventory</h3>
-      <div class="row"><code>brand-icon-1024.png</code><span>Primary mark, light surfaces, 1024px</span></div>
-      <div class="row"><code>brand-icon-dark-1024.png</code><span>Primary mark, dark surfaces, 1024px</span></div>
-      <div class="row"><code>logo-96.png</code><span>Compact mark for the app header</span></div>
+      <div class="row"><code>brand-icon-1024.png</code><span>Fancy N, daylight colourway, 1024px</span></div>
+      <div class="row"><code>brand-icon-dark-1024.png</code><span>Fancy N, midnight colourway, 1024px</span></div>
+      <div class="row"><code>brand-icon-leafy-1024.png / brand-icon-evergreen-1024.png / brand-icon-moonlight-1024.png</code><span>Fancy N, leafy / evergreen / moonlight colourways</span></div>
+      <div class="row"><code>logo-96.png (+ dark / leafy / evergreen / moonlight)</code><span>Fancy N for the app header</span></div>
       <div class="row"><code>favicon-32.png / favicon-dark-32.png</code><span>Browser tab</span></div>
       <div class="row"><code>apple-touch-icon.png</code><span>iOS home screen</span></div>
     </div>
@@ -440,7 +441,7 @@
   </section>
 
   <footer>
-    <strong>Nova Cloud Computer — Brand Board v1.</strong>
+    <strong>Nova Cloud Computer — Brand Board v3.</strong>
     Colour, type, spacing, radii, shadows, and motion all resolve from <code>brand/tokens.css</code>. Logo files live in <code>brand/logo/</code>. Written rules are in <code>brand/BRAND.md</code>.
   </footer>
 </div>

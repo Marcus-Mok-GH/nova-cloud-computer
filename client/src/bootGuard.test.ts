@@ -144,7 +144,7 @@ describe("boot wordmark animation", () => {
     expect((boot.match(/<span/g) || []).length).toBeGreaterThanOrEqual(2);
     expect(boot).toContain('class="bw-flow"');
     // the wordmark carries the brand capitalisation, in both layers
-    expect((boot.match(/>Nova</g) || []).length).toBe(2);
+    expect((boot.match(/>N</g) || []).length).toBe(2);
   });
 
   it("stands in for the old 'Starting Nova...' line while loading", () => {

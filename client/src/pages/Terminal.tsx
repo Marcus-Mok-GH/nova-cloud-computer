@@ -139,7 +139,10 @@ export default function Terminal() {
     const tick = async () => {
       if (cancelled || document.hidden) return;
       try {
-        const result = await utils.terminal.read.fetch({ sinceSeq: seqRef.current });
+        // Never served from the query cache: the poll advances only when the
+        // read returns rows, so a cached empty answer would freeze the stream
+        // until the cache window expires.
+        const result = await utils.terminal.read.fetch({ sinceSeq: seqRef.current }, { staleTime: 0 });
         if (result.active) {
           missingReads = 0;
           if (result.data || result.reset) {

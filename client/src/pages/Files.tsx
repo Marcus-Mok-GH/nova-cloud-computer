@@ -55,6 +55,10 @@ export default function Files() {
     onSuccess: (_, vars) => {
       setDrafts(prev => { const next = { ...prev }; delete next[vars.id]; return next; });
       setTabs(prev => prev.map(tab => tab.id === vars.id ? { ...tab, content: vars.content ?? "" } : tab));
+      // The saved content must not lose to the open-window cache: a close and
+      // reopen within 30s would otherwise hand the editor the pre-save text,
+      // and saving that stale buffer would erase this edit.
+      utils.files.get.setData({ id: vars.id }, prev => prev ? { ...prev, content: vars.content ?? "" } : prev);
       utils.workspace.computer.invalidate();
       toast.success("File saved");
     },

@@ -455,12 +455,9 @@ export function AdminChatMessages({ userId, chatId }: { userId: number; chatId: 
     setLoadingOlder(true);
     setOlderError(false);
     try {
-      const result = await utils.admin.userChatMessages.fetch({
-        userId,
-        chatId,
-        limit: pageSize,
-        offset: loadedRaw,
-      });
+      // An inspector re-opening a user's data must see what is there now,
+      // not the previous inspection's cached answer.
+      const result = await utils.admin.userChatMessages.fetch({ userId, chatId, limit: pageSize, offset: loadedRaw }, { staleTime: 0 });
       if (token !== loadTokenRef.current) return; // chat changed mid-flight
       const page = result.messages as AdminMessageRow[];
       if (page.length > 0) {
@@ -626,12 +623,7 @@ export function AdminUserContent({ userId }: { userId: number }) {
     setLoadingMoreChats(true);
     setMoreChatsError(false);
     try {
-      const result = await utils.admin.userChats.fetch({
-        userId,
-        search: debouncedChatSearch.trim() || undefined,
-        limit: pageSize,
-        offset: chats.length,
-      });
+      const result = await utils.admin.userChats.fetch({ userId, search: debouncedChatSearch.trim() || undefined, limit: pageSize, offset: chats.length }, { staleTime: 0 });
       if (token !== chatsTokenRef.current) return; // search/account changed mid-flight
       const page = result.chats as AdminChatRow[];
       if (page.length > 0) setExtraChats(prev => [...prev, ...page]);
@@ -648,14 +640,7 @@ export function AdminUserContent({ userId }: { userId: number }) {
     setLoadingMoreFiles(true);
     setMoreFilesError(false);
     try {
-      const result = await utils.admin.userFiles.fetch({
-        userId,
-        search: debouncedFileSearch.trim() || undefined,
-        folder: folderFilter === "all" ? undefined : folderFilter,
-        sort: fileSort,
-        limit: pageSize,
-        offset: files.length,
-      });
+      const result = await utils.admin.userFiles.fetch({ userId, search: debouncedFileSearch.trim() || undefined, folder: folderFilter === "all" ? undefined : folderFilter, sort: fileSort, limit: pageSize, offset: files.length }, { staleTime: 0 });
       if (token !== filesTokenRef.current) return; // filters changed mid-flight
       const page = result.files as AdminFileRow[];
       if (page.length > 0) setExtraFiles(prev => [...prev, ...page]);
@@ -1025,7 +1010,7 @@ export function AdminDatabaseStatus() {
     try {
       // A separate call rather than a query-cache swap: the probed result is a
       // point-in-time answer and must not become the cached "current" view.
-      const probed = await utils.admin.databaseStatus.fetch({ probe: true });
+      const probed = await utils.admin.databaseStatus.fetch({ probe: true }, { staleTime: 0 });
       utils.admin.databaseStatus.setData({ probe: false }, probed);
     } catch (error) {
       toast.error(

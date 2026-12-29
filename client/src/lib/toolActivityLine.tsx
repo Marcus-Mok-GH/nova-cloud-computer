@@ -1519,6 +1519,31 @@ export function GeneratedImageToolActivity({
  * A run of 30 steps is a wall of one-liners; its shape - mostly reading,
  * some writing, a handful of commands - is what a reader actually wants.
  */
+const LOCAL_OPEN_EXTENSIONS = new Set([
+  "html", "htm", "js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "json",
+  "md", "txt", "csv", "xml", "yml", "yaml", "png", "jpg", "jpeg", "gif",
+  "svg", "webp", "pdf", "zip", "tar", "gz", "py", "rb", "go", "rs", "sh",
+]);
+
+function isDirectUrlBrowseCommand(command: string): boolean {
+  const match = /^open\s+(.+)$/i.exec(command.trim());
+  const target = match?.[1]?.trim().replace(/^['"]|['"]$/g, "").split(/\s+/)[0];
+  if (!target) return false;
+  if (/^https?:\/\//i.test(target)) return true;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target) || /^[/~.]/.test(target)) return false;
+  const host = target.split(/[/?#]/)[0] ?? "";
+  const extension = host.split(".").pop()?.toLowerCase() ?? "";
+  return host.includes(".") && !LOCAL_OPEN_EXTENSIONS.has(extension);
+}
+
+const SUBAGENT_TOOL_NAMES = new Set([
+  "run_vm_task",
+  "editor",
+  "code_task", // legacy rows from before the editor rename
+  "research_web",
+  "thinker",
+]);
+
 const CATEGORY_LABELS: Record<string, (count: string) => string> = {
   read_file: count => `${count} file${count === "1" ? "" : "s"} read`,
   write_file: count => `${count} file${count === "1" ? "" : "s"} written`,
@@ -1531,17 +1556,13 @@ const CATEGORY_LABELS: Record<string, (count: string) => string> = {
   list_workspace: count => `${count} file listing${count === "1" ? "" : "s"}`,
   run_command: count => `${count} command${count === "1" ? "" : "s"} run`,
   run_bash: count => `${count} command${count === "1" ? "" : "s"} run`,
-  run_vm_task: count => `${count} subagent run${count === "1" ? "" : "s"}`,
   create_folder: count => `${count} folder${count === "1" ? "" : "s"} created`,
   delete_folder: count => `${count} folder${count === "1" ? "" : "s"} deleted`,
   rename_folder: count => `${count} folder${count === "1" ? "" : "s"} renamed`,
   move_folder: count => `${count} folder${count === "1" ? "" : "s"} moved`,
-  editor: count => `${count} coding task${count === "1" ? "" : "s"}`,
-  code_task: count => `${count} coding task${count === "1" ? "" : "s"}`,
-  research_web: count => `${count} research task${count === "1" ? "" : "s"}`,
-  thinker: count => `${count} think${count === "1" ? "" : "s"}`,
-  thinking: count => `${count} think${count === "1" ? "" : "s"}`,
-  browse: count => `${count} browse step${count === "1" ? "" : "s"}`,
+  thinking: () => "thinking",
+  delegated: count => `delegated ${count} time${count === "1" ? "" : "s"}`,
+  "browsed-pages": count => `Browsed ${count} page${count === "1" ? "" : "s"}`,
   solve_equation: count =>
     `${count} equation${count === "1" ? "" : "s"} solved`,
   generate_image: count =>
@@ -1589,6 +1610,25 @@ export function summarizeActivities(
       running += 1;
       // The newest running step wins, matching a reversed search.
       current = activity;
+    }
+    // All specialist/subagent calls share one category, regardless of type.
+    if (SUBAGENT_TOOL_NAMES.has(activity.name)) {
+      counts.set("delegated", (counts.get("delegated") ?? 0) + 1);
+      continue;
+    }
+    // Only include actual streamed thinking blocks, once, without a count.
+    if (activity.name === "thinking") {
+      counts.set("thinking", 1);
+      continue;
+    }
+    if (activity.name === "browse") {
+      // Only direct URL navigation opens a page. Clicks, waits, screenshots,
+      // and other desktop actions are useful in the detailed log, not here.
+      const command = trimmedArg(parseToolArgs(activity), "command");
+      if (activity.state !== "failed" && isDirectUrlBrowseCommand(command)) {
+        counts.set("browsed-pages", (counts.get("browsed-pages") ?? 0) + 1);
+      }
+      continue;
     }
     counts.set(activity.name, (counts.get(activity.name) ?? 0) + 1);
   }
@@ -1775,7 +1815,7 @@ export function ToolHistoryToggle({
         )}
         <span
           data-testid="tool-history-toggle-label"
-          className="min-w-0 truncate text-[13px] font-medium leading-5 text-muted-foreground"
+          className="min-w-0 whitespace-normal break-words text-[13px] font-medium leading-5 text-muted-foreground"
         >
           {label}
         </span>
@@ -1789,7 +1829,7 @@ export function ToolHistoryToggle({
             {done && tally ? (
               <p
                 data-testid="tool-history-tally"
-                className="px-1 pb-1 text-[11px] leading-4 text-muted-foreground"
+                className="min-w-0 break-words px-1 pb-1 text-[11px] leading-4 text-muted-foreground"
               >
                 {tally}
               </p>
@@ -1998,7 +2038,7 @@ export function ToolRunGroup({
         {ownerBadge}
         <span
           data-testid="tool-run-group-summary"
-          className={`min-w-0 truncate text-[13px] font-medium leading-5 ${
+          className={`min-w-0 whitespace-normal break-words text-[13px] font-medium leading-5 ${
             summary.running > 0 ? "text-foreground" : "text-muted-foreground"
           }`}
         >

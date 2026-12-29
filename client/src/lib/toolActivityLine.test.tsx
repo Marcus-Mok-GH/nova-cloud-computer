@@ -19,6 +19,7 @@ import {
   ThinkingToolActivity,
   ToolActivityLine,
   ToolActivityPanel,
+  ToolHistoryToggle,
   ToolRunGroup,
   VmTaskToolActivity,
   isPanelToolActivity,
@@ -1362,6 +1363,10 @@ describe("ToolRunGroup", () => {
     expect(html).toContain("Read File t-30.txt");
     // The shape of the run is summarized in one line.
     expect(html).toContain("30 files read");
+    expect(html).toMatch(
+      /tool-run-group-summary"[^>]*class="[^"]*whitespace-normal[^"]*break-words/
+    );
+    expect(html).not.toMatch(/tool-run-group-summary"[^>]*class="[^"]*truncate/);
   });
 
   it("summarizes a run into a headline, counts and categories", async () => {
@@ -1387,6 +1392,69 @@ describe("ToolRunGroup", () => {
     expect(summary.headline).toContain("Working now");
     expect(summary.categories).toContain("files read");
     expect(summary.categories).toContain("file written");
+  });
+
+  it("summarizes reasoning blocks without a count", async () => {
+    const { summarizeActivities } = await import("./toolActivityLine");
+    const summary = summarizeActivities([
+      activity("thinking", "{}"),
+      activity("thinking", "{}"),
+    ]);
+    expect(summary.categories).toBe("thinking");
+    expect(summary.categories).not.toMatch(/\d+ thinks?/);
+  });
+
+  it("groups all subagent types as delegated times", async () => {
+    const { summarizeActivities } = await import("./toolActivityLine");
+    const summary = summarizeActivities([
+      activity("run_vm_task", "{}"),
+      activity("editor", "{}"),
+      activity("code_task", "{}"),
+      activity("research_web", "{}"),
+      activity("thinker", "{}"),
+    ]);
+    expect(summary.categories).toBe("delegated 5 times");
+  });
+
+  it("counts only successful direct URL navigations as browsed pages", async () => {
+    const { summarizeActivities } = await import("./toolActivityLine");
+    const summary = summarizeActivities([
+      activity("browse", '{"command":"open https://example.com"}'),
+      activity("browse", '{"command":"open http://example.org/path"}'),
+      activity("browse", '{"command":"open example.net/about"}'),
+      activity("browse", '{"command":"open notes.md"}'),
+      activity("browse", '{"command":"click 420 260"}'),
+      activity("browse", '{"command":"wait 500"}'),
+      activity("browse", '{"command":"screenshot"}'),
+      activity("browse", '{"command":"open https://failed.example"}', "failed"),
+    ]);
+    expect(summary.categories).toBe("Browsed 3 pages");
+  });
+
+  it("keeps history summaries and finished tallies wrapping instead of clipping on narrow screens", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ToolHistoryToggle, {
+        previous: [run("t-1", "completed")],
+        tallyFrom: [
+          run("t-1", "completed"),
+          run("t-2", "completed"),
+          run("t-3", "completed"),
+          run("t-4", "completed"),
+        ],
+        done: true,
+        durationSec: 61,
+      })
+    );
+    expect(html).toMatch(/tool-history-toggle-label"[^>]*class="[^"]*whitespace-normal[^"]*break-words/);
+  });
+
+  it("omits browser actions from categories when none directly open a URL", async () => {
+    const { summarizeActivities } = await import("./toolActivityLine");
+    const summary = summarizeActivities([
+      activity("browse", '{"command":"click 420 260"}'),
+      activity("browse", '{"command":"wait 500"}'),
+    ]);
+    expect(summary.categories).toBe("");
   });
 });
 

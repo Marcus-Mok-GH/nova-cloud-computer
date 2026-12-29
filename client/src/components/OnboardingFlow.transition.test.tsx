@@ -13,6 +13,11 @@ vi.mock("@/lib/trpc", () => ({
     chats: {
       create: { useMutation: () => ({ isPending: false, mutateAsync: vi.fn() }) },
     },
+    auth: {
+      saveOnboardingFlow: {
+        useMutation: () => ({ isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() }),
+      },
+    },
   },
 }));
 
@@ -96,7 +101,7 @@ describe("OnboardingFlow page travel", () => {
     await clickText("Give it a job");
     // The outgoing page leaves first and is still the old one while it goes.
     expect(pageClass()).toContain("ios-page-out-left");
-    expect(title()).toContain("An agent with a computer");
+    expect(title()).toContain("Give Nova a job. Watch it work.");
 
     await act(async () => {
       vi.advanceTimersByTime(OUT_MS);
@@ -115,7 +120,7 @@ describe("OnboardingFlow page travel", () => {
       vi.advanceTimersByTime(OUT_MS);
     });
     expect(pageClass()).toContain("ios-page-in-left");
-    expect(title()).toContain("An agent with a computer");
+    expect(title()).toContain("Give Nova a job. Watch it work.");
   });
 
   it("ignores a second tap while a travel is already running", async () => {

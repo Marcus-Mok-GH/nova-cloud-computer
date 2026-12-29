@@ -167,7 +167,9 @@ export async function getUserAccountForUser(
  * they have not completed onboarding yet. `country` is the ISO 3166-1 alpha-2
  * code from the country question, or null when it was skipped;
  * `countryPromptedAt` marks that the account has been shown the country
- * question (any onboarding submit, or the one-shot follow-up prompt). */
+ * question (any onboarding submit, or the one-shot follow-up prompt).
+ * `flowCompletedAt` / `firstJob` / `firstJobContext` belong to the first-run
+ * flow (OnboardingFlow): when it reached an ending, and the job it captured. */
 export async function getUserOnboarding(userId: number): Promise<{
   source: string | null;
   useCase: string | null;
@@ -175,6 +177,9 @@ export async function getUserOnboarding(userId: number): Promise<{
   country: string | null;
   countryPromptedAt: Date | null;
   completedAt: Date | null;
+  flowCompletedAt: Date | null;
+  firstJob: string | null;
+  firstJobContext: string | null;
 } | null> {
   const db = await requireDb();
   const [row] = await db
@@ -185,6 +190,9 @@ export async function getUserOnboarding(userId: number): Promise<{
       country: users.onboardingCountry,
       countryPromptedAt: users.onboardingCountryPromptedAt,
       completedAt: users.onboardingCompletedAt,
+      flowCompletedAt: users.onboardingFlowCompletedAt,
+      firstJob: users.onboardingFirstJob,
+      firstJobContext: users.onboardingFirstJobContext,
     })
     .from(users)
     .where(eq(users.id, userId))
@@ -197,6 +205,9 @@ export async function getUserOnboarding(userId: number): Promise<{
     country: row.country,
     countryPromptedAt: row.countryPromptedAt,
     completedAt: row.completedAt,
+    flowCompletedAt: row.flowCompletedAt,
+    firstJob: row.firstJob,
+    firstJobContext: row.firstJobContext,
   };
 }
 
@@ -256,6 +267,28 @@ export async function saveUserCountryPrompt(userId: number, country: string | nu
     .set({
       onboardingCountryPromptedAt: new Date(),
       ...(country ? { onboardingCountry: country } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(users.id, userId));
+}
+
+/** Records how the first-run flow ended for a user. The completion stamp is
+ * set on every ending (finish or dismiss), so the flow runs once per account
+ * rather than once per browser. The captured job and background are stored
+ * only when the flow actually collected them, so skipping the background - or
+ * closing the flow untouched - never wipes an earlier answer; a replay that
+ * finishes with new answers overwrites them. */
+export async function saveUserOnboardingFlow(
+  userId: number,
+  answers: { firstJob: string | null; firstJobContext: string | null }
+): Promise<void> {
+  const db = await requireDb();
+  await db
+    .update(users)
+    .set({
+      onboardingFlowCompletedAt: new Date(),
+      ...(answers.firstJob ? { onboardingFirstJob: answers.firstJob } : {}),
+      ...(answers.firstJobContext ? { onboardingFirstJobContext: answers.firstJobContext } : {}),
       updatedAt: new Date(),
     })
     .where(eq(users.id, userId));

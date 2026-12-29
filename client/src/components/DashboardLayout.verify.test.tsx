@@ -17,6 +17,9 @@ let mockOnboarding: {
   experience: string | null;
   country: string | null;
   needsCountry: boolean;
+  flowCompleted?: boolean;
+  firstJob?: string | null;
+  firstJobContext?: string | null;
 } = {
   completed: true,
   source: null,
@@ -24,6 +27,9 @@ let mockOnboarding: {
   experience: null,
   country: null,
   needsCountry: false,
+  flowCompleted: false,
+  firstJob: null,
+  firstJobContext: null,
 };
 
 vi.mock("@/_core/hooks/useAuth", () => ({

@@ -226,6 +226,19 @@ vi.mock("@/lib/trpc", () => ({
       createCheckout: { useMutation: () => mutation },
       subscription: { useQuery: () => state.subscription },
     },
+    auth: {
+      onboarding: {
+        useQuery: () => ({
+          data: {
+            completed: true,
+            needsCountry: false,
+            flowCompleted: true,
+            firstJob: null,
+            firstJobContext: null,
+          },
+        }),
+      },
+    },
     automations: { list: { useQuery: () => ({ data: [] }) } },
     useUtils: () => ({
       workspace: {
@@ -239,6 +252,26 @@ vi.mock("@/lib/trpc", () => ({
   },
 }));
 vi.mock("wouter", () => ({ useLocation: () => ["/app", vi.fn()], useSearch: () => "" }));
+// The prompt screen now reads translations for the captured-first-job starter
+// and the getting-started checklist; echo keys so assertions stay stable.
+vi.mock("@/contexts/LanguageContext", () => ({
+  useTranslation: () => ({
+    t: (key: string, vars?: Record<string, string | number>) => {
+      // The personality picker reads its aria-label from this context; give
+      // that one key its real English label so the assertion below holds.
+      if (key === "composer.personality.aria") return "Choose personality";
+      let out = key;
+      if (vars) {
+        for (const [name, value] of Object.entries(vars)) {
+          out = out.replace(`{{${name}}}`, String(value));
+        }
+      }
+      return out;
+    },
+    locale: "en",
+    setLanguage: vi.fn(),
+  }),
+}));
 vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() },
 }));
@@ -248,6 +281,10 @@ const renderWorkspace = () => renderToStaticMarkup(<Workspace />);
 const renderChat = () => {
   globalThis.window = {
     location: { search: "?chatId=1" },
+    localStorage: {
+      getItem: () => null,
+      setItem: vi.fn(),
+    },
   } as unknown as Window & typeof globalThis;
   return renderWorkspace();
 };
@@ -407,7 +444,10 @@ describe("Workspace rendered browser states", () => {
     expect(markup).not.toContain("Tools on hand");
     expect(markup).not.toContain("GitHub");
     expect(markup).not.toContain("Gmail");
-    expect(markup).not.toContain("Connect");
+    // The retired connectors panel stays gone; the getting-started
+    // checklist's "Connect an app or service" item is expected here.
+    expect(markup).not.toContain("Connect GitHub");
+    expect(markup).not.toContain("Connect Gmail");
   });
 
   it("locks the composer and points to Pro once the 14-day free trial has ended", () => {

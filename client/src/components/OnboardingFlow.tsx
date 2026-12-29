@@ -44,11 +44,11 @@ const STEP_META: Record<
   }
 > = {
   why: {
-    label: "Why Nova",
-    kicker: "Why Nova",
-    title: "An agent with a computer, not a chat box.",
-    body: "It reads and writes your files, runs a terminal, and keeps routines going after you close the tab.",
-    intent: "Why it matters: the next two steps build on this.",
+    label: "Welcome",
+    kicker: "Welcome",
+    title: "Give Nova a job. Watch it work.",
+    body: "Nova is an agent with its own computer: it reads and writes your files, runs a terminal, and keeps routines going after you close the tab.",
+    intent: "Next: name the first thing you want done. It becomes a real conversation you can edit before sending.",
     visual: {
       src: "/landing/workspace-home.png",
       alt: "Nova's workspace with files, a terminal, and connected tools.",
@@ -93,15 +93,28 @@ export function OnboardingFlow({
   onOpenChange,
   onFinish,
   initialStep = "why",
+  initialJob = "",
+  initialContext = "",
+  persist = true,
 }: {
   onOpenChange: (open: boolean) => void;
   onFinish: (result: { content: string; chatId?: string }) => void;
   /** Test/screenshot seam: which screen to open on. */
   initialStep?: OnboardingStep;
+  /** A job captured earlier, offered back when the flow is replayed. */
+  initialJob?: string;
+  /** Background captured earlier, offered back when the flow is replayed. */
+  initialContext?: string;
+  /**
+   * Record the ending on the account (auth.saveOnboardingFlow) so the flow
+   * runs once per account, not once per browser. Tests render the flow with
+   * no tRPC auth surface and opt out.
+   */
+  persist?: boolean;
 }) {
   const [step, setStep] = useState<Step>(initialStep);
-  const [job, setJob] = useState("");
-  const [context, setContext] = useState("");
+  const [job, setJob] = useState(initialJob);
+  const [context, setContext] = useState(initialContext);
   const [busy, setBusy] = useState(false);
   // Page travel: anim runs enter -> out -> in -> idle, and dir says which way
   // the push went. The page node is never remounted, so the outgoing
@@ -110,6 +123,7 @@ export function OnboardingFlow({
   const [dir, setDir] = useState<1 | -1>(1);
   const timers = useRef<number[]>([]);
   const createChat = trpc.chats.create.useMutation();
+  const saveFlow = trpc.auth.saveOnboardingFlow.useMutation();
   const jobInputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -167,6 +181,15 @@ export function OnboardingFlow({
 
   const close = () => {
     markSeen();
+    // The ending counts wherever it happens: stamp the account so another
+    // device does not offer the flow again, keeping anything already typed.
+    // Fire-and-forget - a failed save just offers the flow next sign-in.
+    if (persist) {
+      saveFlow.mutate({
+        firstJob: job.trim() || null,
+        firstJobContext: context.trim() || null,
+      });
+    }
     onOpenChange(false);
   };
 
@@ -184,10 +207,27 @@ export function OnboardingFlow({
       .join("\n\n");
     let chatId: string | undefined;
     try {
-      const chat = await createChat.mutateAsync({});
+      // Title the conversation with the job itself: chats.create accepts a
+      // title, and the server's placeholder auto-title would otherwise title
+      // it from the first reply - which never happens while the job still
+      // sits unsent in the composer.
+      const chat = await createChat.mutateAsync(
+        job.trim() ? { title: job.trim().slice(0, 160) } : {}
+      );
       chatId = chat.id;
     } catch {
       chatId = undefined;
+    }
+    if (persist) {
+      try {
+        await saveFlow.mutateAsync({
+          firstJob: job.trim() || null,
+          firstJobContext: context.trim() || null,
+        });
+      } catch {
+        // The seen-flag still keeps this browser quiet; the account is
+        // offered the flow again next sign-in rather than losing the job.
+      }
     }
     setBusy(false);
     markSeen();

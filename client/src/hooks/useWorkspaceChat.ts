@@ -114,6 +114,13 @@ export function useWorkspaceChat({
   const [serverAcceptedTurn, setServerAcceptedTurn] = useState(false);
   const [priorityNotice, setPriorityNotice] = useState<string | null>(null);
   const [baselineMessageId, setBaselineMessageId] = useState(0);
+  // Wall-clock span of the run this browser is watching: stamped when work
+  // begins and frozen when it settles, so the finished tool stage can read
+  // "Worked for N mins and N secs". The start stamp stays on record after
+  // the freeze (until the next run or a chat change) so the settled ledger
+  // row for that same run can be matched to its duration.
+  const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
+  const [runDurationSec, setRunDurationSec] = useState<number | null>(null);
   // While a stop is being carried out, the ledger is held at the rows the
   // reader could already see: rows the server persists as it winds the run
   // down must not make the transcript grow after the button was pressed.
@@ -125,8 +132,12 @@ export function useWorkspaceChat({
   // can tell whether its chat is still the one being viewed. A reader that
   // navigates to another chat mid-run must not have the previous chat's live
   // text, tool rows, or queue notices written into the state it renders.
+  // Mirror of runStartedAt for the stream settle path, which runs outside
+  // React's render cycle and must not read a stale closure.
+  const runStartedAtRef = useRef<number | null>(null);
   const viewedChatIdRef = useRef<string | undefined>(chatId);
   viewedChatIdRef.current = chatId;
+  runStartedAtRef.current = runStartedAt;
   // The in-flight stream's abort handle, and the chat that owns it, so leaving
   // that chat can stop the reader from receiving a turn it no longer shows.
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -220,6 +231,8 @@ export function useWorkspaceChat({
     const streamBelongsToOpenedChat =
       Boolean(streamAbortRef.current) && streamOwnerChatIdRef.current === chatId;
     if (!streamBelongsToOpenedChat) {
+      setRunStartedAt(null);
+      setRunDurationSec(null);
       stopRequestedRef.current = false;
       setStopLedgerCutoffId(0);
       setComposerAttachments([]);
@@ -383,6 +396,33 @@ export function useWorkspaceChat({
     data: hasChatLedgerRows ? ledger.rows : ledgerQuery.data,
   };
   const agentIsWorking = isStreaming || Boolean(runStatus.data?.active);
+  // Stamp the watched run's start on the false->true transition (this
+  // browser's send, or the poll first seeing work started elsewhere) and
+  // freeze its duration when the run settles. Queued and paused time
+  // counts: the label is the wall-clock span from when the run began to
+  // when it settled. A streamed turn also freezes in finalizeStream below,
+  // before its live rows clear; this effect is the backstop for work this
+  // browser did not stream.
+  const previouslyWorkingRef = useRef(false);
+  useEffect(() => {
+    const wasWorking = previouslyWorkingRef.current;
+    previouslyWorkingRef.current = agentIsWorking;
+    if (!wasWorking && agentIsWorking) {
+      if (runStartedAt === null || runDurationSec !== null) {
+        setRunStartedAt(Date.now());
+        setRunDurationSec(null);
+      }
+      return;
+    }
+    if (
+      wasWorking &&
+      !agentIsWorking &&
+      runStartedAt !== null &&
+      runDurationSec === null
+    ) {
+      setRunDurationSec((Date.now() - runStartedAt) / 1000);
+    }
+  }, [agentIsWorking, runStartedAt, runDurationSec]);
   const canStopRun =
     serverAcceptedTurn ||
     canStopChatWork({
@@ -496,6 +536,14 @@ export function useWorkspaceChat({
     // The status poll now runs every few seconds, so the run is checked once
     // here as the stream closes - otherwise the composer would keep offering
     // Stop (and hide the reply's follow-up chips) until the next poll.
+    // Freeze the watched run's duration as the stream closes, while the
+    // start stamp is still on record and the live rows are still on screen.
+    setRunDurationSec(current =>
+      current ??
+      (runStartedAtRef.current !== null
+        ? (Date.now() - runStartedAtRef.current) / 1000
+        : null)
+    );
     void runStatus.refetch();
     setIsStreaming(false);
     setServerAcceptedTurn(false);
@@ -548,6 +596,8 @@ export function useWorkspaceChat({
     setBaselineMessageId(
       toPersist.length ? Math.max(...toPersist.map(message => message.id)) : 0
     );
+    setRunStartedAt(Date.now());
+    setRunDurationSec(null);
     setPendingUserMessage({ chatId: targetChatId, content });
     setStreamError(null);
     setLiveEvents([]);
@@ -979,6 +1029,8 @@ export function useWorkspaceChat({
     composerBusy,
     canStopRun,
     pendingUserContent,
+    runStartedAt,
+    runDurationSec,
     streamError,
     baselineMessageId,
     liveEvents,

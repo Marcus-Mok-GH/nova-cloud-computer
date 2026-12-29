@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolActivity } from "@/lib/chatMessages";
 import { LiveActivityCard, ToolRunGroup } from "./toolActivityLine";
 
@@ -91,20 +91,90 @@ describe("tool expanders default to open", () => {
     expect(container!.textContent).toContain("Show fewer");
   });
 
-  it("LiveActivityCard keeps its history folded until asked, then expands", async () => {
+  it("LiveActivityCard shows one step at a time, with history behind its toggle", async () => {
     const activities = [1, 2, 3, 4, 5].map(index =>
       read(`t-${index}`, index === 5 ? "running" : "completed")
     );
     mount(<LiveActivityCard activities={activities} working={true} />);
+    // Only the running step is on stage; earlier steps are folded away.
+    expect(container!.textContent).toContain("Read File t-5.txt");
     expect(container!.textContent).not.toContain("Read File t-1.txt");
-    expect(container!.textContent).toContain("+ 2 earlier steps");
+    expect(container!.textContent).toContain("4 files read");
 
-    const expand = buttonWith("+ 2 earlier steps");
+    const toggle = container!.querySelector<HTMLButtonElement>(
+      '[data-testid="tool-history-toggle"] button'
+    )!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     await act(async () => {
-      expand!.click();
+      toggle.click();
     });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(container!.textContent).toContain("Read File t-1.txt");
-    expect(container!.textContent).toContain("Show fewer");
+    expect(container!.textContent).toContain("Read File t-4.txt");
+  });
+
+  it("reads Worked for … when finished and shows the run tally when expanded", async () => {
+    const activities = [1, 2, 3].map(index => read(`t-${index}`, "completed"));
+    mount(
+      <LiveActivityCard activities={activities} working={false} durationSec={125} />
+    );
+    expect(container!.textContent).toContain("Worked for 2 mins and 5 secs");
+    // The final call stays on stage; the earlier two sit in history.
+    expect(container!.textContent).toContain("Read File t-3.txt");
+    expect(container!.textContent).not.toContain("Read File t-1.txt");
+
+    const toggle = container!.querySelector<HTMLButtonElement>(
+      '[data-testid="tool-history-toggle"] button'
+    )!;
+    await act(async () => {
+      toggle.click();
+    });
+    // Expanded, the toggle shows the usual per-tool tally for the whole
+    // run (all three calls) above the history rows.
+    expect(container!.textContent).toContain("3 files read");
+    expect(container!.textContent).toContain("Read File t-1.txt");
+  });
+
+  it("swipes the previous call up and away when the next one arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      mount(
+        <LiveActivityCard
+          activities={[read("t-1", "running")]}
+          working={true}
+        />
+      );
+      expect(container!.textContent).toContain("Read File t-1.txt");
+      expect(
+        container!.querySelector('[data-testid="single-tool-leaving"]')
+      ).toBeNull();
+
+      // The next call arrives: t-1 settles and swipes up out of the stage
+      // while t-2 rises into its place.
+      act(() => {
+        root?.render(
+          <LiveActivityCard
+            activities={[read("t-1", "completed"), read("t-2", "running")]}
+            working={true}
+          />
+        );
+      });
+      const leaving = container!.querySelector(
+        '[data-testid="single-tool-leaving"]'
+      );
+      expect(leaving).not.toBeNull();
+      expect(leaving!.textContent).toContain("Read File t-1.txt");
+      expect(container!.textContent).toContain("Read File t-2.txt");
+
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(
+        container!.querySelector('[data-testid="single-tool-leaving"]')
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

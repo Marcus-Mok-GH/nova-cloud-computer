@@ -1686,6 +1686,260 @@ function StepsDetail({ activities }: { activities: ToolActivity[] }) {
 }
 
 /**
+ * "Worked for 1 min and 5 secs" / "Worked for 23 secs" / "Worked for 2 mins".
+ * The finished-run label for the history toggle: whole minutes first, then
+ * any remaining seconds, with the usual singular/plural wording.
+ */
+export function formatWorkedFor(totalSec: number): string {
+  const sec = Math.max(0, Math.round(totalSec));
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  if (mins === 0) return `Worked for ${rem} sec${rem === 1 ? "" : "s"}`;
+  if (rem === 0) return `Worked for ${mins} min${mins === 1 ? "" : "s"}`;
+  return `Worked for ${mins} min${mins === 1 ? "" : "s"} and ${rem} sec${rem === 1 ? "" : "s"}`;
+}
+
+/**
+ * The static history bar above the one-at-a-time tool stage.
+ *
+ * It never animates or moves: its label simply updates as calls settle
+ * ("2 files read · 1 command run · 1 failed") and, once the run finishes,
+ * reads "Worked for N mins and N secs". Expanding it reveals that same
+ * tally above the previous calls as Nova rows, each with its own
+ * expandable detail. It starts collapsed, appears only after the first
+ * call has settled, and while open newly settled calls stack into the
+ * list without animation (the current call keeps its place in the stage
+ * below). Grouping first keeps an Editor delegation and the steps it made
+ * together, exactly as the rest of the transcript renders them.
+ */
+export function ToolHistoryToggle({
+  previous,
+  tallyFrom,
+  done = false,
+  durationSec,
+}: {
+  /** Previous, settled calls only (the current call excluded). */
+  previous: ToolActivity[];
+  /**
+   * What the tally counts. Defaults to `previous` (settled calls so far);
+   * a finished run passes every call, so its expanded tally covers the
+   * whole run even though the final call stays in the stage below.
+   */
+  tallyFrom?: ToolActivity[];
+  /** True once the run has finished. */
+  done?: boolean;
+  /** Wall-clock seconds the run took, frozen when it finished. */
+  durationSec?: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const summary = summarizeActivities(tallyFrom ?? previous);
+  const failed = summary.failed;
+  const tally = [
+    summary.categories,
+    failed > 0 ? `${failed} failed` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const label =
+    done && durationSec !== undefined ? formatWorkedFor(durationSec) : tally;
+
+  // Keep the newest history row in view while expanded.
+  useEffect(() => {
+    if (!open) return;
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [open, previous.length]);
+
+  if (previous.length === 0) return null;
+
+  const groups = groupActivities(previous);
+
+  return (
+    <div data-testid="tool-history-toggle" className="flex flex-col">
+      <button
+        type="button"
+        onClick={() => setOpen(previousOpen => !previousOpen)}
+        aria-expanded={open}
+        className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1 py-1.5 text-start transition hover:bg-foreground/[0.03] dark:hover:bg-white/[0.04]"
+      >
+        {failed > 0 ? (
+          <TriangleAlert className="size-4 shrink-0 text-red-600 dark:text-red-400" />
+        ) : (
+          <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        )}
+        <span
+          data-testid="tool-history-toggle-label"
+          className="min-w-0 truncate text-[13px] font-medium leading-5 text-muted-foreground"
+        >
+          {label}
+        </span>
+        <ChevronDown
+          className={`ms-auto size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+      {open && (
+        <div data-testid="tool-history-detail" className="tool-panel-anim">
+          <div className="tool-panel-anim-body">
+            {done && tally ? (
+              <p
+                data-testid="tool-history-tally"
+                className="px-1 pb-1 text-[11px] leading-4 text-muted-foreground"
+              >
+                {tally}
+              </p>
+            ) : null}
+            <div
+              ref={scrollRef}
+              data-testid="tool-history-list"
+              className="mt-1 max-h-52 overflow-y-auto border-s border-foreground/[0.08] ps-3 dark:border-white/[0.08]"
+            >
+              <div className="flex flex-col gap-1.5 py-1">
+                <GroupedRows groups={groups} />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * One tool call at a time, with a swipe-up handoff.
+ *
+ * The slot shows exactly the current display unit - Nova's own row or panel
+ * for the newest call, with an Editor's own steps gathered inside it - so
+ * the transcript reads as one live step instead of a growing log. When the
+ * next call arrives, the previous unit swipes up and away while the new one
+ * rises into its place; when the run finishes, the last call stays in the
+ * slot and settles in place. A panel that needs room (a sub-agent's live
+ * log, a generated image) grows the slot rather than clipping, and the
+ * exiting copy is clipped by the slot's overflow so the handoff reads as a
+ * single vertical pass.
+ *
+ * Implemented with CSS keyframes (the app carries no animation library):
+ * the outgoing unit is kept mounted for the length of its exit while the
+ * incoming one rises in underneath it. Under reduced motion the handoff
+ * is instant.
+ */
+export function SingleToolStage({
+  activities,
+  working,
+}: {
+  activities: ToolActivity[];
+  /** True while the agent run is in flight. */
+  working: boolean;
+}) {
+  const groups = groupActivities(activities);
+  const current = groups[groups.length - 1];
+  const summary = summarizeActivities(activities);
+  const failed = summary.failed;
+  const finished = !working && summary.running === 0;
+  const [leaving, setLeaving] = useState<ActivityGroup | null>(null);
+  const leavingTimerRef = useRef<number | undefined>(undefined);
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+
+  // When the current unit changes, keep the previous one mounted briefly
+  // so it can swipe up out of the slot while the new unit rises in. Keyed
+  // on the unit id alone (group objects are rebuilt every render): the
+  // effect runs only on a real handoff, so streaming re-renders of the
+  // running call never disturb the exit timer. The outgoing copy is read
+  // from the current groups, so it shows the call as settled, tick and
+  // all. A finished run never animates: its last call settles in place.
+  const currentId = current?.activity.id;
+  const previousCurrentIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const previousId = previousCurrentIdRef.current;
+    previousCurrentIdRef.current = currentId;
+    if (finished) {
+      setLeaving(null);
+      return;
+    }
+    if (previousId === undefined || previousId === currentId) return;
+    const previousGroup = groupsRef.current[groupsRef.current.length - 2];
+    if (!previousGroup) return;
+    setLeaving(previousGroup);
+    window.clearTimeout(leavingTimerRef.current);
+    leavingTimerRef.current = window.setTimeout(() => setLeaving(null), 360);
+  }, [currentId, finished]);
+  useEffect(
+    () => () => window.clearTimeout(leavingTimerRef.current),
+    []
+  );
+
+  const stageLabel = working
+    ? "Working now"
+    : failed > 0
+      ? "Finished with problems"
+      : "Finished";
+
+  return (
+    <div data-testid="single-tool-stage" className="flex w-full min-w-0 flex-col gap-1.5">
+      <div className="flex min-w-0 items-center gap-2 px-1">
+        {working ? (
+          <WorkingAnimation size={24} />
+        ) : failed > 0 ? (
+          <TriangleAlert className="size-4 shrink-0 text-red-600 dark:text-red-400" />
+        ) : (
+          <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        )}
+        <p
+          data-testid="single-tool-stage-label"
+          className={`min-w-0 truncate text-[13px] font-medium leading-5 ${
+            working ? "text-foreground" : "text-muted-foreground"
+          }`}
+        >
+          {stageLabel}
+        </p>
+        <p className="ms-auto shrink-0 text-[11px] font-medium text-muted-foreground">
+          {pluralize(activities.length, "step")}
+          {failed > 0 ? ` · ${failed} failed` : ""}
+        </p>
+      </div>
+      <div className="relative w-full min-w-0 overflow-hidden">
+        {leaving ? (
+          <div
+            key={`leaving-${leaving.activity.id}`}
+            data-testid="single-tool-leaving"
+            aria-hidden="true"
+            className="tool-stage-leaving pointer-events-none absolute inset-x-0 top-0"
+          >
+            <ActivityRow
+              activity={leaving.activity}
+              editorSteps={
+                isEditorActivity(leaving.activity)
+                  ? leaving.editorSteps
+                  : undefined
+              }
+            />
+          </div>
+        ) : null}
+        <div
+          key={current ? `current-${current.activity.id}` : "current-empty"}
+          data-testid="single-tool-current"
+          className={current ? "tool-stage-enter" : undefined}
+        >
+          {current ? (
+            <ActivityRow
+              activity={current.activity}
+              editorSteps={
+                isEditorActivity(current.activity) ? current.editorSteps : undefined
+              }
+            />
+          ) : (
+            <p className="px-1 py-1.5 text-[13px] font-medium leading-5 text-muted-foreground">
+              Working now
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
  * One collapsible group for a stretch of tool calls in the persisted
  * transcript. Instead of one full-width chip row per tool, consecutive tool
  * runs fold into a single quiet headline, open by default so the work is
@@ -1698,9 +1952,12 @@ function StepsDetail({ activities }: { activities: ToolActivity[] }) {
 export function ToolRunGroup({
   activities,
   ownerBadge,
+  durationSec,
 }: {
   activities: ToolActivity[];
   ownerBadge?: React.ReactNode;
+  /** Wall-clock seconds the finished run took; shown as "Worked for …". */
+  durationSec?: number;
 }) {
   const [open, setOpen] = useState(true);
   const summary = summarizeActivities(activities);
@@ -1712,6 +1969,10 @@ export function ToolRunGroup({
     : summary.failed > 0
       ? "text-red-600 dark:text-red-400"
       : "text-emerald-600 dark:text-emerald-400";
+  const headline =
+    !running && durationSec !== undefined
+      ? formatWorkedFor(durationSec)
+      : summary.headline;
   return (
     <div data-testid="tool-run-group" className="flex w-full min-w-0 flex-col">
       <button
@@ -1732,7 +1993,7 @@ export function ToolRunGroup({
             summary.running > 0 ? "text-foreground" : "text-muted-foreground"
           }`}
         >
-          {summary.headline}
+          {headline}
         </span>
         <ChevronDown
           className={`ms-auto size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ${open ? "rotate-180" : ""}`}
@@ -1751,94 +2012,43 @@ export function ToolRunGroup({
   );
 }
 
-const LIVE_RECENT_STEPS = 3;
-
 /**
- * The single card that holds every step of a live agent run. Instead of a
- * new full-width row per tool call - which made working sessions read like a
- * log dump - all live tool activity collects into one compact card: the
- * current step spins at the bottom, the last few finished steps sit above
- * it as quiet one-liners, and longer histories fold behind a
- * "+N earlier steps" toggle. Panel specialists (editor / research / thinking)
- * keep their own expandable detail inside the card. The header names the
- * outcome while it happens - the current step, or how the run ended.
+ * The live view of a tool run: the history toggle above the single
+ * one-at-a-time stage. Kept under its long-standing name because the
+ * workspace renders every live run through it.
  */
 export function LiveActivityCard({
   activities,
   working,
+  durationSec,
 }: {
   activities: ToolActivity[];
   working: boolean;
+  /** Wall-clock seconds the finished run took; labels the settled stage. */
+  durationSec?: number;
 }) {
-  const [showAll, setShowAll] = useState(false);
-  // Group first so the recent-steps slice never cuts an Editor delegation
-  // away from the tool calls it made.
+  // History is every display unit before the current one: grouping first
+  // keeps an Editor delegation (and the steps it made) in the stage while
+  // it runs, instead of also listing those steps in the toggle above it.
   const groups = groupActivities(activities);
-  const hiddenCount = Math.max(0, groups.length - LIVE_RECENT_STEPS);
-  const visible =
-    showAll || hiddenCount === 0 ? groups : groups.slice(-LIVE_RECENT_STEPS);
-  const summary = summarizeActivities(activities);
-  const failed = summary.failed;
-  const label = working
-    ? "Working now"
-    : failed > 0
-      ? "Finished with problems"
-      : "Finished";
+  const previous = groups
+    .slice(0, -1)
+    .flatMap(group => [group.activity, ...group.editorSteps])
+    .filter(activity => activity.state !== "running");
+  const done =
+    !working && !activities.some(activity => activity.state === "running");
   return (
     <div
       data-testid="live-activity-card"
-      className="flex w-full min-w-0 flex-col gap-2"
+      className="flex w-full min-w-0 flex-col gap-1.5"
     >
-      <div className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-1.5">
-        {working ? (
-          <WorkingAnimation size={24} />
-        ) : failed > 0 ? (
-          <TriangleAlert className="size-4 shrink-0 text-red-600 dark:text-red-400" />
-        ) : (
-          <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-        )}
-        <p
-          className={`min-w-0 truncate text-[13px] font-medium leading-5 ${
-            working ? "text-foreground" : "text-muted-foreground"
-          }`}
-        >
-          {label}
-        </p>
-        <p className="ms-auto shrink-0 text-[11px] font-medium text-muted-foreground">
-          {pluralize(activities.length, "step")}
-          {failed > 0 ? ` · ${failed} failed` : ""}
-        </p>
-      </div>
-      {working && summary.current ? (
-        <p className="min-w-0 truncate px-1 text-[13px] font-medium leading-5 text-foreground">
-          Now: {toolLineText(summary.current)}
-        </p>
-      ) : null}
-      {hiddenCount > 0 && !showAll && (
-        <button
-          type="button"
-          onClick={() => setShowAll(true)}
-          className="w-fit px-1 text-[11px] font-semibold text-muted-foreground transition hover:text-foreground"
-        >
-          + {pluralize(hiddenCount, "earlier step")}
-        </button>
-      )}
-      <div className="tool-panel-anim">
-        <div className="tool-panel-anim-body">
-          <div className="flex min-w-0 flex-col gap-2 px-1">
-            <GroupedRows groups={visible} />
-          </div>
-        </div>
-      </div>
-      {showAll && hiddenCount > 0 ? (
-        <button
-          type="button"
-          onClick={() => setShowAll(false)}
-          className="w-fit px-1 text-[11px] font-semibold text-muted-foreground transition hover:text-foreground"
-        >
-          Show fewer
-        </button>
-      ) : null}
+      <ToolHistoryToggle
+        previous={previous}
+        tallyFrom={done ? activities : undefined}
+        done={done}
+        durationSec={durationSec}
+      />
+      <SingleToolStage activities={activities} working={working} />
     </div>
   );
 }

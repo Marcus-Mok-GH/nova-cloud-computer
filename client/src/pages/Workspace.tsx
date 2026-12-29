@@ -112,6 +112,55 @@ function DisposableAccountNotice() {
   );
 }
 
+/** Coerces a ledger timestamp (tRPC sends ISO strings) to epoch ms, or null. */
+function toEpochMs(value: unknown): number | null {
+  if (value instanceof Date) {
+    const time = value.getTime();
+    return Number.isNaN(time) ? null : time;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const time = new Date(value).getTime();
+    return Number.isNaN(time) ? null : time;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  return null;
+}
+
+/**
+ * How long one finished tool run took, in seconds, for its "Worked for …"
+ * label. The hook freezes the duration of the run it watched end-to-end,
+ * matched here by its start stamp; a run only ever seen in the ledger (a
+ * reload, or work started elsewhere) is dated from the rows themselves:
+ * the turn's user message to the run's last tool row, or first-to-last
+ * call when the user row carries no timestamp. Undefined when neither
+ * source can date the run, so the group keeps its outcome headline.
+ */
+function rowDurationSec(
+  row: Extract<TurnRenderItem, { kind: "toolRun" }>,
+  turnStartedAtMs: number | null,
+  runStartedAt: number | null,
+  runDurationSec: number | null
+): number | undefined {
+  if (row.live) return runDurationSec ?? undefined;
+  const toolTimes = row.activities
+    .map(activity => toEpochMs(activity.createdAt))
+    .filter((value): value is number => value !== null);
+  if (toolTimes.length === 0) return undefined;
+  const firstToolAt = Math.min(...toolTimes);
+  const lastToolAt = Math.max(...toolTimes);
+  if (
+    runDurationSec !== null &&
+    runStartedAt !== null &&
+    firstToolAt >= runStartedAt
+  )
+    return runDurationSec;
+  const startAt =
+    turnStartedAtMs !== null && turnStartedAtMs <= firstToolAt
+      ? turnStartedAtMs
+      : firstToolAt;
+  return lastToolAt > startAt ? (lastToolAt - startAt) / 1000 : undefined;
+}
+
 /**
  * The Nova workspace screen: the Overview home page (headline + connectors)
  * when no conversation is open, and the thread view with its composer once a
@@ -150,6 +199,8 @@ export default function Workspace() {
     composerBusy,
     canStopRun,
     pendingUserContent,
+    runStartedAt,
+    runDurationSec,
     streamError,
     baselineMessageId,
     liveEvents,
@@ -710,7 +761,22 @@ export default function Workspace() {
                     </div>
                   ) : (
                     rows.map((row, index) => {
-                      if (row.kind === "toolRun")
+                      if (row.kind === "toolRun") {
+                        // The turn's start (its user row's timestamp) dates
+                        // a ledger-only run for its "Worked for …" label.
+                        let turnStartedAtMs: number | null = null;
+                        for (let back = index - 1; back >= 0; back -= 1) {
+                          if (rows[back].kind === "user") {
+                            turnStartedAtMs = toEpochMs(rows[back].createdAt);
+                            break;
+                          }
+                        }
+                        const durationSec = rowDurationSec(
+                          row,
+                          turnStartedAtMs,
+                          runStartedAt,
+                          runDurationSec
+                        );
                         return row.live ? (
                           <div
                             key={row.key}
@@ -725,6 +791,7 @@ export default function Workspace() {
                               <LiveActivityCard
                                 activities={row.activities}
                                 working={agentIsWorking}
+                                durationSec={durationSec}
                               />
                             </div>
                           </div>
@@ -734,10 +801,14 @@ export default function Workspace() {
                             className="chat-in flex w-full shrink-0"
                           >
                             <div className="ml-auto w-full min-w-0 max-w-[68ch]">
-                              <ToolRunGroup activities={row.activities} />
+                              <ToolRunGroup
+                                activities={row.activities}
+                                durationSec={durationSec}
+                              />
                             </div>
                           </div>
                         );
+                      }
                       if (row.kind === "user") {
                         // The automatic-continuation turn the server
                         // persists when a segment ran out of time: the

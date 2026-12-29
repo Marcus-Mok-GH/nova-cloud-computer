@@ -71,6 +71,29 @@ export const en = {
   "layout.plan.manage": "Manage your plan",
   "layout.language.menuLabel": "Language",
 
+  // First-run onboarding replay (Profile card)
+  "onboarding.replayTitle": "Getting started",
+  "onboarding.replayBody":
+    "Revisit the short tour that set up your workspace: what Nova can do, and the first job you gave it.",
+  "onboarding.replayAction": "Replay the tour",
+  "onboarding.replayCaptured": "First job: {{job}}",
+
+  // Getting-started checklist (workspace prompt screen)
+  "onboarding.checklistTitle": "Getting started with Nova",
+  "onboarding.checklistProgress": "{{done}} of {{total}} done",
+  "onboarding.checklistDismiss": "Dismiss getting started",
+  "onboarding.checklistAccount": "Account created",
+  "onboarding.checklistFirstMessage": "Send your first message to Nova",
+  "onboarding.checklistFirstMessageHint": "Start with the job you described, or tap a suggestion below.",
+  "onboarding.checklistUploadFile": "Add a file to your workspace",
+  "onboarding.checklistUploadFileHint": "Attach a document, spreadsheet, or image to a chat.",
+  "onboarding.checklistAutomation": "Create a scheduled automation",
+  "onboarding.checklistAutomationHint": "A daily recap or weekly digest that runs on its own.",
+  "onboarding.checklistConnect": "Connect an app or service",
+  "onboarding.checklistConnectHint": "GitHub, Gmail, Telegram, and more in Settings.",
+  "onboarding.checklistAllDone": "You're all set — everything below is yours to explore.",
+  "onboarding.yourJob": "Start with your first job",
+
   // Developer status menu (plan-menu Dev row + admin database card)
   "layout.dev.aria": "Developer status menu",
   "layout.dev.menuLabel": "Dev",

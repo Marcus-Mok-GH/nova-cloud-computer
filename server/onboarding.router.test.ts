@@ -16,6 +16,9 @@ type OnboardingAnswers = {
   country: string | null;
   countryPromptedAt: Date | null;
   completedAt: Date | null;
+  flowCompletedAt: Date | null;
+  firstJob: string | null;
+  firstJobContext: string | null;
 };
 
 const getUserOnboarding = vi.fn(
@@ -23,12 +26,14 @@ const getUserOnboarding = vi.fn(
 );
 const saveUserOnboarding = vi.fn(async () => undefined);
 const saveUserCountryPrompt = vi.fn(async () => undefined);
+const saveUserOnboardingFlow = vi.fn(async () => undefined);
 const setPreferredLanguageForUser = vi.fn(async () => undefined);
 
 vi.mock("./db", () => ({
   getUserOnboarding,
   saveUserOnboarding,
   saveUserCountryPrompt,
+  saveUserOnboardingFlow,
   setPreferredLanguageForUser,
 }));
 
@@ -62,6 +67,10 @@ function userRow(id: number): User {
     onboardingCountry: null,
     onboardingCountryPromptedAt: null,
     preferredLanguage: null,
+    onboardingFlowCompletedAt: null,
+    onboardingFirstJob: null,
+    onboardingFirstJobContext: null,
+    signupIp: null,
   };
 }
 
@@ -74,6 +83,9 @@ function legacyAnswers(): OnboardingAnswers {
     country: null,
     countryPromptedAt: null,
     completedAt: new Date(),
+    flowCompletedAt: null,
+    firstJob: null,
+    firstJobContext: null,
   };
 }
 
@@ -132,6 +144,9 @@ describe("auth.onboarding country + needsCountry", () => {
       country: "FR",
       countryPromptedAt: new Date(),
       completedAt: new Date(),
+      flowCompletedAt: new Date(),
+      firstJob: "Draft a launch plan",
+      firstJobContext: "For freelancers",
     });
     const caller = appRouter.createCaller(contextFor(userRow(1)));
     const result = await caller.auth.onboarding();
@@ -142,6 +157,9 @@ describe("auth.onboarding country + needsCountry", () => {
       experience: "some",
       country: "FR",
       needsCountry: false,
+      flowCompleted: true,
+      firstJob: "Draft a launch plan",
+      firstJobContext: "For freelancers",
     });
   });
 
@@ -188,6 +206,46 @@ describe("auth.onboarding country + needsCountry", () => {
     expect(result.completed).toBe(false);
     expect(result.country).toBeNull();
     expect(result.needsCountry).toBe(false);
+    expect(result.flowCompleted).toBe(false);
+    expect(result.firstJob).toBeNull();
+    expect(result.firstJobContext).toBeNull();
+  });
+});
+
+describe("auth.saveOnboardingFlow", () => {
+  beforeEach(() => {
+    saveUserOnboardingFlow.mockClear();
+  });
+
+  it("stores the captured job and background, trimmed", async () => {
+    const caller = appRouter.createCaller(contextFor(userRow(1)));
+    const result = await caller.auth.saveOnboardingFlow({
+      firstJob: "  Draft a launch plan  ",
+      firstJobContext: "  For freelancers ",
+    });
+    expect(result).toEqual({ success: true });
+    expect(saveUserOnboardingFlow).toHaveBeenCalledWith(1, {
+      firstJob: "Draft a launch plan",
+      firstJobContext: "For freelancers",
+    });
+  });
+
+  it("stores nulls when the flow ended without answers", async () => {
+    const caller = appRouter.createCaller(contextFor(userRow(1)));
+    await caller.auth.saveOnboardingFlow({});
+    expect(saveUserOnboardingFlow).toHaveBeenCalledWith(1, {
+      firstJob: null,
+      firstJobContext: null,
+    });
+  });
+
+  it("treats whitespace-only answers as no answer", async () => {
+    const caller = appRouter.createCaller(contextFor(userRow(1)));
+    await caller.auth.saveOnboardingFlow({ firstJob: "   ", firstJobContext: "" });
+    expect(saveUserOnboardingFlow).toHaveBeenCalledWith(1, {
+      firstJob: null,
+      firstJobContext: null,
+    });
   });
 });
 

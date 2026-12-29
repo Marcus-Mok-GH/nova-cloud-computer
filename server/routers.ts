@@ -17,6 +17,7 @@ import {
   setUsernameForUser,
   getUserOnboarding,
   saveUserOnboarding,
+  saveUserOnboardingFlow,
   saveUserCountryPrompt,
   setPreferredLanguageForUser,
   deleteCustomModelForUser,
@@ -285,7 +286,9 @@ export const appRouter = router({
     banStatus: publicProcedure.query(opts => ({ banned: opts.ctx.banned, disposableRejected: Boolean(opts.ctx.disposableRejected) })),
     /** The starter-question answers for the signed-in user, plus whether they
      * have finished onboarding. The client shows the onboarding modal only
-     * while `completed` is false. */
+     * while `completed` is false. `flowCompleted` / `firstJob` cover the
+     * first-run flow (OnboardingFlow): whether it reached an ending on any
+     * device, and the job it captured for a Profile replay. */
     onboarding: protectedProcedure.query(async ({ ctx }) => {
       const saved = await getUserOnboarding(ctx.user.id);
       // Legacy accounts finished onboarding before the country question
@@ -299,6 +302,9 @@ export const appRouter = router({
         experience: saved?.experience ?? null,
         country: saved?.country ?? null,
         needsCountry,
+        flowCompleted: Boolean(saved?.flowCompletedAt),
+        firstJob: saved?.firstJob ?? null,
+        firstJobContext: saved?.firstJobContext ?? null,
       };
     }),
     /** Records the starter-question answers. `completed` is false when the user
@@ -336,6 +342,22 @@ export const appRouter = router({
       }))
       .mutation(async ({ ctx, input }) => {
         await saveUserCountryPrompt(ctx.user.id, input.country ? input.country.toUpperCase() : null);
+        return { success: true } as const;
+      }),
+    /** Records how the first-run flow ended: stamps the flow complete for the
+     * account (so a new device does not offer it again) and keeps the first
+     * job it captured. Blank answers store as null and never wipe an earlier
+     * capture - see saveUserOnboardingFlow. */
+    saveOnboardingFlow: protectedProcedure
+      .input(z.object({
+        firstJob: z.string().trim().max(4000).nullable().optional(),
+        firstJobContext: z.string().trim().max(4000).nullable().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        await saveUserOnboardingFlow(ctx.user.id, {
+          firstJob: input.firstJob?.trim() ? input.firstJob.trim() : null,
+          firstJobContext: input.firstJobContext?.trim() ? input.firstJobContext.trim() : null,
+        });
         return { success: true } as const;
       }),
     /** Records the interface language the user picked in Settings, so the

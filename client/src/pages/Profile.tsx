@@ -1,18 +1,28 @@
+import React from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
-import { AtSign, Copy, Eye, EyeOff, KeyRound, Loader2, Mail, Pencil, ShieldCheck, UserRound } from "lucide-react";
+import { AtSign, Copy, Eye, EyeOff, KeyRound, Loader2, Mail, Pencil, RotateCcw, ShieldCheck, Sparkles, UserRound } from "lucide-react";
 import { useState } from "react";
 import { UsernamePrompt } from "@/components/UsernamePrompt";
+import { OnboardingFlow } from "@/components/OnboardingFlow";
+import { useTranslation } from "@/contexts/LanguageContext";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import { useLocation } from "wouter";
 
 export default function Profile() {
   const { user } = useAuth({ redirectOnUnauthenticated: true });
+  const { t } = useTranslation();
+  const [, setLocation] = useLocation();
   const [showPassword, setShowPassword] = useState(false);
   const [usernamePromptOpen, setUsernamePromptOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const email = user?.email ?? "Not available";
   const utils = trpc.useUtils();
+  // The answers the first-run flow captured, so a replay offers them back
+  // instead of starting blank. Same query DashboardLayout gates the flow on.
+  const onboarding = trpc.auth.onboarding.useQuery(undefined, { enabled: Boolean(user), retry: false });
   const changeUsername = trpc.auth.setUsername.useMutation({
     onSuccess: updated => {
       utils.auth.me.setData(undefined, updated);
@@ -29,6 +39,22 @@ export default function Profile() {
     } catch {
       toast.error("Could not copy your email.");
     }
+  };
+
+  // A replayed flow hands its job to the workspace exactly like the first
+  // run: a conversation titled with the job, the draft seeded in the composer.
+  const handleOnboardingFinish = ({
+    content,
+    chatId,
+  }: {
+    content: string;
+    chatId?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (chatId) params.set("chatId", chatId);
+    params.set("draft", content);
+    setOnboardingOpen(false);
+    setLocation(`/app?${params.toString()}`);
   };
 
   return (
@@ -99,8 +125,31 @@ export default function Profile() {
             </div>
           </div>
         </section>
+
+        <section className="rounded-2xl border border-border bg-card p-5 shadow-[0_1px_2px_rgba(10,10,10,0.03)] dark:border-white/10 dark:bg-card sm:p-7">
+          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-primary">Onboarding</p>
+          <h2 className="mt-1 text-xl font-bold tracking-tight text-foreground dark:text-foreground">{t("onboarding.replayTitle")}</h2>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">{t("onboarding.replayBody")}</p>
+          {onboarding.data?.firstJob && (
+            <p className="mt-3 flex items-start gap-2 text-sm text-foreground">
+              <Sparkles size={16} className="mt-0.5 shrink-0 text-primary" />
+              <span className="min-w-0 break-words">{t("onboarding.replayCaptured", { job: onboarding.data.firstJob })}</span>
+            </p>
+          )}
+          <Button variant="outline" size="sm" className="mt-4 gap-2" onClick={() => setOnboardingOpen(true)} disabled={onboarding.isLoading}>
+            <RotateCcw size={15} /> {t("onboarding.replayAction")}
+          </Button>
+        </section>
       </div>
       {usernamePromptOpen && user && <UsernamePrompt user={user} onClose={() => setUsernamePromptOpen(false)} />}
+      {onboardingOpen && (
+        <OnboardingFlow
+          onOpenChange={setOnboardingOpen}
+          onFinish={handleOnboardingFinish}
+          initialJob={onboarding.data?.firstJob ?? ""}
+          initialContext={onboarding.data?.firstJobContext ?? ""}
+        />
+      )}
     </DashboardLayout>
   );
 }

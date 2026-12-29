@@ -13,13 +13,26 @@ let mockUser: {
   username: string | null;
   role: "user" | "admin" | "developer";
 } = { id: 1, name: "Test", email: "t@t.com", username: null, role: "user" };
-let mockOnboarding = {
+let mockOnboarding: {
+  completed: boolean;
+  source: string | null;
+  useCase: string | null;
+  experience: string | null;
+  country: string | null;
+  needsCountry: boolean;
+  flowCompleted: boolean;
+  firstJob: string | null;
+  firstJobContext: string | null;
+} = {
   completed: true,
   source: null,
   useCase: null,
   experience: null,
   country: null,
   needsCountry: false,
+  flowCompleted: false,
+  firstJob: null,
+  firstJobContext: null,
 };
 
 vi.mock("@/_core/hooks/useAuth", () => ({
@@ -111,7 +124,7 @@ describe("DashboardLayout first-run flow gating", () => {
 
   it("waits for the username claim instead of stacking the flow on it", async () => {
     mockUser = { id: 1, name: "Test", email: "t@t.com", username: null, role: "user" };
-    mockOnboarding = { completed: true, source: null, useCase: null, experience: null, country: null, needsCountry: false };
+    mockOnboarding = { completed: true, source: null, useCase: null, experience: null, country: null, needsCountry: false, flowCompleted: false, firstJob: null, firstJobContext: null };
     await mount();
     expect(container?.textContent).toContain("username prompt");
     expect(container?.textContent).not.toContain("first-run flow");
@@ -119,7 +132,7 @@ describe("DashboardLayout first-run flow gating", () => {
 
   it("opens the flow once the account has a username", async () => {
     mockUser = { id: 1, name: "Test", email: "t@t.com", username: "test", role: "user" };
-    mockOnboarding = { completed: true, source: null, useCase: null, experience: null, country: null, needsCountry: false };
+    mockOnboarding = { completed: true, source: null, useCase: null, experience: null, country: null, needsCountry: false, flowCompleted: false, firstJob: null, firstJobContext: null };
     await mount();
     expect(container?.textContent).toContain("first-run flow");
     expect(container?.textContent).not.toContain("username prompt");
@@ -128,7 +141,7 @@ describe("DashboardLayout first-run flow gating", () => {
   it("opens the flow when the username prompt was skipped this session", async () => {
     window.sessionStorage.setItem("nova.username.prompt.skipped", "1");
     mockUser = { id: 1, name: "Test", email: "t@t.com", username: null, role: "user" };
-    mockOnboarding = { completed: true, source: null, useCase: null, experience: null, country: null, needsCountry: false };
+    mockOnboarding = { completed: true, source: null, useCase: null, experience: null, country: null, needsCountry: false, flowCompleted: false, firstJob: null, firstJobContext: null };
     await mount();
     expect(container?.textContent).toContain("first-run flow");
     expect(container?.textContent).not.toContain("username prompt");
@@ -136,13 +149,13 @@ describe("DashboardLayout first-run flow gating", () => {
 
   it("never stacks the flow on the profile questionnaire or the country prompt", async () => {
     mockUser = { id: 1, name: "Test", email: "t@t.com", username: "test", role: "user" };
-    mockOnboarding = { completed: false, source: null, useCase: null, experience: null, country: null, needsCountry: false };
+    mockOnboarding = { completed: false, source: null, useCase: null, experience: null, country: null, needsCountry: false, flowCompleted: false, firstJob: null, firstJobContext: null };
     await mount();
     expect(container?.textContent).toContain("onboarding modal");
     expect(container?.textContent).not.toContain("first-run flow");
 
     window.localStorage.clear();
-    mockOnboarding = { completed: true, source: null, useCase: null, experience: null, country: null, needsCountry: true };
+    mockOnboarding = { completed: true, source: null, useCase: null, experience: null, country: null, needsCountry: true, flowCompleted: false, firstJob: null, firstJobContext: null };
     await act(async () => {
       root?.render(
         <DashboardLayout>
@@ -151,6 +164,15 @@ describe("DashboardLayout first-run flow gating", () => {
       );
     });
     expect(container?.textContent).toContain("country prompt");
+    expect(container?.textContent).not.toContain("first-run flow");
+  });
+
+  it("does not re-offer the flow on a new device once the account finished it", async () => {
+    mockUser = { id: 1, name: "Test", email: "t@t.com", username: "test", role: "user" };
+    mockOnboarding = { completed: true, source: null, useCase: null, experience: null, country: null, needsCountry: false, flowCompleted: true, firstJob: "Draft a launch plan", firstJobContext: null };
+    await mount();
+    // No browser seen-flag on this device, but the server stamp wins.
+    expect(window.localStorage.getItem("nova.onboardingFlow.v1")).toBeNull();
     expect(container?.textContent).not.toContain("first-run flow");
   });
 });

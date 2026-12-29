@@ -5,8 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 const mutateAsync = vi.fn();
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    useUtils: () => ({ auth: { onboarding: { invalidate: vi.fn() } } }),
     chats: {
       create: { useMutation: () => ({ isPending: false, mutateAsync }) },
+    },
+    auth: {
+      saveOnboardingFlow: {
+        useMutation: () => ({ isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() }),
+      },
     },
   },
 }));
@@ -38,22 +44,22 @@ const props = { onOpenChange: () => {}, onFinish: () => {} };
 const STEP_ORDER_LENGTH = 3;
 
 describe("OnboardingFlow screens", () => {
-  it("opens on what makes Nova different, with the workspace on show", () => {
+  it("opens on what the user does next, with the workspace on show", () => {
     const html = renderToStaticMarkup(<OnboardingFlow {...props} />).replace(
       new RegExp(String.fromCharCode(160), "g"),
       " "
     );
-    expect(html).toContain("Why Nova");
-    expect(html).toContain("An agent with a computer, not a chat box.");
+    expect(html).toContain("Welcome");
+    expect(html).toContain("Give Nova a job. Watch it work.");
     expect(html).toContain("runs a terminal");
     expect(html).toContain("Give it a job");
     // Each step states its intent.
-    expect(html).toContain("Why it matters:");
-    expect(html).toContain("the next two steps build on this.");
+    expect(html).toContain("Next: name the first thing you want done.");
+    expect(html).toContain("real conversation you can edit before sending.");
     // A real product visual, not a schematic.
     expect(html).toContain('src="/landing/workspace-home.png"');
     // Every step names itself.
-    expect(html).toContain("Why Nova");
+    expect(html).toContain("Welcome");
     // The page control carries one dot per step.
     expect(html.split("rounded-full transition-all duration-300").length - 1).toBe(
       STEP_ORDER_LENGTH
@@ -77,6 +83,7 @@ describe("OnboardingFlow screens", () => {
     expect(html).toContain("Its first job");
     expect(html).toContain("What’s the first thing you want Nova to do?");
     expect(html).toContain("Continue");
+    expect(html).toContain('maxLength="4000"');
     expect(html).toContain("What happens:");
     expect(html).toContain(
       "your answer becomes the first conversation in your workspace"
@@ -95,11 +102,31 @@ describe("OnboardingFlow screens", () => {
     expect(html).toContain("What should Nova know about it?");
     expect(html).toContain("Skip");
     expect(html).toContain("Start the job");
+    expect(html).toContain('maxLength="4000"');
     expect(html).toContain("Nova reads it before it starts");
     expect(html).toContain('src="/landing/workspace-automations.png"');
   });
 
   it("exposes the seen-flag key the layout reads", () => {
     expect(ONBOARDING_FLOW_SEEN_KEY).toBe("nova.onboardingFlow.v1");
+  });
+
+  it("offers the captured job and background back on a replay", () => {
+    const jobHtml = renderToStaticMarkup(
+      <OnboardingFlow
+        {...props}
+        initialStep="job"
+        initialJob="Draft a launch plan for my app"
+      />
+    );
+    expect(jobHtml).toContain("Draft a launch plan for my app");
+    const contextHtml = renderToStaticMarkup(
+      <OnboardingFlow
+        {...props}
+        initialStep="context"
+        initialContext="A daily planner for freelancers"
+      />
+    );
+    expect(contextHtml).toContain("A daily planner for freelancers");
   });
 });

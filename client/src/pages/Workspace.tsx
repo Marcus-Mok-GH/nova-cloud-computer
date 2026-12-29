@@ -1,5 +1,7 @@
 import DashboardLayout from "@/components/DashboardLayout";
 import PromptModelControls from "@/components/PromptModelControls";
+import { GettingStartedChecklist } from "@/components/GettingStartedChecklist";
+import { useTranslation } from "@/contexts/LanguageContext";
 import NovaLogo from "@/components/NovaLogo";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -233,6 +235,13 @@ export default function Workspace() {
     dismissEnvVarRequest,
     fulfillingEnvVarRequest,
   } = useWorkspaceChat({ chatId, utils, computer });
+
+  // Keep these hooks above route-dependent returns: switching between the
+  // overview and a chat must not change the number of hooks in this component.
+  const { t } = useTranslation();
+  const onboardingState = trpc.auth.onboarding.useQuery(undefined, {
+    retry: false,
+  });
 
   // A draft handed over by the first-run onboarding: seed the composer, then
   // clear it from the URL so a refresh does not re-seed it. This is what makes
@@ -1411,6 +1420,16 @@ export default function Workspace() {
     "Research a question and save the answer as a file",
   ]);
 
+  // The job the first-run flow captured, offered back as the primary starter:
+  // the fastest path to value is the user's own words, not a generic chip.
+  // Hidden once any chat exists - by then the user has found their own way in.
+  const capturedFirstJob =
+    computer.data &&
+    !computer.isLoading &&
+    (computer.data.chats?.length ?? 0) === 0
+      ? onboardingState.data?.firstJob?.trim() || undefined
+      : undefined;
+
   return (
     <DashboardLayout>
       <div className="nova-prompt-shell chat-editorial-shell relative flex min-h-full flex-col items-center justify-center px-4 py-12 sm:px-7">
@@ -1426,6 +1445,7 @@ export default function Workspace() {
           onSubmit={startSession}
         >
           <textarea
+            ref={composerRef}
             value={draft}
             onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {
@@ -1483,6 +1503,23 @@ export default function Workspace() {
         {/* Starter suggestions: a blank prompt screen is the main reason
             first-time visitors bounce. A single tap lets them dive straight into
             the agent's "aha" moment instead of staring at an empty box. */}
+        {capturedFirstJob && (
+          <div className="rise-in-delay-2 mt-4 w-full max-w-2xl">
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-primary">
+              {t("onboarding.yourJob")}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(capturedFirstJob);
+                composerRef.current?.focus();
+              }}
+              className="mt-2 w-full border border-primary/50 bg-primary/[0.08] px-4 py-3 text-start text-sm font-semibold text-foreground shadow-[0_8px_24px_rgba(36,40,34,0.06)] transition hover:-translate-y-0.5 hover:border-primary hover:bg-primary/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              {capturedFirstJob}
+            </button>
+          </div>
+        )}
         <div className="rise-in-delay-2 mt-4 flex w-full max-w-2xl flex-wrap gap-2">
           {starterSuggestions.map(suggestion => (
             <button
@@ -1521,6 +1558,13 @@ export default function Workspace() {
             <Settings2 className="size-4.5" />
           </button>
         </div>
+
+        {/* Getting-started checklist: the persistent spine after the first-run
+            flow. Items complete on real workspace events, so the card fills
+            itself in as the user works and disappears when everything is done. */}
+        <GettingStartedChecklist
+          onFocusComposer={() => composerRef.current?.focus()}
+        />
 
         <input
           ref={composerImageInputRef}

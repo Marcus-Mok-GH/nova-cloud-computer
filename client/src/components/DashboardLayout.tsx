@@ -208,10 +208,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     user && !user.username && !usernamePromptSkipped
   );
   // The tour must not stack on any of those dialogs, and must not reappear
-  // once this browser has seen it.
+  // once this browser has seen it - or once the account has finished it on
+  // any device (`flowCompleted` from auth.onboarding), so a second browser
+  // does not run the first-run flow a second time. The browser flag still
+  // covers accounts that predate the server stamp.
   useEffect(() => {
     if (!user || !onboarding.data || flowOpen) return;
     if (onboardingModalOpen || countryPromptOpen || showUsernamePrompt) return;
+    if (onboarding.data.flowCompleted) return;
     let seen = false;
     try {
       seen = window.localStorage.getItem(ONBOARDING_FLOW_SEEN_KEY) === "1";

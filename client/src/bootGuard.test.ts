@@ -40,7 +40,7 @@ function runBootGuard(entries: Record<string, string>): HtmlState {
   const classes = new Set<string>();
   const style: Record<string, string> = {};
   const favicon = {
-    href: "/logo-96.png",
+    href: "/favicon-32.png",
     setAttribute: (name: string, value: string) => {
       if (name === "href") favicon.href = value;
     },
@@ -285,12 +285,14 @@ describe("boot wordmark animation", () => {
 
 describe("boot guard theme application", () => {
   it("applies the matching app icon for each saved theme before React hydrates", () => {
+    // Opaque favicon files only: the transparent logo-96 chrome marks
+    // must never be used as tab icons (pale stems vanish on white tabs).
     const icons: Record<string, string> = {
-      daylight: "/logo-96.png",
-      midnight: "/logo-dark-96.png",
-      leafy: "/logo-leafy-96.png",
-      evergreen: "/logo-evergreen-96.png",
-      moonlight: "/logo-moonlight-96.png",
+      daylight: "/favicon-32.png",
+      midnight: "/favicon-dark-32.png",
+      leafy: "/favicon-leafy-32.png",
+      evergreen: "/favicon-evergreen-32.png",
+      moonlight: "/favicon-moonlight-32.png",
     };
 
     for (const [theme, icon] of Object.entries(icons)) {

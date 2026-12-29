@@ -26,12 +26,17 @@ export const themes: ThemeOption[] = [
 export const DEFAULT_LIGHT_THEME = "daylight";
 export const DEFAULT_DARK_THEME = "midnight";
 
+// Opaque favicon files only (flattened on each theme's page background):
+// browsers composite tab icons onto their own surfaces - often white -
+// so the pale dark-theme stems would vanish if this pointed at the
+// transparent logo-96 chrome marks. Keep in sync with the boot guard's
+// ICONS map in client/index.html.
 const THEME_ICONS: Record<string, string> = {
-  daylight: "/logo-96.png",
-  midnight: "/logo-dark-96.png",
-  leafy: "/logo-leafy-96.png",
-  evergreen: "/logo-evergreen-96.png",
-  moonlight: "/logo-moonlight-96.png",
+  daylight: "/favicon-32.png",
+  midnight: "/favicon-dark-32.png",
+  leafy: "/favicon-leafy-32.png",
+  evergreen: "/favicon-evergreen-32.png",
+  moonlight: "/favicon-moonlight-32.png",
 };
 
 const STORAGE_KEY = "nova.theme";

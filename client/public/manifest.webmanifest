@@ -1,0 +1,25 @@
+{
+  "name": "Nova",
+  "short_name": "Nova",
+  "description": "A private cloud workspace for files, conversations, a terminal, and scheduled tasks. Ask Nova's AI agent to work in it and keep routines running in the cloud.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FCF8F3",
+  "theme_color": "#FCF8F3",
+  "icons": [
+    {
+      "src": "/brand-icon-1024.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

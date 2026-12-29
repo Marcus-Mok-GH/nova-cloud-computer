@@ -6,8 +6,13 @@
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FCF8F3" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17130F" />
     <meta name="description" content="A private cloud workspace for files, conversations, a terminal, and scheduled tasks. Ask Nova's AI agent to work in it and keep routines running in the cloud." />
-    <link id="app-favicon" rel="icon" type="image/png" sizes="96x96" href="/logo-96.png" />
+    <!-- The tab icon must be the opaque favicon file, never the transparent
+         header mark (logo-96): browsers composite favicons onto their own
+         tab surfaces, which are often white, and the pale midnight /
+         evergreen / moonlight stems would vanish on white. -->
+    <link id="app-favicon" rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>Nova - An AI agent that works with your files and tasks</title>
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Nova - An AI agent that works with your files and tasks" />
@@ -26,12 +31,15 @@
         var KEY = "nova_boot_reload";
         var DARK = { midnight: 1, moonlight: 1, evergreen: 1 };
         var LIGHT = { daylight: 1, leafy: 1 };
+        // Opaque favicon files only (flattened on each theme's page
+        // background) - see the app-favicon link above. The transparent
+        // logo-96 files are for in-app chrome and must never be icons.
         var ICONS = {
-          daylight: "/logo-96.png",
-          midnight: "/logo-dark-96.png",
-          leafy: "/logo-leafy-96.png",
-          evergreen: "/logo-evergreen-96.png",
-          moonlight: "/logo-moonlight-96.png"
+          daylight: "/favicon-32.png",
+          midnight: "/favicon-dark-32.png",
+          leafy: "/favicon-leafy-32.png",
+          evergreen: "/favicon-evergreen-32.png",
+          moonlight: "/favicon-moonlight-32.png"
         };
 
         // Keep in sync with ThemeContext: unknown values fall back to the

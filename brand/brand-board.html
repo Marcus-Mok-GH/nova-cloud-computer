@@ -165,6 +165,10 @@
   .plate--cloud { background: var(--nova-cloud); }
   .plate--mist { background: var(--nova-mist); }
   .plate--night { background: var(--nova-night); }
+  /* Opaque icon masters carry their own background, so the plate
+     background must not show through around them. */
+  .plate--icon { padding: 0; overflow: hidden; }
+  .plate--icon img { width: 100%; height: 100%; max-width: 200px; max-height: 200px; object-fit: contain; }
   .plate__caption {
     font-family: var(--nova-font-mono); font-size: 11px; color: var(--muted-foreground);
     margin-top: var(--nova-space-3); display: block; text-align: center;
@@ -291,20 +295,20 @@
   <section id="logo">
     <span class="eyebrow">03 — Logo</span>
     <h2>One fancy N, every surface.</h2>
-    <p class="lede">A single bold geometric N (Nova) with word-art energy: the letterform leans forward, and its diagonal is a separate accent slash detached by a clean gap. Transparent artwork, no tile or decoration — recognisable at a glance from app icon to favicon. Regenerate with <code>brand/generate-logo.py</code>. Keep 25% of its height clear on every side, and switch to the dark colourway below oklch(0.35).</p>
+    <p class="lede">A single bold geometric N (Nova) with word-art energy: the letterform leans forward, and its diagonal is a separate accent slash detached by a clean gap. In-app chrome is transparent artwork with no tile or decoration; icon files (app icon, favicon, touch icon) are opaque on their theme background so the pale dark-theme stems stay visible on white tabs and home screens. Regenerate with <code>brand/generate-logo.py</code>. Keep 25% of its height clear on every side, and switch to the dark colourway below oklch(0.35).</p>
 
     <div class="grid grid--3">
       <div>
-        <div class="plate plate--cloud"><img src="./logo/brand-icon-1024.png" alt="Nova mark on cloud" /></div>
-        <span class="plate__caption">brand-icon-1024.png on cloud</span>
+        <div class="plate plate--icon plate--cloud"><img src="./logo/brand-icon-1024.png" alt="Nova app icon, daylight" /></div>
+        <span class="plate__caption">brand-icon-1024.png (opaque on cloud)</span>
       </div>
       <div>
-        <div class="plate plate--mist"><img src="./logo/brand-icon-1024.png" alt="Nova mark on mist" /></div>
-        <span class="plate__caption">brand-icon-1024.png on mist</span>
+        <div class="plate plate--mist"><img src="./logo/logo-96.png" alt="Nova chrome mark on mist" /></div>
+        <span class="plate__caption">logo-96.png transparent chrome on mist</span>
       </div>
       <div>
-        <div class="plate plate--night"><img src="./logo/brand-icon-dark-1024.png" alt="Nova mark on night" /></div>
-        <span class="plate__caption">brand-icon-dark-1024.png on night</span>
+        <div class="plate plate--icon plate--night"><img src="./logo/brand-icon-dark-1024.png" alt="Nova app icon, midnight" /></div>
+        <span class="plate__caption">brand-icon-dark-1024.png (opaque on night)</span>
       </div>
     </div>
 
@@ -327,14 +331,14 @@
       </div>
     </div>
 
-    <div class="panel" style="margin-top:var(--nova-space-6)">
+      <div class="panel" style="margin-top:var(--nova-space-6)">
       <h3>Asset inventory</h3>
-      <div class="row"><code>brand-icon-1024.png</code><span>Fancy N, daylight colourway, 1024px</span></div>
-      <div class="row"><code>brand-icon-dark-1024.png</code><span>Fancy N, midnight colourway, 1024px</span></div>
-      <div class="row"><code>brand-icon-leafy-1024.png / brand-icon-evergreen-1024.png / brand-icon-moonlight-1024.png</code><span>Fancy N, leafy / evergreen / moonlight colourways</span></div>
-      <div class="row"><code>logo-96.png (+ dark / leafy / evergreen / moonlight)</code><span>Fancy N for the app header</span></div>
-      <div class="row"><code>favicon-32.png / favicon-dark-32.png</code><span>Browser tab</span></div>
-      <div class="row"><code>apple-touch-icon.png</code><span>iOS home screen</span></div>
+      <div class="row"><code>brand-icon-1024.png</code><span>Fancy N app icon, daylight colourway, 1024px (opaque on cloud)</span></div>
+      <div class="row"><code>brand-icon-dark-1024.png</code><span>Fancy N app icon, midnight colourway, 1024px (opaque on night)</span></div>
+      <div class="row"><code>brand-icon-leafy-1024.png / brand-icon-evergreen-1024.png / brand-icon-moonlight-1024.png</code><span>Fancy N app icons, leafy / evergreen / moonlight colourways (opaque)</span></div>
+      <div class="row"><code>logo-96.png (+ dark / leafy / evergreen / moonlight)</code><span>Fancy N for the app header (transparent chrome — never an icon)</span></div>
+      <div class="row"><code>favicon-32.png (+ dark / leafy / evergreen / moonlight)</code><span>Browser tab (opaque, one per theme)</span></div>
+      <div class="row"><code>apple-touch-icon.png</code><span>iOS home screen (opaque)</span></div>
     </div>
   </section>
 

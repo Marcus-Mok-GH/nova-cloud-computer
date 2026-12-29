@@ -134,9 +134,14 @@ Prefer **one elevation step**. A card sits on the page; it does not also contain
 
 **The fancy “N”.** The mark is a single letter — a bold geometric **N** for Nova Cloud Computer, given word-art energy: the whole letterform is sheared so it leans forward, and its diagonal is a separate accent-coloured slash, detached from both stems by a clean gap. It is inspired by modern geometric monograms (a solid letterform cut by a contrasting diagonal), drawn originally for Nova. Recognisable as “N” at a glance, with no tile, caption, border or decoration — simple enough to read at 18px, distinctive enough to remember at 1024px.
 
-The artwork is transparent (no background tile), so it sits directly on any surface. Stems use the theme's ink and the slash its accent: ink `#2A211C` / ember `#D2622C` (daylight), warm off-white / sunrise `#F08A3C` (midnight), deep green / leafy green (leafy), mint-white / bright green (evergreen), pale silver / silver-blue (moonlight).
+Stems use the theme's ink and the slash its accent: ink `#2A211C` / ember `#D2622C` (daylight), warm off-white / sunrise `#F08A3C` (midnight), deep green / leafy green (leafy), mint-white / bright green (evergreen), pale silver / silver-blue (moonlight).
 
-Every size is the identical artwork: drawn once at 1024px and downscaled, so the mark never changes shape as it shrinks. The only opaque file is `apple-touch-icon.png`, flattened on the daylight page colour because iOS requires an opaque touch icon.
+There are two file families, because the same artwork is seen in two very different places:
+
+- **App chrome (`logo-96.png`, transparent)** sits directly on app surfaces. The app always pairs each colourway with its own theme surface, so contrast is guaranteed by the pairing, not by the file.
+- **App icons (`brand-icon-1024.png`, `favicon-32.png`, `apple-touch-icon.png`, opaque)** are flattened on the theme's page background (`#FCF8F3` daylight, `#17130F` midnight, `#DFF1DF` leafy, `#031908` evergreen, `#04080D` moonlight). Browsers and operating systems composite icons onto surfaces the app does not control — a white browser tab, a home-screen grid, a file preview — and a transparent midnight/evergreen/moonlight mark (pale stems) simply vanishes on white. Never point a transparent file at an `<link rel="icon">`.
+
+Every size is the identical artwork: drawn once at 1024px and downscaled, so the mark never changes shape as it shrinks.
 
 Regenerate every file with `brand/generate-logo.py` (Pillow; edit the palette table at the top of the script to restyle).
 
@@ -144,14 +149,15 @@ Regenerate every file with `brand/generate-logo.py` (Pillow; edit the palette ta
 
 | File | Use |
 | --- | --- |
-| `brand-icon-1024.png` | Master mark, daylight colourway |
-| `brand-icon-dark-1024.png` | Master mark, midnight colourway |
-| `brand-icon-leafy-1024.png` | Master mark, leafy colourway |
-| `brand-icon-evergreen-1024.png` | Master mark, evergreen colourway |
-| `brand-icon-moonlight-1024.png` | Master mark, moonlight colourway |
-| `logo-96.png` / `logo-dark-96.png` / `logo-leafy-96.png` / `logo-evergreen-96.png` / `logo-moonlight-96.png` | App chrome, small placements (one per theme) |
-| `favicon-32.png` / `favicon-dark-32.png` | Browser tab |
+| `brand-icon-1024.png` | App icon master, daylight colourway (opaque on cloud) |
+| `brand-icon-dark-1024.png` | App icon master, midnight colourway (opaque on night) |
+| `brand-icon-leafy-1024.png` | App icon master, leafy colourway (opaque on leafy page) |
+| `brand-icon-evergreen-1024.png` | App icon master, evergreen colourway (opaque on evergreen page) |
+| `brand-icon-moonlight-1024.png` | App icon master, moonlight colourway (opaque on moonlight page) |
+| `logo-96.png` / `logo-dark-96.png` / `logo-leafy-96.png` / `logo-evergreen-96.png` / `logo-moonlight-96.png` | App chrome, small placements (one per theme, transparent) |
+| `favicon-32.png` / `favicon-dark-32.png` / `favicon-leafy-32.png` / `favicon-evergreen-32.png` / `favicon-moonlight-32.png` | Browser tab (opaque, one per theme) |
 | `apple-touch-icon.png` | iOS home screen (opaque, flattened on cloud) |
+| `manifest.webmanifest` (in `client/public/`) | PWA install icons — references the opaque 1024px master |
 
 **Clear space:** a margin equal to 25% of the mark's height on every side. Nothing enters that box — no text, no border, no other icon.
 
@@ -162,13 +168,14 @@ Regenerate every file with `brand/generate-logo.py` (Pillow; edit the palette ta
 - On `cloud` or `feather` — daylight colourway (dark stems, ember slash).
 - On `night` or any surface below oklch(0.35) — midnight colourway (pale stems, sunrise slash). Leafy, evergreen and moonlight themes use their own colourways.
 - Never place the mark on a busy photograph or a surface close in colour to its stems — give it clear space instead.
-- Never add a glow, drop shadow, outline or box around the mark. The artwork is transparent by design; the letterform carries itself.
+- Never add a glow, drop shadow, outline or box around the mark in app chrome. The artwork is transparent by design; the letterform carries itself. (Icon files are the exception: they carry their theme background, baked in — never add a box on top of those.)
+- Never use a transparent chrome file (`logo-96.png`) as a favicon, app icon, or social preview — pale stems disappear on white. Icons are always the opaque files.
 
 **Don't:**
 
 - Recolour the stems or slash to a status colour, or use one theme's colourway on another theme's surface.
 - Stretch, rotate, or apply a gradient over the letterform.
-- Rebuild the mark in a typeface, or add anything to it — a tile, caption, symbol, border or decoration of any kind. If it is not just the fancy N, it is not the mark.
+- Rebuild the mark in a typeface, or add anything to it in app chrome — a tile, caption, symbol, border or decoration of any kind. If it is not just the fancy N, it is not the mark.
 - Put it inside another shape (a circle badge, a rounded square) unless that shape is the app icon itself.
 
 ---

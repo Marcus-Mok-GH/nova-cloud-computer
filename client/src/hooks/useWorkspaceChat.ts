@@ -310,6 +310,11 @@ export function useWorkspaceChat({
     {
       enabled: Boolean(chatId),
       retry: false,
+      // Live channel state must be re-read on every mount: a run may have
+      // started from Telegram (or another device) while this route was
+      // unmounted, and serving the cached inactive status would keep the
+      // 30-second window's stale cadence instead of noticing the run.
+      staleTime: 0,
       refetchOnWindowFocus: true,
       refetchInterval: query =>
         Boolean(chatId)
@@ -349,6 +354,10 @@ export function useWorkspaceChat({
     {
       enabled: Boolean(chatId),
       retry: false,
+      // Fresh on every mount for the same reason as runStatus above: rows
+      // written by another channel while the route was unmounted must be
+      // picked up immediately, not after the idle poll cadence fires.
+      staleTime: 0,
       // The cursor is part of the query key, so every batch of new rows
       // (frequent while an agent run is writing) swaps in a fresh query
       // with no cache of its own. Keeping the previous slice as placeholder

@@ -182,7 +182,10 @@ export default function SignIn() {
             updateLastActiveTimestamp(user.id);
             setLocation("/app");
           } else {
-            const status = await utils.auth.banStatus.fetch().catch(() => null);
+            // Auth verdicts are always read fresh: a repeat attempt within
+            // the cache window must not be answered by the previous attempt's
+            // cached status.
+            const status = await utils.auth.banStatus.fetch(undefined, { staleTime: 0 }).catch(() => null);
             if (status?.banned) {
               setError("Your account has been disabled by a Nova administrator. Contact the Nova team if you believe this is a mistake.");
             } else if (status?.disposableRejected) {

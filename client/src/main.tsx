@@ -16,6 +16,25 @@ try {
     history.replaceState(null, "", url);
   }
 } catch { /* URL/history unavailable */ }
+// A route chunk can fail to load after a deploy: the cached index.html still
+// references the previous hashed chunks, and once a not-yet-visited route's
+// import 404s, React only has the error screen to offer. The boot guard in
+// index.html covers this for the main bundle but deliberately ignores
+// resource failures once the app is up, so replay its one-shot recovery here
+// (same marker, same reload-once rule): one reload fetches fresh HTML whose
+// chunk graph matches, and if that boot fails too, the guard's own state
+// stops the loop and its error screen takes over.
+window.addEventListener("vite:preloadError", () => {
+  try {
+    if (sessionStorage.getItem("nova_boot_reload")) return;
+    sessionStorage.setItem("nova_boot_reload", "1");
+  } catch {
+    return; // storage unavailable - the error screen is the fallback
+  }
+  const url = new URL(location.href);
+  url.searchParams.set("nr", "1");
+  location.replace(url.href);
+});
 
 const queryClient = createAppQueryClient();
 const trpcClient = createAppTrpcClient();

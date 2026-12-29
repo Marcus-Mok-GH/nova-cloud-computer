@@ -1238,6 +1238,47 @@ html.reveals-ready .is-revealed {
   }
 }
 
+/* One-at-a-time tool stage: when the next call arrives, the previous one
+   swipes up and away while the new one rises into its place. The outgoing
+   copy is clipped by the stage's overflow, so the handoff reads as a single
+   vertical pass; under reduced motion it is instant. */
+@keyframes nova-tool-stage-leave {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-56px);
+    opacity: 0;
+  }
+}
+@keyframes nova-tool-stage-enter {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tool-stage-leaving {
+    animation: nova-tool-stage-leave 320ms cubic-bezier(0.5, 0, 0.75, 0.2) both;
+  }
+  .tool-stage-enter {
+    animation: nova-tool-stage-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* The outgoing copy stays mounted for its exit window; with no exit
+     animation it would sit over the incoming call, so hide it outright
+     and let the handoff read as an instant swap. */
+  .tool-stage-leaving {
+    display: none;
+  }
+}
+
 /* Tool-panel expansion: detail bodies open with a smooth grid-row unfold
    instead of snapping in. Mounts animate; collapses unmount (quiet). */
 @keyframes nova-panel-in {

@@ -112,6 +112,75 @@ function DisposableAccountNotice() {
   );
 }
 
+/** Coerces a ledger timestamp (tRPC sends ISO strings) to epoch ms, or null. */
+function toEpochMs(value: unknown): number | null {
+  if (value instanceof Date) {
+    const time = value.getTime();
+    return Number.isNaN(time) ? null : time;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const time = new Date(value).getTime();
+    return Number.isNaN(time) ? null : time;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  return null;
+}
+
+/**
+ * The tool rows of one tool-run group with their timestamps, or null when
+ * the group carries none. Dates a ledger-only run for its "Worked for …"
+ * label and tells whether a group belongs to the run the hook watched.
+ */
+function toolRunSpan(
+  row: Extract<TurnRenderItem, { kind: "toolRun" }>
+): { first: number; last: number } | null {
+  const times = row.activities
+    .map(activity => toEpochMs(activity.createdAt))
+    .filter((value): value is number => value !== null);
+  if (times.length === 0) return null;
+  return { first: Math.min(...times), last: Math.max(...times) };
+}
+
+/**
+ * How long one finished tool run took, in seconds, for its "Worked for …"
+ * label. The hook freezes the duration of the one run it watched
+ * end-to-end; that full span belongs only to the group that represents
+ * the whole watched run - it starts no earlier than the run, settles no
+ * later than the run did, and no other tool group falls inside it (a
+ * reply can split one run into several groups, and a later run the poll
+ * never saw working must not inherit the span). Every other group is
+ * dated from its own boundaries: its turn's user message to its last
+ * tool row, or first-to-last call when the user row carries no timestamp.
+ * Undefined when neither source can date the group, so it keeps its
+ * outcome headline.
+ */
+function rowDurationSec(
+  row: Extract<TurnRenderItem, { kind: "toolRun" }>,
+  turnStartedAtMs: number | null,
+  runStartedAt: number | null,
+  runDurationSec: number | null,
+  watchedSpan: { first: number; last: number } | null
+): number | undefined {
+  if (row.live) return runDurationSec ?? undefined;
+  const span = toolRunSpan(row);
+  if (!span) return undefined;
+  if (
+    runDurationSec !== null &&
+    runStartedAt !== null &&
+    watchedSpan !== null &&
+    span.first >= runStartedAt &&
+    span.last <= runStartedAt + runDurationSec * 1000 &&
+    watchedSpan.first >= span.first &&
+    watchedSpan.last <= span.last
+  )
+    return runDurationSec;
+  const startAt =
+    turnStartedAtMs !== null && turnStartedAtMs <= span.first
+      ? turnStartedAtMs
+      : span.first;
+  return span.last > startAt ? (span.last - startAt) / 1000 : undefined;
+}
+
 /**
  * The Nova workspace screen: the Overview home page (headline + connectors)
  * when no conversation is open, and the thread view with its composer once a
@@ -150,6 +219,8 @@ export default function Workspace() {
     composerBusy,
     canStopRun,
     pendingUserContent,
+    runStartedAt,
+    runDurationSec,
     streamError,
     baselineMessageId,
     liveEvents,
@@ -710,7 +781,39 @@ export default function Workspace() {
                     </div>
                   ) : (
                     rows.map((row, index) => {
-                      if (row.kind === "toolRun")
+                      if (row.kind === "toolRun") {
+                        // The turn's start (its user row's timestamp) dates
+                        // a ledger-only run for its "Worked for …" label.
+                        let turnStartedAtMs: number | null = null;
+                        for (let back = index - 1; back >= 0; back -= 1) {
+                          if (rows[back].kind === "user") {
+                            turnStartedAtMs = toEpochMs(rows[back].createdAt);
+                            break;
+                          }
+                        }
+                        const durationSec = rowDurationSec(
+                          row,
+                          turnStartedAtMs,
+                          runStartedAt,
+                          runDurationSec,
+                          // Span of every tool group on screen: the frozen
+                          // duration applies only when this group contains
+                          // them all (it is the whole watched run).
+                          rows.reduce<{ first: number; last: number } | null>(
+                            (span, candidate) => {
+                              if (candidate.kind !== "toolRun") return span;
+                              const candidateSpan = toolRunSpan(candidate);
+                              if (!candidateSpan) return span;
+                              return span === null
+                                ? candidateSpan
+                                : {
+                                    first: Math.min(span.first, candidateSpan.first),
+                                    last: Math.max(span.last, candidateSpan.last),
+                                  };
+                            },
+                            null
+                          )
+                        );
                         return row.live ? (
                           <div
                             key={row.key}
@@ -725,6 +828,7 @@ export default function Workspace() {
                               <LiveActivityCard
                                 activities={row.activities}
                                 working={agentIsWorking}
+                                durationSec={durationSec}
                               />
                             </div>
                           </div>
@@ -734,10 +838,14 @@ export default function Workspace() {
                             className="chat-in flex w-full shrink-0"
                           >
                             <div className="ml-auto w-full min-w-0 max-w-[68ch]">
-                              <ToolRunGroup activities={row.activities} />
+                              <ToolRunGroup
+                                activities={row.activities}
+                                durationSec={durationSec}
+                              />
                             </div>
                           </div>
                         );
+                      }
                       if (row.kind === "user") {
                         // The automatic-continuation turn the server
                         // persists when a segment ran out of time: the

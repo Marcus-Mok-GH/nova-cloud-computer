@@ -1180,7 +1180,7 @@ describe("LiveActivityCard", () => {
     args: { arguments: `{"file":"${id}.txt"}` },
   });
 
-  it("renders every step when the run is short, with the working header while active", () => {
+  it("shows only the current step in the stage, with earlier steps behind the collapsed history toggle", () => {
     const html = renderToStaticMarkup(
       React.createElement(LiveActivityCard, {
         activities: [step("t-1", "completed"), step("t-2", "running")],
@@ -1188,14 +1188,18 @@ describe("LiveActivityCard", () => {
       })
     );
     expect(html).toContain('data-testid="live-activity-card"');
-    expect(html).toContain("Working");
+    expect(html).toContain('data-testid="single-tool-stage"');
+    expect(html).toContain('data-testid="tool-history-toggle"');
+    expect(html).toContain("Working now");
     expect(html).toContain("2 steps");
-    expect(html).toContain("Read File t-1.txt");
+    // The running call takes the stage; the settled one waits in history.
     expect(html).toContain("Read File t-2.txt");
-    expect(html).not.toContain("earlier step");
+    expect(html).not.toContain("Read File t-1.txt");
+    // The tally counts every call made so far, the one on stage included.
+    expect(html).toContain("2 files read");
   });
 
-  it("folds long histories behind a +N earlier steps toggle, keeping the newest steps visible", () => {
+  it("keeps a long run to one visible step plus its history tally", () => {
     const activities = [
       step("t-1", "completed"),
       step("t-2", "completed"),
@@ -1206,16 +1210,14 @@ describe("LiveActivityCard", () => {
     const html = renderToStaticMarkup(
       React.createElement(LiveActivityCard, { activities, working: true })
     );
-    expect(html).toContain("+ 2 earlier steps");
-    expect(html).not.toContain("Read File t-1.txt");
-    expect(html).not.toContain("Read File t-2.txt");
-    expect(html).toContain("Read File t-3.txt");
-    expect(html).toContain("Read File t-4.txt");
+    expect(html).toContain("5 files read");
     expect(html).toContain("Read File t-5.txt");
+    expect(html).not.toContain("Read File t-1.txt");
+    expect(html).not.toContain("Read File t-4.txt");
     expect(html).toContain("5 steps");
   });
 
-  it("counts failed steps in the header so failures stay visible at a glance", () => {
+  it("counts failed steps in the stage label and the history tally", () => {
     const html = renderToStaticMarkup(
       React.createElement(LiveActivityCard, {
         activities: [step("t-1", "failed"), step("t-2", "completed")],
@@ -1225,6 +1227,8 @@ describe("LiveActivityCard", () => {
     expect(html).toContain("Finished with problems");
     expect(html).toContain("2 steps");
     expect(html).toContain("1 failed");
+    // The final call stays in the stage; the failed one sits in history.
+    expect(html).toContain("Read File t-2.txt");
   });
 
   it("names the current step while working, so progress is not just a spinner", () => {
@@ -1235,8 +1239,60 @@ describe("LiveActivityCard", () => {
       })
     );
     expect(html).toContain("Working now");
-    expect(html).toContain("Now: Read File t-2.txt");
+    expect(html).toContain("Read File t-2.txt");
     expect(html).toContain('data-testid="working-animation"');
+  });
+
+  it("shows the history toggle from the first call on, tallying it while it runs", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LiveActivityCard, {
+        activities: [step("t-1", "running")],
+        working: true,
+      })
+    );
+    expect(html).toContain('data-testid="tool-history-toggle"');
+    expect(html).toContain("1 file read");
+    expect(html).toContain("Read File t-1.txt");
+  });
+
+  it("keeps the history toggle for a finished one-call run, reading Worked for …", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LiveActivityCard, {
+        activities: [step("t-1", "completed")],
+        working: false,
+        durationSec: 23,
+      })
+    );
+    expect(html).toContain('data-testid="tool-history-toggle"');
+    expect(html).toContain("Worked for 23 secs");
+    expect(html).toContain("Read File t-1.txt");
+  });
+
+  it("reads Worked for … once finished, with the full tally counts behind it", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LiveActivityCard, {
+        activities: [step("t-1", "completed"), step("t-2", "completed")],
+        working: false,
+        durationSec: 65,
+      })
+    );
+    expect(html).toContain("Worked for 1 min and 5 secs");
+    // The toggle label itself is the elapsed time; the expanded tally
+    // (server-rendered here only as the toggle's label source) counts all.
+    expect(html).toContain('data-testid="tool-history-toggle-label"');
+  });
+});
+
+describe("formatWorkedFor", () => {
+  it("formats elapsed seconds as mins and secs", async () => {
+    const { formatWorkedFor } = await import("./toolActivityLine");
+    expect(formatWorkedFor(0)).toBe("Worked for 0 secs");
+    expect(formatWorkedFor(1)).toBe("Worked for 1 sec");
+    expect(formatWorkedFor(23)).toBe("Worked for 23 secs");
+    expect(formatWorkedFor(60)).toBe("Worked for 1 min");
+    expect(formatWorkedFor(120)).toBe("Worked for 2 mins");
+    expect(formatWorkedFor(65)).toBe("Worked for 1 min and 5 secs");
+    expect(formatWorkedFor(61)).toBe("Worked for 1 min and 1 sec");
   });
 });
 

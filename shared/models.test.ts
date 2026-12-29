@@ -224,7 +224,7 @@ describe("shared model catalogue - effort options", () => {
     expect(model.upstreamModel).toBe("deepseek/deepseek-v4.1-flash-1017");
   });
 
-  it("adds Mistral Large 4 through Pollinations AI", () => {
+  it("adds Mistral Large 4 as a Plus-tier model", () => {
     const model = getChatModelById("mistral-large-4")!;
     expect(model.label).toBe("Mistral Large 4");
     expect(model.tier).toBe("plus");

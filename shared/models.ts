@@ -250,7 +250,7 @@ export const DEFAULT_CHAT_MODELS: ChatModel[] = [
   {
     id: "mistral-large-4",
     label: "Mistral Large 4",
-    description: "Mistral's multimodal reasoning model with tool calling, served through Pollinations AI.",
+    description: "Mistral's multimodal reasoning model with tool calling.",
     // Moved down from Pro: a Plus plan (or Pro) now unlocks this slot.
     tier: "plus",
     upstreamModel: "mistralai/mistral-large-4",

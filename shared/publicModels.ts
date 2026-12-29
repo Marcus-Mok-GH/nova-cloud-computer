@@ -113,7 +113,7 @@ export const PUBLIC_CHAT_MODELS: PublicChatModel[] = [
   {
     id: "mistral-large-4",
     label: "Mistral Large 4",
-    description: "Mistral's multimodal reasoning model with tool calling, served through Pollinations AI.",
+    description: "Mistral's multimodal reasoning model with tool calling.",
     tier: "plus",
     efforts: NOVA_EFFORTS,
   },

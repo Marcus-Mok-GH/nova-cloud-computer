@@ -923,9 +923,9 @@ export const en = {
   "landing.faq.q6": "How much does it cost?",
   "landing.faq.a6":
     "Nova starts with a free 14-day trial at 1x usage, no card required. Plus is $7.49 a month for 1.5x usage and Pro is $9.98 a month for 2x usage plus premium models. Priority is a one-time $4.99.",
-  "landing.faq.q7": "Was Nova down?",
+  "landing.faq.q7": "What happens when my free trial ends?",
   "landing.faq.a7":
-    "Nova was temporarily unavailable while we upgraded its storage. Usage is never credited, banked, or refunded - each day simply starts with a fresh limit.",
+    "Your workspace stays open and everything you made is kept, but chats, tasks, and the terminal pause until you choose Plus at $7.49 a month or Pro at $9.98 a month. Nothing is deleted.",
   "landing.faq.q8": "Is there a rate limit on the API?",
   "landing.faq.a8":
     "Yes. The API allows 15 requests per minute per account. To ask for a higher limit, or with any other question, email {{email}}.",

@@ -8,26 +8,25 @@ import Faq from "./Faq";
 /**
  * The public FAQ.
  *
- * The storage upgrade is answered here rather than left for the support bot
- * alone: the landing page is not gated during an outage, so it is the page a
- * visitor actually reads.
+ * Visitors should know what happens when their free trial ends: their work
+ * is kept, and chats, tasks, and the terminal pause until they choose a plan.
  */
 describe("the public FAQ", () => {
-  it("asks why Nova was down", () => {
+  it("asks what happens when the free trial ends", () => {
     const markup = renderToStaticMarkup(<Faq />);
-    expect(markup).toContain("Was Nova down?");
+    expect(markup).toContain("What happens when my free trial ends?");
   });
 
-  it("answers it without promising a credit balance", () => {
+  it("explains that work is kept and removes the retired outage copy", () => {
     // The answer lives in a collapsed accordion, so the rendered markup does
-    // not carry it. Assert the copy itself: usage is never banked, so a
-    // visitor cannot be told to expect compensation credits.
+    // not carry it. Assert the source copy explains that nothing is deleted
+    // when the trial ends and no longer asks about the retired outage.
     const source = readFileSync(
       path.resolve(process.cwd(), "client/src/i18n/en.ts"),
       "utf8"
     );
     expect(source).toContain('"landing.faq.a7"');
-    expect(source).toMatch(/never credited, banked, or refunded/);
-    expect(source).not.toMatch(/1,000 credits/);
+    expect(source).toMatch(/Nothing is deleted/);
+    expect(source).not.toContain("Was Nova down?");
   });
 });

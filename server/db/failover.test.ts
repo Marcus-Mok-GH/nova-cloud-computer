@@ -114,6 +114,31 @@ describe("FailoverPool", () => {
     expect(primary.query).toHaveBeenCalledTimes(2);
     expect(pool.activeBackend).toBe("primary");
   });
+  it("parks a quota-dead primary far longer than the normal cooldown", async () => {
+    const quota = () =>
+      new Error(
+        "Your project has exceeded the data transfer quota. Upgrade your plan to increase limits."
+      );
+    const primary = makePool({ query: vi.fn().mockRejectedValueOnce(quota()) });
+    const backup = makePool();
+    const pool = new FailoverPool({ primary, backup: () => backup, cooldownMs: 60_000 });
+
+    await pool.query("select 1");
+    expect(pool.activeBackend).toBe("backup");
+
+    // The normal cooldown has expired, but a quota cannot recover this
+    // quickly - the primary must stay parked instead of eating a doomed
+    // dial on the next request.
+    vi.advanceTimersByTime(60_001);
+    await pool.query("select 1");
+    expect(primary.query).toHaveBeenCalledTimes(1);
+    expect(pool.activeBackend).toBe("backup");
+
+    vi.advanceTimersByTime(30 * 60 * 1000);
+    await pool.query("select 1");
+    expect(primary.query).toHaveBeenCalledTimes(2);
+    expect(pool.activeBackend).toBe("primary");
+  });
 
   it("does not fail over on non-transient errors", async () => {
     const primary = makePool({ query: vi.fn().mockRejectedValue(integrityError()) });

@@ -101,6 +101,23 @@ export function isFailoverWorthyDatabaseError(error: unknown): boolean {
 }
 
 /**
+ * True when the error (or anything in its cause chain) is the Neon
+ * plan-quota refusal specifically. Unlike a generic connection blip, a
+ * quota-dead hop stays dead until the billing cycle rolls over or the
+ * plan is upgraded - the failover pool uses this to park the hop with a
+ * much longer cooldown instead of re-dialing it every window.
+ */
+export function isQuotaExhaustionError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (!(current instanceof Error)) return false;
+    if (PLAN_QUOTA_EXHAUSTED_PATTERN.test(current.message)) return true;
+    current = (current as Error & { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
  * Pool-level failover between a primary database (Neon) and a chain of hot
  * standbys.
  *
@@ -192,6 +209,13 @@ export type FailoverPoolOptions = {
   backup2?: () => pg.Pool | PoolLike;
   /** How long a hop stays marked down after a transient failure. */
   cooldownMs: number;
+  /**
+   * How long a hop stays marked down after a plan-quota failure. A quota
+   * only resets with the billing cycle (or a plan upgrade), so re-probing
+   * every `cooldownMs` just burns a doomed dial on real requests. Defaults
+   * to `DEFAULT_QUOTA_COOLDOWN_MS`.
+   */
+  quotaCooldownMs?: number;
   /** Fired once per failover transition (after the failed request has been retried). */
   onFailover?: () => void;
   /** Fired once when a query/connect succeeds against the primary again after a failover. */
@@ -215,6 +239,14 @@ export type FailoverPoolOptions = {
 
 export const DEFAULT_FAILOVER_COOLDOWN_MS = 60_000;
 
+/**
+ * Cooldown for a hop whose Neon plan quota is exhausted. The allowance only
+ * comes back with the next billing cycle or a plan upgrade - minutes-scale
+ * re-probes cannot help, and each one lands on an unlucky request. Half an
+ * hour keeps recovery automatic while keeping the doomed dial rare.
+ */
+export const DEFAULT_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
+
 /** One hop: the primary, or a standby whose pool is created on first use. */
 type Hop = {
   backend: FailoverBackend;
@@ -227,6 +259,7 @@ type Hop = {
 export class FailoverPool {
   private readonly hops: Hop[];
   private readonly cooldownMs: number;
+  private readonly quotaCooldownMs: number;
   private readonly onFailover?: () => void;
   private readonly onPrimaryRecovered?: () => void;
   private readonly primaryCaughtUp?: (servingBackend: FailoverBackend) => Promise<boolean>;
@@ -264,6 +297,7 @@ export class FailoverPool {
       ...standbys,
     ];
     this.cooldownMs = Math.max(1, options.cooldownMs);
+    this.quotaCooldownMs = Math.max(this.cooldownMs, options.quotaCooldownMs ?? DEFAULT_QUOTA_COOLDOWN_MS);
     this.onFailover = options.onFailover;
     this.onPrimaryRecovered = options.onPrimaryRecovered;
     this.primaryCaughtUp = options.primaryCaughtUp;
@@ -432,14 +466,18 @@ export class FailoverPool {
 
   private markDown(index: number, error: unknown) {
     const hop = this.hops[index];
-    hop.downUntil = Date.now() + this.cooldownMs;
+    // A quota-dead hop cannot recover until the allowance resets, so park it
+    // far longer than a plain connection blip - the short re-probe otherwise
+    // lands a doomed dial on a real request every cooldown window.
+    const cooldownMs = isQuotaExhaustionError(error) ? this.quotaCooldownMs : this.cooldownMs;
+    hop.downUntil = Date.now() + cooldownMs;
     this.recordError(hop.backend, error);
     const hasNext = this.hops.slice(index + 1).some(next => next.factory !== null);
     const label = hop.backend === "primary" ? "Primary" : `Standby ${hop.backend}`;
     const action = hasNext ? "trying the next hop" : "no hop left after it";
     console.warn(
       `[Database] ${label} unreachable, ${action} for ~${Math.round(
-        this.cooldownMs / 1000
+        cooldownMs / 1000
       )}s:`,
       error instanceof Error ? error.message : error
     );

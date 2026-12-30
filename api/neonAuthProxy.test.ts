@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { getNeonAuthBaseUrls, getProxiedRequestOrigin, isNeonAuthFailoverResponse, isSameOriginProxiedRequest } from "./[...path]";
+import {
+  getNeonAuthBaseUrls,
+  getProxiedRequestOrigin,
+  isNeonAuthFailoverResponse,
+  isSameOriginProxiedRequest,
+  markNeonAuthHopUnavailable,
+  neonAuthHopUnavailableUntil,
+  orderNeonAuthHops,
+  resetNeonAuthHopMemoForTests,
+} from "./[...path]";
 
 const VARS = [
   "NEON_AUTH_BASE_URL",
@@ -110,5 +119,42 @@ describe("isSameOriginProxiedRequest", () => {
   it("refuses the literal null Origin and requests with no claim at all", () => {
     expect(isSameOriginProxiedRequest(req({ host: "nova.example", origin: "null" }))).toBe(false);
     expect(isSameOriginProxiedRequest(req({ host: "nova.example" }))).toBe(false);
+  });
+});
+
+describe("orderNeonAuthHops", () => {
+  afterEach(() => {
+    resetNeonAuthHopMemoForTests();
+  });
+
+  it("sends known-dead hops to the back, preserving chain order", () => {
+    const urls = ["https://p.example", "https://b1.example", "https://b2.example"];
+    markNeonAuthHopUnavailable("https://p.example", 1_000);
+    markNeonAuthHopUnavailable("https://b1.example", 1_000);
+    expect(orderNeonAuthHops(urls, 2_000)).toEqual([
+      "https://b2.example",
+      "https://p.example",
+      "https://b1.example",
+    ]);
+  });
+
+  it("walks everything in chain order when every hop is marked dead", () => {
+    const urls = ["https://p.example", "https://b1.example"];
+    markNeonAuthHopUnavailable("https://p.example", 1_000);
+    markNeonAuthHopUnavailable("https://b1.example", 1_000);
+    expect(orderNeonAuthHops(urls, 2_000)).toEqual(urls);
+  });
+
+  it("lets a hop back into rotation once the dead mark expires", () => {
+    markNeonAuthHopUnavailable("https://p.example", 0);
+    expect(neonAuthHopUnavailableUntil("https://p.example")).toBe(15 * 60 * 1000);
+    const urls = ["https://p.example", "https://b.example"];
+    // Just before expiry the dead hop still trails a live one...
+    expect(orderNeonAuthHops(urls, 15 * 60 * 1000 - 1)).toEqual([
+      "https://b.example",
+      "https://p.example",
+    ]);
+    // ...and at expiry it is back in chain order.
+    expect(orderNeonAuthHops(urls, 15 * 60 * 1000)).toEqual(urls);
   });
 });

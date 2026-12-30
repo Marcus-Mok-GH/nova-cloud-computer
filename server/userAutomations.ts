@@ -1,5 +1,5 @@
 import { asc, and, eq, isNull, sql } from "drizzle-orm";
-import { createWorkspaceFileForUser, createChatForUser, getChatForUser, getOrCreateWorkspace } from "./db";
+import { createWorkspaceFileForUser, createChatForUser, getChatForUser, getOrCreateWorkspace, getOrCreateWorkspaceRecord } from "./db";
 import { requireDb } from "./db/core";
 import { executeWebAgentRun } from "./agentRuns";
 import { buildAutonomousMissionPrompt } from "./autonomousMission";
@@ -24,7 +24,7 @@ export function safeAutomation(row: UserAutomation) {
   return { id: row.id, name: row.name, instructions: row.instructions, frequency: row.frequency, scheduleCron: row.scheduleCron, scheduleTimezone: row.scheduleTimezone, executionPrompt: row.executionPrompt, args: row.args, definition: row.definition, enabled: row.enabled, scheduleActive: row.enabled, lastRunAt: row.lastRunAt, lastError: row.lastError, createdAt: row.createdAt, updatedAt: row.updatedAt };
 }
 
-export async function listUserAutomations(ownerId: number) { const database = await getDb(); const workspace = await getOrCreateWorkspace(ownerId); const rows = await database.select().from(userAutomations).where(and(eq(userAutomations.ownerId, ownerId), eq(userAutomations.workspaceId, workspace.id))).orderBy(asc(userAutomations.createdAt)); return rows.map(safeAutomation); }
+export async function listUserAutomations(ownerId: number) { const database = await getDb(); const workspace = await getOrCreateWorkspaceRecord(ownerId); const rows = await database.select().from(userAutomations).where(and(eq(userAutomations.ownerId, ownerId), eq(userAutomations.workspaceId, workspace.id))).orderBy(asc(userAutomations.createdAt)); return rows.map(safeAutomation); }
 export async function getUserAutomation(ownerId: number, id: number) { const database = await getDb(); const workspace = await getOrCreateWorkspace(ownerId); return (await database.select().from(userAutomations).where(and(eq(userAutomations.id, id), eq(userAutomations.ownerId, ownerId), eq(userAutomations.workspaceId, workspace.id))).limit(1))[0]; }
 
 export async function createUserAutomation(ownerId: number, input: { name: string; instructions: string; frequency: UserAutomationFrequency; scheduleCron: string; scheduleTimezone: string; executionPrompt: string; args: Record<string, unknown>; definition: Record<string, unknown> }) {

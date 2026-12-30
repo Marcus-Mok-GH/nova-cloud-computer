@@ -4,6 +4,7 @@ const createWorkspaceFileForUser = vi.fn();
 const createChatForUser = vi.fn();
 const getChatForUser = vi.fn();
 const getOrCreateWorkspace = vi.fn();
+const getOrCreateWorkspaceRecord = vi.fn();
 const requireDb = vi.fn();
 const executeWebAgentRun = vi.fn();
 const buildAutonomousMissionPrompt = vi.fn(() => "mission prompt");
@@ -13,12 +14,13 @@ vi.mock("./db", () => ({
   createChatForUser,
   getChatForUser,
   getOrCreateWorkspace,
+  getOrCreateWorkspaceRecord,
 }));
 vi.mock("./db/core", () => ({ requireDb }));
 vi.mock("./agentRuns", () => ({ executeWebAgentRun }));
 vi.mock("./autonomousMission", () => ({ buildAutonomousMissionPrompt }));
 
-const { runUserAutomationById, updateUserAutomation, withPreservedRuntime, withPreservedScheduleSemantics } = await import("./userAutomations");
+const { listUserAutomations, runUserAutomationById, updateUserAutomation, withPreservedRuntime, withPreservedScheduleSemantics } = await import("./userAutomations");
 
 /** Flatten a drizzle SQL condition's chunks into its text/param values. */
 function flattenSqlValues(condition: unknown): unknown[] {
@@ -97,6 +99,7 @@ const baseRow = {
 beforeEach(() => {
   vi.clearAllMocks();
   getOrCreateWorkspace.mockResolvedValue({ id: 31, ownerId: 3 });
+  getOrCreateWorkspaceRecord.mockResolvedValue({ id: 31, ownerId: 3 });
   getChatForUser.mockResolvedValue(true);
   createChatForUser.mockResolvedValue({ id: 99 });
   createWorkspaceFileForUser.mockResolvedValue({ id: 55 });
@@ -104,6 +107,45 @@ beforeEach(() => {
     message: { content: "Report body" },
     outOfBudget: false,
     runId: 111,
+  });
+});
+
+describe("listUserAutomations", () => {
+  it("resolves the workspace row without invoking sandbox provisioning", async () => {
+    const automation = {
+      id: 7,
+      ownerId: 3,
+      workspaceId: 31,
+      name: "Daily report",
+      instructions: "Summarize the workspace",
+      frequency: "daily",
+      scheduleCron: "0 0 9 * * *",
+      scheduleTimezone: "UTC",
+      executionPrompt: "Write the report",
+      args: {},
+      definition: {},
+      enabled: true,
+      lastRunAt: previousRunAt,
+      lastError: null,
+      createdAt: previousRunAt,
+      updatedAt: previousRunAt,
+    };
+    requireDb.mockResolvedValue({
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            orderBy: vi.fn(async () => [automation]),
+          })),
+        })),
+      })),
+    });
+
+    const rows = await listUserAutomations(3);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 7, name: "Daily report" });
+    expect(getOrCreateWorkspaceRecord).toHaveBeenCalledWith(3);
+    expect(getOrCreateWorkspace).not.toHaveBeenCalled();
   });
 });
 

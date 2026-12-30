@@ -39,33 +39,94 @@ function buttonWith(text: string): HTMLButtonElement | undefined {
 
 describe("tool expanders default to open", () => {
   it("ToolRunGroup opens a settled run and still collapses on demand", async () => {
-    mount(
-      <ToolRunGroup
-        activities={[read("t-1", "completed"), read("t-2", "completed")]}
-      />
-    );
-    const toggle = container!.querySelector("button")!;
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(
-      container!.querySelector('[data-testid="tool-run-group-detail"]')
-    ).not.toBeNull();
+    vi.useFakeTimers();
+    try {
+      mount(
+        <ToolRunGroup
+          activities={[read("t-1", "completed"), read("t-2", "completed")]}
+        />
+      );
+      const toggle = container!.querySelector("button")!;
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(
+        container!.querySelector('[data-testid="tool-run-group-detail"]')
+      ).not.toBeNull();
 
-    await act(async () => {
-      toggle.click();
-    });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(
-      container!.querySelector('[data-testid="tool-run-group-detail"]')
-    ).toBeNull();
-    expect(container!.textContent).toContain("Finished · 2 steps");
+      await act(async () => {
+        toggle.click();
+      });
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(
+        container!.querySelector('[data-testid="tool-run-group-detail"]')
+      ).not.toBeNull();
+      act(() => vi.advanceTimersByTime(300));
+      expect(
+        container!.querySelector('[data-testid="tool-run-group-detail"]')
+      ).toBeNull();
+      expect(container!.textContent).toContain("Finished · 2 steps");
 
-    await act(async () => {
-      toggle.click();
-    });
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(
-      container!.querySelector('[data-testid="tool-run-group-detail"]')
-    ).not.toBeNull();
+      await act(async () => {
+        toggle.click();
+      });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(
+        container!.querySelector('[data-testid="tool-run-group-detail"]')
+      ).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("collapsing keeps the panel mounted for the closing beat, then unmounts", () => {
+    vi.useFakeTimers();
+    try {
+      mount(
+        <ToolRunGroup
+          activities={[read("t-1", "completed"), read("t-2", "completed")]}
+        />
+      );
+      const toggle = container!.querySelector("button")!;
+      const panel = () =>
+        container!.querySelector('[data-testid="tool-run-group-detail"]');
+
+      act(() => toggle.click());
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(panel()).not.toBeNull();
+      act(() => vi.advanceTimersByTime(259));
+      expect(panel()).not.toBeNull();
+      act(() => vi.advanceTimersByTime(1));
+      expect(panel()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-opening during the closing beat cancels the unmount", () => {
+    vi.useFakeTimers();
+    try {
+      mount(
+        <ToolRunGroup
+          activities={[read("t-1", "completed"), read("t-2", "completed")]}
+        />
+      );
+      const toggle = container!.querySelector("button")!;
+      const panel = () =>
+        container!.querySelector('[data-testid="tool-run-group-detail"]');
+
+      act(() => toggle.click());
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(panel()).not.toBeNull();
+      act(() => vi.advanceTimersByTime(100));
+      expect(panel()!.className).toContain("tool-panel-anim-closing");
+      act(() => toggle.click());
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(panel()).not.toBeNull();
+      expect(panel()!.className).not.toContain("tool-panel-anim-closing");
+      act(() => vi.advanceTimersByTime(300));
+      expect(panel()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens a long run's group by default and can still fold the step list", async () => {
@@ -192,23 +253,30 @@ describe("shell steps collapse once they finish", () => {
   });
 
   it("stays open while running and collapses when the result lands", () => {
-    mount(<ToolRunGroup activities={[shell("running", "building")]} />);
-    const panel = () =>
-      container!.querySelector('[data-testid="plain-tool-detail"]');
-    expect(panel()).not.toBeNull();
-    expect(container!.textContent).toContain("npm test");
+    vi.useFakeTimers();
+    try {
+      mount(<ToolRunGroup activities={[shell("running", "building")]} />);
+      const panel = () =>
+        container!.querySelector('[data-testid="plain-tool-detail"]');
+      expect(panel()).not.toBeNull();
+      expect(container!.textContent).toContain("npm test");
 
-    act(() => {
-      root?.render(
-        <ToolRunGroup activities={[shell("completed", "all tests passed")]} />
+      act(() => {
+        root?.render(
+          <ToolRunGroup activities={[shell("completed", "all tests passed")]} />
+        );
+      });
+      // The enclosing run group is still open; only the shell step folded.
+      const stepToggle = container!.querySelector(
+        '[data-testid="plain-tool-activity"] button'
       );
-    });
-    // The enclosing run group is still open; only the shell step folded.
-    expect(panel()).toBeNull();
-    const stepToggle = container!.querySelector(
-      '[data-testid="plain-tool-activity"] button'
-    );
-    expect(stepToggle?.getAttribute("aria-expanded")).toBe("false");
+      expect(stepToggle?.getAttribute("aria-expanded")).toBe("false");
+      expect(panel()).not.toBeNull();
+      act(() => vi.advanceTimersByTime(300));
+      expect(panel()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("starts collapsed when a finished shell step is loaded", () => {

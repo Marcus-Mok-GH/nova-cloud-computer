@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -223,6 +223,35 @@ function SummaryNote({
   );
 }
 
+// Keep panels mounted beyond the 220ms CSS exit animation.
+const COLLAPSE_ANIM_MS = 260;
+
+function useCollapsiblePhase(open: boolean): "open" | "closing" | "closed" {
+  const [phase, setPhase] = useState<"open" | "closing" | "closed">(
+    open ? "open" : "closed"
+  );
+  const wasOpen = useRef(open);
+  const timerRef = useRef<number | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    window.clearTimeout(timerRef.current);
+    timerRef.current = undefined;
+    if (open) {
+      setPhase("open");
+    } else if (wasOpen.current) {
+      setPhase("closing");
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = undefined;
+        setPhase("closed");
+      }, COLLAPSE_ANIM_MS);
+    }
+    wasOpen.current = open;
+    return () => window.clearTimeout(timerRef.current);
+  }, [open]);
+
+  return phase;
+}
+
 /**
  * The collapsible shell every panel-style activity renders through: a
  * one-line header that toggles an optional detail panel beneath it. Panels
@@ -250,6 +279,7 @@ function CollapsibleToolPanel({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(startOpen ?? true);
+  const phase = useCollapsiblePhase(open);
   return (
     <div data-testid={testId} className="flex w-full min-w-0 flex-col">
       <button
@@ -263,8 +293,8 @@ function CollapsibleToolPanel({
           className={`size-3 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
         />
       </button>
-      {open && (
-        <div className="tool-panel-anim">
+      {phase !== "closed" && (
+        <div inert={!open} aria-hidden={!open} className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}>
           <div className="tool-panel-anim-clip">
             <div data-testid={panelTestId} className={panelClassName}>
               {children}
@@ -318,6 +348,7 @@ function PlainToolActivity({ activity }: { activity: ToolActivity }) {
   // A shell command stays open while it runs, then collapses the moment its
   // result lands. One that is already settled (a reloaded chat) starts closed.
   const [open, setOpen] = useState(shell ? running : true);
+  const phase = useCollapsiblePhase(open);
   const wasRunning = useRef(running);
   useEffect(() => {
     if (!shell) return;
@@ -349,10 +380,10 @@ function PlainToolActivity({ activity }: { activity: ToolActivity }) {
           className={`size-3 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
         />
       </button>
-      {open && (
-        <div
+      {phase !== "closed" && (
+        <div inert={!open} aria-hidden={!open}
           data-testid="plain-tool-detail"
-          className="tool-panel-anim mt-1.5 w-full min-w-0"
+          className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""} mt-1.5 w-full min-w-0`}
         >
           <div className="tool-panel-anim-body">
             <div className="max-h-64 w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-lg bg-foreground/[0.03] px-3 py-2 dark:bg-white/[0.04]">
@@ -833,6 +864,7 @@ export function scrollPanelToBottom(el: HTMLElement | null): void {
 export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
   const running = activity.state === "running";
   const [open, setOpen] = useState(running);
+  const phase = useCollapsiblePhase(open);
   const detailRef = useRef<HTMLDivElement>(null);
   // Collapse when the round settles so the finished answer leads the panel.
   useEffect(() => {
@@ -842,8 +874,8 @@ export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
   // bottom, so while the model thinks keep it scrolled to show the newest
   // text. A settled panel stays put when re-opened for reading.
   useEffect(() => {
-    if (running && open) scrollPanelToBottom(detailRef.current);
-  }, [running, open, activity.detail]);
+    if (running && open && phase === "open") scrollPanelToBottom(detailRef.current);
+  }, [running, open, phase, activity.detail]);
   return (
     <div
       data-testid="thinking-tool-activity"
@@ -870,16 +902,20 @@ export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
           className={`size-3 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
         />
       </button>
-      {open && (
-        <div
-          ref={detailRef}
-          data-testid="thinking-detail-panel"
-          className="mt-2 max-h-72 w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-xl border border-border/70 bg-background/70 px-3.5 py-3 shadow-inner dark:border-white/10"
-        >
-          <MarkdownDetail
-            detail={activity.detail}
-            fallback={<LiveNote>The model is thinking…</LiveNote>}
-          />
+      {phase !== "closed" && (
+        <div inert={!open} aria-hidden={!open} className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}>
+          <div className="tool-panel-anim-body">
+            <div
+              ref={detailRef}
+              data-testid="thinking-detail-panel"
+              className="mt-2 max-h-72 w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-xl border border-border/70 bg-background/70 px-3.5 py-3 shadow-inner dark:border-white/10"
+            >
+              <MarkdownDetail
+                detail={activity.detail}
+                fallback={<LiveNote>The model is thinking…</LiveNote>}
+              />
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -894,6 +930,7 @@ export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
  */
 export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }) {
   const [showPath, setShowPath] = useState(false);
+  const phase = useCollapsiblePhase(showPath);
   const [showFull, setShowFull] = useState(false);
   const [loadedFile, setLoadedFile] = useState<{
     id: number;
@@ -957,9 +994,13 @@ export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }
       >
         {preview?.name || trimmedArg(args, "file") || "File preview"}
       </button>
-      {showPath && (
-        <div data-testid="file-preview-path" className="break-all border-b border-border/70 px-3.5 py-2 text-xs text-muted-foreground">
-          {preview?.path ?? "Path unavailable"}
+      {phase !== "closed" && (
+        <div inert={!showPath} aria-hidden={!showPath} className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}>
+          <div className="tool-panel-anim-body">
+            <div data-testid="file-preview-path" className="break-all border-b border-border/70 px-3.5 py-2 text-xs text-muted-foreground">
+              {preview?.path ?? "Path unavailable"}
+            </div>
+          </div>
         </div>
       )}
       {activity.state === "running" ? (
@@ -1774,6 +1815,7 @@ export function ToolHistoryToggle({
   durationSec?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const phase = useCollapsiblePhase(open);
   const scrollRef = useRef<HTMLDivElement>(null);
   const summary = summarizeActivities(tallyFrom ?? previous);
   const failed = summary.failed;
@@ -1788,10 +1830,10 @@ export function ToolHistoryToggle({
 
   // Keep the newest history row in view while expanded.
   useEffect(() => {
-    if (!open) return;
+    if (!open || phase !== "open") return;
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [open, previous.length]);
+  }, [open, phase, previous.length]);
 
   // Visible once the run has any call to tally, not only once a call has
   // settled into `previous`: the first (still running) call already counts,
@@ -1823,8 +1865,8 @@ export function ToolHistoryToggle({
           className={`ms-auto size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ${open ? "rotate-180" : ""}`}
         />
       </button>
-      {open && (
-        <div data-testid="tool-history-detail" className="tool-panel-anim">
+      {phase !== "closed" && (
+        <div inert={!open} aria-hidden={!open} data-testid="tool-history-detail" className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}>
           <div className="tool-panel-anim-body">
             {done && tally ? (
               <p
@@ -2009,6 +2051,7 @@ export function ToolRunGroup({
   durationSec?: number;
 }) {
   const [open, setOpen] = useState(true);
+  const phase = useCollapsiblePhase(open);
   const summary = summarizeActivities(activities);
   const running = summary.running > 0;
   const StatusIcon =
@@ -2048,8 +2091,8 @@ export function ToolRunGroup({
           className={`ms-auto size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ${open ? "rotate-180" : ""}`}
         />
       </button>
-      {open && (
-        <div data-testid="tool-run-group-detail" className="tool-panel-anim">
+      {phase !== "closed" && (
+        <div inert={!open} aria-hidden={!open} data-testid="tool-run-group-detail" className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}>
           <div className="tool-panel-anim-body">
             <div className="mt-1.5 flex w-full min-w-0 flex-col border-s border-foreground/[0.08] ps-3 dark:border-white/[0.08]">
               <StepsDetail activities={activities} />

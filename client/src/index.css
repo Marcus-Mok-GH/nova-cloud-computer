@@ -1270,8 +1270,11 @@ html.reveals-ready .is-revealed {
   }
 }
 
-/* Tool-panel expansion: detail bodies open with a smooth grid-row unfold
-   instead of snapping in. Mounts animate; collapses unmount (quiet). */
+/* Tool-panel expansion: detail bodies open with a smooth grid-row unfold.
+   Collapses transition out so interrupted exits reverse smoothly from their
+   current position; motion stays instant under reduced motion. The 260ms
+   COLLAPSE_ANIM_MS unmount beat in toolActivityLine.tsx leaves room for the
+   220ms exit transition to finish. */
 @keyframes nova-panel-in {
   from {
     grid-template-rows: 0fr;
@@ -1286,6 +1289,10 @@ html.reveals-ready .is-revealed {
   display: grid;
   grid-template-rows: 1fr;
 }
+.tool-panel-anim-closing {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
 .tool-panel-anim > .tool-panel-anim-body,
 .tool-panel-anim > .tool-panel-anim-clip {
   overflow: hidden;
@@ -1293,7 +1300,8 @@ html.reveals-ready .is-revealed {
 }
 @media (prefers-reduced-motion: no-preference) {
   .tool-panel-anim {
-    animation: nova-panel-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: nova-panel-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 

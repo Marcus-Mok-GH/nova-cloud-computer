@@ -13,9 +13,14 @@
 -- 3. users.preferredLanguage: production carries varchar(16) while the
 --    folder created varchar(20); shrink to production's width. The guard
 --    only fires where the column still has the folder's width.
--- 4. agent_vm_runs foreign keys: production enforces workspaceId ->
---    workspaces (cascade) and artifactFileId -> workspace_files (set null);
---    the folder's CREATE TABLE omitted both. Added only where missing.
+--
+-- Deliberately NOT codified: production carries a second pair of foreign
+-- keys on agent_vm_runs (agent_vm_runs_workspaceId_fkey /
+-- agent_vm_runs_artifactFileId_fkey) that duplicate the ones migration
+-- 0003 already creates under their Drizzle names. Re-adding them from a
+-- migration would give folder-built databases redundant constraints; the
+-- production duplicates are a wart to clean up separately, not drift to
+-- replicate.
 CREATE SEQUENCE IF NOT EXISTS "domain_verifications_id_seq" AS integer START WITH 1 INCREMENT BY 1;
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "domain_verifications" (
@@ -46,27 +51,6 @@ BEGIN
 		  AND character_maximum_length = 20
 	) THEN
 		ALTER TABLE "users" ALTER COLUMN "preferredLanguage" TYPE varchar(16);
-	END IF;
-END
-$$;
---> statement-breakpoint
-DO $$
-BEGIN
-	IF NOT EXISTS (
-		SELECT 1 FROM pg_constraint
-		WHERE conname = 'agent_vm_runs_workspaceId_fkey'
-		  AND conrelid = 'agent_vm_runs'::regclass
-	) THEN
-		ALTER TABLE "agent_vm_runs" ADD CONSTRAINT "agent_vm_runs_workspaceId_fkey"
-			FOREIGN KEY ("workspaceId") REFERENCES "workspaces"("id") ON DELETE CASCADE;
-	END IF;
-	IF NOT EXISTS (
-		SELECT 1 FROM pg_constraint
-		WHERE conname = 'agent_vm_runs_artifactFileId_fkey'
-		  AND conrelid = 'agent_vm_runs'::regclass
-	) THEN
-		ALTER TABLE "agent_vm_runs" ADD CONSTRAINT "agent_vm_runs_artifactFileId_fkey"
-			FOREIGN KEY ("artifactFileId") REFERENCES "workspace_files"("id") ON DELETE SET NULL;
 	END IF;
 END
 $$;

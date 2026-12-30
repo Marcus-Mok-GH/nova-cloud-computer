@@ -259,6 +259,67 @@ export function isNeonAuthFailoverResponse(status: number, body: string) {
 }
 
 /**
+ * How long a quota-dead auth upstream is skipped before it is re-tried.
+ * A Neon Auth project whose plan quota is exhausted only recovers with the
+ * billing cycle or a plan upgrade, so walking into it on every auth request
+ * adds a doomed fetch to every signed-in page. Fifteen minutes keeps
+ * recovery automatic while making the doomed dial rare.
+ */
+export const NEON_AUTH_DEAD_HOP_RETRY_MS = 15 * 60 * 1000;
+
+/** Shorter retry for upstreams that failed at the connection level - those
+ * can recover in seconds, so they are retried sooner than quota-dead ones. */
+const NEON_AUTH_FLAKY_HOP_RETRY_MS = 60 * 1000;
+
+/** Per-instance memo of `baseUrl -> dead until`. Serverless instances are
+ * ephemeral, so this never needs to be shared; each instance learns the
+ * chain's dead hops within one walk and skips them until the TTL passes. */
+const deadNeonAuthHops = new Map<string, number>();
+
+/** Records that an auth upstream answered (or failed to connect) like a dead
+ * hop, so the proxy stops paying a doomed fetch on every request. */
+export function markNeonAuthHopUnavailable(baseUrl: string, now: number = Date.now()): void {
+  deadNeonAuthHops.set(baseUrl, now + NEON_AUTH_DEAD_HOP_RETRY_MS);
+  // Bound the memo: drop anything that expired well in the past.
+  for (const [url, until] of deadNeonAuthHops) if (until < now) deadNeonAuthHops.delete(url);
+}
+
+/** Records a connection-level failure with a shorter retry window. */
+export function markNeonAuthHopFlaky(baseUrl: string, now: number = Date.now()): void {
+  deadNeonAuthHops.set(baseUrl, now + NEON_AUTH_FLAKY_HOP_RETRY_MS);
+  for (const [url, until] of deadNeonAuthHops) if (until < now) deadNeonAuthHops.delete(url);
+}
+
+/** When the hop is skippable again (0 while it is considered live). */
+export function neonAuthHopUnavailableUntil(baseUrl: string): number {
+  return deadNeonAuthHops.get(baseUrl) ?? 0;
+}
+
+/** Forget everything - tests only. */
+export function resetNeonAuthHopMemoForTests(): void {
+  deadNeonAuthHops.clear();
+}
+
+/** A hop answers for the first time: it is live again, clear any dead mark. */
+function markNeonAuthHopAlive(baseUrl: string): void {
+  deadNeonAuthHops.delete(baseUrl);
+}
+
+/**
+ * Walk order for the auth chain: live hops in chain order first, then
+ * known-dead hops (also in chain order) as a last resort - so a request
+ * never pays for a dead hop unless every live one has failed. When every
+ * hop is marked dead this is exactly `baseUrls`, preserving today's
+ * walk-everything fallback.
+ */
+export function orderNeonAuthHops(baseUrls: string[], now: number = Date.now()): string[] {
+  const alive: string[] = [];
+  const dead: string[] = [];
+  for (const url of baseUrls) (neonAuthHopUnavailableUntil(url) > now ? dead : alive).push(url);
+  return [...alive, ...dead];
+}
+
+/**
  * The origin this proxy is being reached at. Vercel supplies `host` and
  * `x-forwarded-proto` on every request; the browser's own Origin header is
  * compared against this, so every domain the deployment is served on (canonical,
@@ -338,8 +399,14 @@ export async function proxyNeonAuth(req: VercelRequest, res: VercelResponse, pat
   const search = requestUrl.search;
   let lastError: unknown = null;
 
-  for (let index = 0; index < baseUrls.length; index += 1) {
-    const baseUrl = baseUrls[index];
+  // Skip hops that recently proved dead (quota refusals, connection errors):
+  // walking into them on every request is what makes signed-in pages slow
+  // while part of the chain is quota-dead. Known-dead hops still answer as a
+  // last resort, in chain order, exactly like before.
+  const orderedBaseUrls = orderNeonAuthHops(baseUrls);
+
+  for (let index = 0; index < orderedBaseUrls.length; index += 1) {
+    const baseUrl = orderedBaseUrls[index];
     const targetUrl = `${baseUrl}/${path}${search}`;
     let responseBody: ArrayBuffer;
     let upstream: Response;
@@ -367,7 +434,8 @@ export async function proxyNeonAuth(req: VercelRequest, res: VercelResponse, pat
       }
     } catch (error) {
       lastError = error;
-      if (index < baseUrls.length - 1) {
+      markNeonAuthHopFlaky(baseUrl);
+      if (index < orderedBaseUrls.length - 1) {
         console.warn("[Neon Auth proxy] Primary upstream failed, trying backup", error);
         continue;
       }
@@ -375,10 +443,12 @@ export async function proxyNeonAuth(req: VercelRequest, res: VercelResponse, pat
       return res.status(502).json({ error: "Neon Auth is temporarily unavailable." });
     }
     const body = Buffer.from(responseBody).toString("utf8");
-    if (index < baseUrls.length - 1 && isNeonAuthFailoverResponse(upstream.status, body)) {
+    if (index < orderedBaseUrls.length - 1 && isNeonAuthFailoverResponse(upstream.status, body)) {
+      markNeonAuthHopUnavailable(baseUrl);
       console.warn("[Neon Auth proxy] Primary auth project is unavailable, failing over to backup", upstream.status);
       continue;
     }
+    markNeonAuthHopAlive(baseUrl);
     forwardUpstreamResponse(upstream, res);
     // Authentication responses must never be reused after an OTP exchange. In
     // particular, a cached unauthenticated `get-session` response can otherwise

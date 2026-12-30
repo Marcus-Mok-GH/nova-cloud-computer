@@ -36,12 +36,22 @@ const {
   resetSupportBotRateLimits,
   supportClientKey,
   SupportBotError,
+  SUPPORT_BOT_SYSTEM_PROMPT,
 } = await import("./supportBot");
 
 beforeEach(() => {
   vi.clearAllMocks();
   resetSupportBotRateLimits();
   delete process.env.NOVA_SUPPORT_BOT_DAILY_LIMIT;
+});
+
+describe("SUPPORT_BOT_SYSTEM_PROMPT", () => {
+  it("describes signing in with an emailed 6-digit code", () => {
+    expect(SUPPORT_BOT_SYSTEM_PROMPT).toContain(
+      "Sign in at /sign-in with your email address: Nova emails you a 6-digit code"
+    );
+    expect(SUPPORT_BOT_SYSTEM_PROMPT).not.toMatch(/magic link/i);
+  });
 });
 
 describe("normalizeSupportMessages", () => {

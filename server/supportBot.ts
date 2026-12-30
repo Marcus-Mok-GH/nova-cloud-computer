@@ -61,7 +61,7 @@ const SUPPORT_BOT_BRIEF = `
 - Nova runs in any modern browser with nothing to install. Users can also reach their agent through Telegram and email.
 
 ## Getting started
-- Sign in with an email magic link at /sign-in. A new account gets a workspace automatically.
+- Sign in at /sign-in with your email address: Nova emails you a 6-digit code, and entering it creates your account automatically or signs you back in.
 - Signed-in users open their workspace at /app.
 - The public API documentation is at /docs/api.
 

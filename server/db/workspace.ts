@@ -175,7 +175,8 @@ export async function updateWorkspaceBrowserSandbox(workspaceId: number, sandbox
   await db.update(workspaces).set({ browserSandboxId: sandboxId }).where(eq(workspaces.id, workspaceId));
 }
 
-export async function getOrCreateWorkspace(ownerId: number) {
+/** Resolve the workspace database row without connecting to or creating its VM. */
+export async function getOrCreateWorkspaceRecord(ownerId: number) {
   const db = await requireDb();
   const existing = await db.select().from(workspaces).where(eq(workspaces.ownerId, ownerId)).limit(1);
   let workspace = existing[0];
@@ -185,6 +186,12 @@ export async function getOrCreateWorkspace(ownerId: number) {
     workspace = created[0];
   }
   if (!workspace) throw new Error("Nova could not create a workspace.");
+
+  return workspace;
+}
+
+export async function getOrCreateWorkspace(ownerId: number) {
+  const workspace = await getOrCreateWorkspaceRecord(ownerId);
 
   // The durable sandbox is already recorded: return the fresh row without
   // reconnecting or re-provisioning. VM/automation flows that need a live

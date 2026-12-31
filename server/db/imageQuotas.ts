@@ -17,7 +17,7 @@ import {
 } from "../credits";
 import { requireDb } from "./core";
 import { getUserRole } from "./users";
-import { getSubscriptionForUser } from "./credits";
+import { getSubscriptionForUser, isTestAccountForUser } from "./credits";
 
 /** Free accounts: three generated images per UTC day. */
 export const FREE_DAILY_IMAGE_GENERATIONS = 3;
@@ -48,6 +48,7 @@ export function getImageGenerationPolicyForAccount(
 }
 
 async function policyForUser(ownerId: number): Promise<ImageGenerationPolicy> {
+  if (await isTestAccountForUser(ownerId)) return getImageGenerationPolicyForAccount("developer", "paid");
   const role = await getUserRole(ownerId);
   const plan = (await getSubscriptionForUser(ownerId)).plan;
   return getImageGenerationPolicyForAccount(role, plan);

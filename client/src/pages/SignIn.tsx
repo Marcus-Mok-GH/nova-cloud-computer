@@ -15,6 +15,7 @@ import React, { FormEvent, useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { trpc } from "@/lib/trpc";
+import { TEST_ACCOUNT_HANDLE } from "@shared/const";
 
 /**
  * Pause between code sends. Long enough that a visitor mashing resend never
@@ -50,6 +51,33 @@ export default function SignIn() {
     return () => clearTimeout(timer);
   }, [resendIn]);
 
+  async function testAccountSignIn(submittedEmail: string) {
+    setPending(true);
+    setError(null);
+    const fallback = "Nova could not sign in the test account. Please try again.";
+    try {
+      const response = await fetch("/api/test-account/sign-in", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ handle: submittedEmail.trim() }) });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        setError(typeof body?.error === "string" && body.error ? body.error : fallback);
+        return;
+      }
+      await utils.auth.me.invalidate();
+      const user = await utils.auth.me.fetch();
+      if (user) {
+        clearPendingSignIn();
+        updateLastActiveTimestamp(user.id);
+        setLocation("/app");
+      } else {
+        setError("Signed in, but Nova could not load your account session. Please try again.");
+      }
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : fallback);
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function requestOTP(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     // Read the live input value at submit time: autofill, password managers,
@@ -58,6 +86,10 @@ export default function SignIn() {
     // "Invalid email address format" dead end for perfectly valid addresses.
     const submittedEmail = readSubmittedEmail(new FormData(event.currentTarget));
     setEmail(submittedEmail);
+    if (submittedEmail.trim() === TEST_ACCOUNT_HANDLE) {
+      await testAccountSignIn(submittedEmail);
+      return;
+    }
     const refusal = signInEmailError(submittedEmail);
     if (refusal) {
       setError(refusal);
@@ -255,7 +287,7 @@ export default function SignIn() {
             <p className="mt-4 text-xs leading-relaxed text-muted-foreground">Codes expire after a few minutes. If nothing arrives, check your spam folder before resending.</p>
           </div>
         ) : (
-          <form onSubmit={requestOTP} className="mt-7 space-y-4">
+          <form onSubmit={requestOTP} noValidate={email.trim() === TEST_ACCOUNT_HANDLE} className="mt-7 space-y-4">
             <label className="block text-sm font-semibold text-card-foreground">
               Email address
               <input className="mt-2 h-12 w-full rounded-xl border border-input bg-background px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground sm:text-sm focus:border-ring focus:ring-4 focus:ring-ring/15" name={EMAIL_INPUT_NAME} value={email} onChange={event => setEmail(event.target.value)} type="email" autoComplete="email" required placeholder="you@example.com" />

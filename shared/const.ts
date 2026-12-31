@@ -10,6 +10,15 @@ export const NOT_ADMIN_ERR_MSG = "You do not have required permission (10002)";
  * one address rather than assignable from the admin console.
  */
 export const SOLE_DEVELOPER_EMAIL = "mokmarcus068@gmail.com";
+/**
+ * The built-in test account: typing its handle alone in the sign-in box signs
+ * the visitor in with a server-minted first-party session - no email or OTP.
+ * It holds the Pro plan with unlimited usage, and each sign-in rotates the
+ * account's session epoch so only one device holds it at a time.
+ */
+export const TEST_ACCOUNT_HANDLE = "johndoe1007";
+/** The stable Nova identity (users.openId) backing the built-in test account. */
+export const TEST_ACCOUNT_OPEN_ID = "test_johndoe1007";
 /** Where users send requests for a higher API rate limit, and any other inquiry. */
 export const SUPPORT_EMAIL = "obedient_mayflower177@simplelogin.com";
 export function isDeveloperEmail(email: string | null | undefined): boolean {

@@ -5,9 +5,17 @@ import { getActiveBoostMultiplierForUser } from "./usageBoosts";
 import { getReferralBonusPoolForUser } from "./referrals";
 import { isDisposableEmail } from "@shared/disposableEmail";
 import type { ModelAccessTier } from "@shared/models";
+import { TEST_ACCOUNT_OPEN_ID } from "@shared/const";
 import { requireDb } from "./core";
 import { getOrCreateWorkspace } from "./workspace";
 import { getUserEmailForUser, getUserRole } from "./users";
+
+/** The built-in test account keeps Pro access and unlimited usage regardless of role or billing state. */
+export async function isTestAccountForUser(ownerId: number): Promise<boolean> {
+  const db = await requireDb();
+  const [row] = await db.select({ openId: users.openId }).from(users).where(eq(users.id, ownerId)).limit(1);
+  return row?.openId === TEST_ACCOUNT_OPEN_ID;
+}
 
 export async function getInferenceAllowanceForUser(ownerId: number) {
   const db = await requireDb();
@@ -26,6 +34,7 @@ export async function getInferenceAllowanceForUser(ownerId: number) {
  * table has not been renamed in the database.
  */
 export async function claimInferenceRequestForUser(ownerId: number, maxRequests: number | null) {
+  if (await isTestAccountForUser(ownerId)) return { usedRequests: 0 };
   if (maxRequests !== null && (!Number.isInteger(maxRequests) || maxRequests < 1)) return undefined;
   const db = await requireDb();
   const workspace = await getOrCreateWorkspace(ownerId);
@@ -44,13 +53,14 @@ export async function claimInferenceRequestForUser(ownerId: number, maxRequests:
 }
 
 export async function getDailyCreditStatusForUser(ownerId: number) {
+  const isTestAccount = await isTestAccountForUser(ownerId);
   const db = await requireDb();
   const now = new Date();
   const creditDay = getCreditDay(now);
   const [row] = await db.select().from(dailyCredits)
     .where(and(eq(dailyCredits.ownerId, ownerId), eq(dailyCredits.creditDay, creditDay)))
     .limit(1);
-  const role = await getUserRole(ownerId);
+  const role = isTestAccount ? "developer" : await getUserRole(ownerId);
   const plan = (await getSubscriptionForUser(ownerId)).plan;
   const disposableEmail = isDisposableEmail(await getUserEmailForUser(ownerId));
   const policy = getDailyCreditPolicyForAccount(role, plan, row?.region ?? DEFAULT_CREDIT_REGION, { disposableEmail });
@@ -104,9 +114,10 @@ export async function getDailyCreditStatusForUser(ownerId: number) {
  * role. A developer is unlimited: the claim always succeeds and records usage
  * without a cap. */
 export async function claimDailyCreditForUser(ownerId: number) {
+  const isTestAccount = await isTestAccountForUser(ownerId);
   const db = await requireDb();
   const creditDay = getCreditDay();
-  const role = await getUserRole(ownerId);
+  const role = isTestAccount ? "developer" : await getUserRole(ownerId);
   const plan = (await getSubscriptionForUser(ownerId)).plan;
   const disposableEmail = isDisposableEmail(await getUserEmailForUser(ownerId));
   const policy = getDailyCreditPolicyForAccount(role, plan, DEFAULT_CREDIT_REGION, { disposableEmail });
@@ -223,6 +234,7 @@ function isSubscriptionActive(status: string, periodEnd: Date | null) {
 
 /** The owner's subscription as billing and plan gating should see it. */
 export async function getSubscriptionForUser(ownerId: number): Promise<SubscriptionSummary> {
+  if (await isTestAccountForUser(ownerId)) return { plan: "paid", status: "active", provider: "test_account", currentPeriodEnd: null, cancelAtPeriodEnd: false, whopCheckoutConfigId: null };
   const db = await requireDb();
   const [row] = await db.select().from(userSubscriptions).where(eq(userSubscriptions.ownerId, ownerId)).limit(1);
   if (!row) {
@@ -259,6 +271,7 @@ export async function hasProAccessForUser(ownerId: number) {
  * account unlock the Plus models without unlocking the Pro ones.
  */
 export async function getModelAccessForUser(ownerId: number): Promise<ModelAccessTier> {
+  if (await isTestAccountForUser(ownerId)) return "pro";
   const role = await getUserRole(ownerId);
   if (role === "admin" || role === "developer") return "pro";
   const plan = (await getSubscriptionForUser(ownerId)).plan;
@@ -297,6 +310,7 @@ export async function getFreeTrialEndsAtForUser(ownerId: number): Promise<Date |
  * a trial, not a forever tier.
  */
 export async function hasActiveAccessForUser(ownerId: number): Promise<boolean> {
+  if (await isTestAccountForUser(ownerId)) return true;
   const plan = (await getSubscriptionForUser(ownerId)).plan;
   if (plan === "plus") return true;
   if (await hasProAccessForUser(ownerId)) return true; // a paid plan or a console-operator role

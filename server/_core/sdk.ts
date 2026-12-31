@@ -3,6 +3,7 @@ import {
   COOKIE_NAME,
   SEVEN_DAYS_MS,
   ONE_YEAR_MS,
+  TEST_ACCOUNT_OPEN_ID,
   decodeOAuthState,
   isDeveloperEmail,
 } from "@shared/const";
@@ -312,6 +313,10 @@ class SDKServer {
     const sessionUserId = session.openId;
     const signedInAt = new Date();
     let user = await db.getUserByOpenId(sessionUserId);
+
+    // The test account rotates its session epoch on every sign-in; every
+    // authentication path must enforce it, including REST routes outside tRPC.
+    if (session.openId === TEST_ACCOUNT_OPEN_ID && (typeof session.epoch !== "number" || !user || session.epoch !== user.sessionEpoch)) throw ForbiddenError("Invalid session cookie");
 
     // If user not in DB, sync from OAuth server automatically
     if (!user) {

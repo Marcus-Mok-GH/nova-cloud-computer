@@ -1,7 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
-import { TEST_ACCOUNT_OPEN_ID } from "@shared/const";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { COOKIE_NAME, TEST_ACCOUNT_OPEN_ID } from "@shared/const";
+import { ForbiddenError } from "@shared/_core/errors";
+import type { Request } from "express";
 
-vi.mock("../db", () => ({}));
+const mocks = vi.hoisted(() => ({
+  getUserByOpenId: vi.fn(),
+  upsertUser: vi.fn(),
+}));
+
+vi.mock("../db", () => mocks);
 vi.mock("./env", () => ({
   ENV: {
     appId: "test-app",
@@ -11,6 +18,56 @@ vi.mock("./env", () => ({
 }));
 
 import { sdk } from "./sdk";
+
+describe("authenticateRequest session epoch", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.upsertUser.mockResolvedValue(undefined);
+  });
+
+  function storedUser(openId: string) {
+    const user = { openId, name: "Session User", email: null, sessionEpoch: 7 };
+    mocks.getUserByOpenId.mockResolvedValue(user);
+    return user;
+  }
+
+  async function sessionRequest(openId: string, epoch?: number) {
+    const token = await sdk.createSessionToken(openId, { name: "Session User", epoch });
+    return { headers: { cookie: COOKIE_NAME + "=" + token } } as Request;
+  }
+
+  it("rejects a test-account token with an epoch below the stored epoch", async () => {
+    storedUser(TEST_ACCOUNT_OPEN_ID);
+    const req = await sessionRequest(TEST_ACCOUNT_OPEN_ID, 6);
+
+    await expect(sdk.authenticateRequest(req)).rejects.toEqual(ForbiddenError("Invalid session cookie"));
+    expect(mocks.upsertUser).not.toHaveBeenCalled();
+  });
+
+  it("authenticates a test-account token with the current epoch", async () => {
+    const user = storedUser(TEST_ACCOUNT_OPEN_ID);
+    const req = await sessionRequest(TEST_ACCOUNT_OPEN_ID, 7);
+
+    await expect(sdk.authenticateRequest(req)).resolves.toBe(user);
+    expect(mocks.upsertUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a test-account token without an epoch", async () => {
+    storedUser(TEST_ACCOUNT_OPEN_ID);
+    const req = await sessionRequest(TEST_ACCOUNT_OPEN_ID);
+
+    await expect(sdk.authenticateRequest(req)).rejects.toEqual(ForbiddenError("Invalid session cookie"));
+    expect(mocks.upsertUser).not.toHaveBeenCalled();
+  });
+
+  it("authenticates a regular-account token without an epoch", async () => {
+    const user = storedUser("regular-user");
+    const req = await sessionRequest("regular-user");
+
+    await expect(sdk.authenticateRequest(req)).resolves.toBe(user);
+    expect(mocks.upsertUser).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("session epoch claims", () => {
   it.each([0, 7])(

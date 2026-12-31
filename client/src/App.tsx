@@ -8,7 +8,6 @@ import { Route, Switch, useLocation, useSearch } from "wouter";
 import { lazy, Suspense, useEffect } from "react";
 import { rememberReferrerFromSearch } from "./lib/referralClaim";
 import ErrorBoundary from "./components/ErrorBoundary";
-import SupportBot from "./components/SupportBot";
 import { isSupportBotRoute } from "./lib/supportBot";
 import { LanguageProvider } from "./contexts/LanguageContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
@@ -120,13 +119,53 @@ function Router() {
   );
 }
 
+const SupportBot = lazy(() => import("./components/SupportBot"));
+
 /** The public Q&A widget is only mounted on the landing and docs pages. */
 function PublicSupportBot() {
   const [location] = useLocation();
-  return isSupportBotRoute(location) ? <SupportBot /> : null;
+  if (!isSupportBotRoute(location)) return null;
+  return (
+    <Suspense fallback={null}>
+      <SupportBot />
+    </Suspense>
+  );
+}
+
+let appPagesPrefetched = false;
+
+function prefetchAppPages() {
+  if (appPagesPrefetched) return;
+  appPagesPrefetched = true;
+  void Promise.allSettled([
+    import("./pages/Chats"),
+    import("./pages/Files"),
+    import("./pages/Agents"),
+    import("./pages/Automations"),
+    import("./pages/Deployments"),
+    import("./pages/Terminal"),
+    import("./pages/WorkspaceSettings"),
+    import("./pages/Profile"),
+    import("./pages/Billing"),
+    import("./pages/Status"),
+    import("./pages/More"),
+  ]);
 }
 
 function App() {
+  const [location] = useLocation();
+  const inApp = location.startsWith("/app");
+  // Warm the chunks once after first paint so later /app navigation is instant.
+  useEffect(() => {
+    if (!inApp || appPagesPrefetched) return;
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(prefetchAppPages);
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(prefetchAppPages, 1500);
+    return () => window.clearTimeout(timer);
+  }, [inApp]);
+
   return (
     <ErrorBoundary>
       <ThemeProvider defaultTheme="light" switchable>

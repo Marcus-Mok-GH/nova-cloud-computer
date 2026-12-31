@@ -11,6 +11,9 @@
       "source": "/api/(.*)",
       "destination": "/api/[...path].ts"
     },
+    { "source": "/app", "destination": "/app.html" },
+    { "source": "/app/", "destination": "/app.html" },
+    { "source": "/app/:path*", "destination": "/app.html" },
     {
       "source": "/((?!api/|assets/).*)",
       "destination": "/api/spa.ts"
@@ -28,6 +31,33 @@
     },
     {
       "source": "/(index\\.html)?",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, no-cache, must-revalidate, max-age=0"
+        }
+      ]
+    },
+    {
+      "source": "/app",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, no-cache, must-revalidate, max-age=0"
+        }
+      ]
+    },
+    {
+      "source": "/app/:path*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, no-cache, must-revalidate, max-age=0"
+        }
+      ]
+    },
+    {
+      "source": "/app.html",
       "headers": [
         {
           "key": "Cache-Control",

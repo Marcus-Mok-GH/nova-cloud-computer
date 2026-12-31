@@ -6,6 +6,8 @@
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FCF8F3" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17130F" />
     <meta name="description" content="A private cloud workspace for files, conversations, a terminal, and scheduled tasks. Ask Nova's AI agent to work in it and keep routines running in the cloud." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <!-- The tab icon must be the opaque favicon file, never the transparent
          header mark (logo-96): browsers composite favicons onto their own
          tab surfaces, which are often white, and the pale midnight /
@@ -212,6 +214,12 @@
         }, 8000);
       })();
     </script>
+    <!-- Exclude optional font CSS from the boot guard's reload-on-error path. -->
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display&display=swap"
+      data-boot-retry
+    />
     <style>
       /* Boot wordmark: the word is painted by the HTML parser before any
          JavaScript runs, so the first thing on screen is the brand rather than

@@ -111,20 +111,36 @@ function kickChainSyncForRequest(url: string | undefined) {
   }
 }
 
+export function shouldAwaitChainSyncCapture(
+  method: string | undefined,
+  url: string | undefined
+): boolean {
+  if (method !== "GET" && method !== "HEAD") return true;
+  const pathname = (url ?? "").split(/[?#]/)[0].toLowerCase();
+  if (isSchedulerSelfCallPath(pathname)) return true;
+
+  // Session authentication upserts users, and API-key authentication records usage.
+  return (
+    /^\/api\/(user-automations|status|speech|workspace\/files\/[^/]+\/preview)\/?$/.test(
+      pathname
+    ) || /^\/api\/(workspace\/)?v1\//.test(pathname)
+  );
+}
+
 /** Runs the database-backed bootstrap, unless the request needs no database at all. */
-async function prepareDatabaseForRequest(url: string | undefined) {
+async function prepareDatabaseForRequest(
+  method: string | undefined,
+  url: string | undefined
+) {
   if (!needsDatabaseBootstrap(url)) return;
+  // Overlap capture installation with the schema round trip on cold starts.
+  // Wait before writes so the triggers can journal the first write. Per-hop
+  // retries cover the rare race with table creation on a fresh database.
+  const captureReady = getCoDeployedModule()
+    .ensureChainSyncCaptureReady()
+    .catch(() => {});
   await ensureSchemaReady();
-  // Await journal-capture installation before the handler accepts writes:
-  // on a cold serverless start the fire-and-forget sync kick races the
-  // first write, and a write committed before its table's trigger exists
-  // leaves no journal entry (and no deletion proof for a later sweep).
-  // Best-effort per hop inside, so a down fallback cannot block serving.
-  try {
-    await getCoDeployedModule().ensureChainSyncCaptureReady();
-  } catch {
-    // Opportunistic bootstrap: the next request retries installation.
-  }
+  if (shouldAwaitChainSyncCapture(method, url)) await captureReady;
   kickProcessRecoverySweep();
   kickAutomationScheduler(url);
   kickChainSyncForRequest(url);
@@ -495,13 +511,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (proxyPath !== null) return proxyNeonAuth(req, res, proxyPath);
 
   if (isCoDeployedApiPath(req.query.path) || isCoDeployedApiPathFromRequestUrl(req.url)) {
-    await prepareDatabaseForRequest(req.url);
+    await prepareDatabaseForRequest(req.method, req.url);
     return getCoDeployedApp()(req, res);
   }
 
   const apiServiceUrl = process.env.API_SERVICE_URL?.replace(/\/$/, "").trim();
   if (apiServiceUrl) return proxyApiService(req, res, apiServiceUrl);
 
-  await prepareDatabaseForRequest(req.url);
+  await prepareDatabaseForRequest(req.method, req.url);
   return getCoDeployedApp()(req, res);
 }

@@ -4,13 +4,18 @@ import { BetterAuthVanillaAdapter } from "@neondatabase/neon-js/auth/vanilla/ada
 const remoteAuthUrl = import.meta.env.VITE_NEON_AUTH_URL as string | undefined;
 
 function isLocalHostname(hostname: string | undefined) {
-  return !hostname || hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+  return (
+    !hostname ||
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1"
+  );
 }
 
 export function resolveNeonAuthUrl(
   authUrl: string | undefined,
   appOrigin?: string,
-  appHostname?: string,
+  appHostname?: string
 ) {
   if (!authUrl || !appOrigin || isLocalHostname(appHostname)) return authUrl;
   return `${appOrigin.replace(/\/$/, "")}/api/neon-auth`;
@@ -19,7 +24,7 @@ export function resolveNeonAuthUrl(
 const authUrl = resolveNeonAuthUrl(
   remoteAuthUrl,
   typeof window === "undefined" ? undefined : window.location.origin,
-  typeof window === "undefined" ? undefined : window.location.hostname,
+  typeof window === "undefined" ? undefined : window.location.hostname
 );
 
 export const neonAuthFetchOptions = {
@@ -52,7 +57,10 @@ let rememberedJwt: StoredNeonJwt | null = null;
  *  under Node, where there is no window and nothing must be cached. */
 const canCacheJwt = typeof window !== "undefined";
 
-export function rememberNeonJwt(token: string | null | undefined, now = Date.now()) {
+export function rememberNeonJwt(
+  token: string | null | undefined,
+  now = Date.now()
+) {
   if (!isSignedJwt(token)) return null;
   const parsedExpiry = getJwtExpirationMs(token!);
   // A token whose expiry cannot be read is still worth caching for a short
@@ -103,9 +111,14 @@ function getJwtExpirationMs(token: string) {
   try {
     const [, payload] = token.split(".");
     const normalizedPayload = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const paddedPayload = normalizedPayload.padEnd(Math.ceil(normalizedPayload.length / 4) * 4, "=");
+    const paddedPayload = normalizedPayload.padEnd(
+      Math.ceil(normalizedPayload.length / 4) * 4,
+      "="
+    );
     const decodedPayload = JSON.parse(atob(paddedPayload)) as { exp?: unknown };
-    return typeof decodedPayload.exp === "number" ? decodedPayload.exp * 1000 : null;
+    return typeof decodedPayload.exp === "number"
+      ? decodedPayload.exp * 1000
+      : null;
   } catch {
     return null;
   }
@@ -127,12 +140,14 @@ export function extractNeonJwt(result: NeonTokenResult) {
 
 export async function getNeonJwtFromTokenEndpoint(
   baseUrl: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = fetch
 ) {
   try {
-    const response = await fetchImpl(`${baseUrl.replace(/\/$/, "")}/token`, { credentials: "include" });
+    const response = await fetchImpl(`${baseUrl.replace(/\/$/, "")}/token`, {
+      credentials: "include",
+    });
     if (!response.ok) return null;
-    const payload = await response.json() as { token?: string | null };
+    const payload = (await response.json()) as { token?: string | null };
     return rememberNeonJwt(payload.token);
   } catch {
     return null;
@@ -144,17 +159,40 @@ export async function getNeonJwtFromTokenEndpoint(
  * callback URL. Only after that exchange can `token()` yield the signed JWT
  * Nova sends to its protected API.
  */
-export async function exchangeNeonVerifierAndGetJwt(client: NeonAuthTokenClient) {
+export async function exchangeNeonVerifierAndGetJwt(
+  client: NeonAuthTokenClient
+) {
   const session = await client.getSession();
   const sessionJwt = rememberNeonJwt(extractNeonJwt(session));
   if (sessionJwt) return sessionJwt;
   return rememberNeonJwt(extractNeonJwt(await client.token()));
 }
 
-export async function getNeonAccessToken() {
-  if (!neonAuth || !authUrl) return null;
+let pendingAccessToken: Promise<string | null> | null = null;
+
+async function fetchAccessToken(
+  client: Pick<NeonAuthTokenClient, "getSession">,
+  baseUrl: string
+) {
+  const session = await client.getSession();
+  return (
+    rememberNeonJwt(extractNeonJwt(session)) ??
+    getNeonJwtFromTokenEndpoint(baseUrl)
+  );
+}
+
+export function getNeonAccessToken() {
+  if (!neonAuth || !authUrl) return Promise.resolve(null);
   const remembered = getRememberedNeonJwt();
-  if (remembered) return remembered;
-  const session = await neonAuth.getSession();
-  return rememberNeonJwt(extractNeonJwt(session)) ?? getNeonJwtFromTokenEndpoint(authUrl);
+  if (remembered) return Promise.resolve(remembered);
+  // Only the expiry-aware JWT cache should survive a completed lookup.
+  return (pendingAccessToken ??= fetchAccessToken(neonAuth, authUrl)
+    .catch(() => null)
+    .finally(() => {
+      pendingAccessToken = null;
+    }));
+}
+
+export function prefetchNeonAccessToken() {
+  return getNeonAccessToken();
 }

@@ -66,6 +66,7 @@ describe("runThinkerTask", () => {
     expect(options.model).toBe("community/morriszdweck/glm-5.3-flash-free");
     expect(options.apiUrl).toBe("https://gen.pollinations.ai/v1");
     expect(options.apiKey).toBe("sk-poll");
+    expect(options.reasoningEffort).toBe("max");
   });
 
   it("omits the context block when only the question is provided", async () => {

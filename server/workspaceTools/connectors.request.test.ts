@@ -24,7 +24,7 @@ describe("request_connector_connection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(isComposioConfigured).mockReturnValue(true);
-    states.mockResolvedValue({ connected: [], expired: [] });
+    states.mockResolvedValue({ connected: [], expired: [], errored: [] });
   });
 
   it("rejects missing, non-array, empty and partially invalid requests", async () => {
@@ -47,8 +47,20 @@ describe("request_connector_connection", () => {
     expect(states).not.toHaveBeenCalled();
   });
 
+  it.each([{ connectors: ["gmail"] }, { connectors: ["gmail", "github"] }])(
+    "withholds the panel for $connectors when the Gmail status check fails",
+    async ({ connectors }) => {
+      states.mockResolvedValue({ connected: [], expired: [], errored: ["gmail"] });
+      const response = await request(connectors);
+      expect(response.ok).toBe(false);
+      expect(response.result).toMatch(/Gmail.*retry/i);
+      expect(response).not.toHaveProperty("connectorsRequest");
+      expect(response).not.toHaveProperty("action");
+    }
+  );
+
   it("reports connected accounts without a panel", async () => {
-    states.mockResolvedValue({ connected: ["github", "gmail"], expired: [] });
+    states.mockResolvedValue({ connected: ["github", "gmail"], expired: [], errored: [] });
     const response = await request(["gmail", "github"]);
     expect(response.ok).toBe(true);
     expect(response.result).toMatch(/already connected.*Gmail.*GitHub/i);
@@ -56,7 +68,7 @@ describe("request_connector_connection", () => {
   });
 
   it("presents only missing accounts in request order and trims the reason", async () => {
-    states.mockResolvedValue({ connected: ["gmail"], expired: [] });
+    states.mockResolvedValue({ connected: ["gmail"], expired: [], errored: [] });
     const response = await request(
       ["vercel", "gmail", "github"],
       "  Deploy the app.  "
@@ -81,7 +93,7 @@ describe("request_connector_connection", () => {
   });
 
   it("explains requested expirations and drops duplicates and blank reasons", async () => {
-    states.mockResolvedValue({ connected: [], expired: ["gmail", "vercel"] });
+    states.mockResolvedValue({ connected: [], expired: ["gmail", "vercel"], errored: [] });
     const response = await request(["gmail", "gmail"], "  ");
     expect(response.connectorsRequest).toStrictEqual({ toolkits: ["gmail"] });
     expect(response.result).toMatch(

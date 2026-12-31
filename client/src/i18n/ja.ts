@@ -332,7 +332,7 @@ export const ja: Translations = {
   "settings.codex.device.copyError": "デバイスコードをコピーできませんでした。",
   "settings.connectors.status.title": "ステータスを確認",
   "settings.connectors.status.connected": "{{label}} は接続されています。Nova は現在使用できます。{{hint}}",
-  "settings.connectors.status.expired": "Nova は {{label}} を使用する前に再認証が必要です。",
+  "settings.connectors.status.expired": "{{label}} の承認が再接続が必要です。",
   "settings.connectors.status.disconnected": "他のタブで認証を完了すると、ここでステータスが自動的に更新されます。",
   "settings.connectors.status.refresh": "ステータスを更新",
   "settings.env.eyebrow": "環境変数",

@@ -378,7 +378,7 @@ export const en = {
   "settings.codex.device.copyError": "Could not copy the device code.",
   "settings.connectors.status.title": "Check status",
   "settings.connectors.status.connected": "{{label}} is connected - Nova can use it right now. {{hint}}",
-  "settings.connectors.status.expired": "Nova cannot use {{label}} until you reconnect.",
+  "settings.connectors.status.expired": "The {{label}} authorization needs to be reconnected.",
   "settings.connectors.status.disconnected": "After you finish the authorization in the other tab, the status here updates automatically.",
   "settings.connectors.status.refresh": "Refresh status",
 

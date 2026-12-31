@@ -332,7 +332,7 @@ export const zh: Translations = {
   "settings.codex.device.copyError": "无法复制设备码。",
   "settings.connectors.status.title": "检查状态",
   "settings.connectors.status.connected": "{{label}} 已连接——Nova 现在可以使用。{{hint}}",
-  "settings.connectors.status.expired": "Nova 在您重新授权 {{label}} 之前无法使用。",
+  "settings.connectors.status.expired": "{{label}} 授权需要重新连接。",
   "settings.connectors.status.disconnected": "完成其他标签页中的授权后，此处状态将自动更新。",
   "settings.connectors.status.refresh": "刷新状态",
   "settings.env.eyebrow": "环境变量",

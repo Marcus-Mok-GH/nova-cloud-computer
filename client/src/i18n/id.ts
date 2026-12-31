@@ -332,7 +332,7 @@ export const id: Translations = {
   "settings.codex.device.copyError": "Tidak dapat menyalin kode perangkat.",
   "settings.connectors.status.title": "Periksa status",
   "settings.connectors.status.connected": "{{label}} terhubung - Nova dapat menggunakannya sekarang. {{hint}}",
-  "settings.connectors.status.expired": "Nova tidak dapat menggunakan {{label}} sebelum Anda menghubungkannya.",
+  "settings.connectors.status.expired": "Otorisasi {{label}} perlu disambungkan kembali.",
   "settings.connectors.status.disconnected": "Setelah Anda menyelesaikan otorisasi di tab lain, status di sini akan diperbarui secara otomatis.",
   "settings.connectors.status.refresh": "Segarkan status",
   "settings.env.eyebrow": "Variabel lingkungan",

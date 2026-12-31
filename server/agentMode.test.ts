@@ -99,6 +99,7 @@ describe("chatModeAllowsTool", () => {
       "solve_equation",
       "research_web",
       "thinker",
+      "request_connector_connection",
       START_PLANNING_TOOL,
       START_BUILD_TOOL,
       // A first-turn request for a picture or a presentation is the whole

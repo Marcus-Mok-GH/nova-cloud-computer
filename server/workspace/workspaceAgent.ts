@@ -11,6 +11,7 @@ import { sleep } from "@shared/timing";
 import { languageForCountry } from "@shared/countries";
 import { languages } from "../../client/src/i18n/languages";
 import { isKimiK3Model, LLMFLUX_MODELS } from "@shared/models";
+import { ENV } from "../_core/env";
 import { isE2BConfigured, type E2BSandboxLike } from "../e2b";
 import {
   pauseAgentSandbox,
@@ -749,7 +750,13 @@ ${
       })();
       return sandboxWake;
     };
-    const { connected, expired } = await getConnectorToolkitStates(ownerId);
+    const { connected, expired, errored: _errored } =
+      await getConnectorToolkitStates(ownerId);
+    if (!connected.includes("github") && ENV.githubAccessToken) {
+      connected.push("github");
+      const index = expired.indexOf("github");
+      if (index !== -1) expired.splice(index, 1);
+    }
     const identity = await getUserIdentityForUser(ownerId);
     const communicationStyle = await getCommunicationStyleForUser(ownerId);
     // The language the user picked in Settings wins. Without one, the country

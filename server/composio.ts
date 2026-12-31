@@ -165,14 +165,7 @@ function connectedAccountToolkit(item: NonNullable<ConnectedAccountsResponse["it
   return item.toolkit?.slug?.toLowerCase() ?? null;
 }
 
-/** Reports the user's connection and authorization state for a toolkit. */
-export async function getComposioConnectionStatus(
-  ownerId: number,
-  toolkit: ComposioToolkit,
-  fetchImpl: typeof fetch = fetch
-): Promise<ComposioConnectionStatus> {
-  if (!isComposioConfigured())
-    return { configured: false, connected: false, needsReauth: false, status: "disconnected", connectedAccountId: null };
+async function listToolkitAccounts(ownerId: number, toolkit: ComposioToolkit, fetchImpl: typeof fetch) {
   const data = await composioRequest<ConnectedAccountsResponse>(
     `/api/v3/connected_accounts?user_id=${encodeURIComponent(composioUserId(ownerId))}&toolkit_slug=${toolkit}`,
     {},
@@ -182,13 +175,29 @@ export async function getComposioConnectionStatus(
   // params (verified live: it returns accounts for every user and toolkit in
   // the project), so scope client-side. Items that omit the toolkit field
   // still match, so an older payload cannot silently hide a real connection.
-  const accounts = (data.items ?? []).filter(item => {
+  return (data.items ?? []).filter(item => {
     if (item.user_id !== composioUserId(ownerId)) return false;
     const itemToolkit = connectedAccountToolkit(item);
     return itemToolkit === null || itemToolkit === toolkit;
   });
+}
+
+function selectToolkitAccount(accounts: NonNullable<ConnectedAccountsResponse["items"]>) {
   const active = accounts.find(item => item.status?.toUpperCase() === "ACTIVE");
   const expired = active ? undefined : accounts.find(item => item.status?.toUpperCase() === "EXPIRED");
+  return { active, expired };
+}
+
+/** Reports the user's connection and authorization state for a toolkit. */
+export async function getComposioConnectionStatus(
+  ownerId: number,
+  toolkit: ComposioToolkit,
+  fetchImpl: typeof fetch = fetch
+): Promise<ComposioConnectionStatus> {
+  if (!isComposioConfigured())
+    return { configured: false, connected: false, needsReauth: false, status: "disconnected", connectedAccountId: null };
+  const accounts = await listToolkitAccounts(ownerId, toolkit, fetchImpl);
+  const { active, expired } = selectToolkitAccount(accounts);
   return {
     configured: true,
     connected: Boolean(active),
@@ -199,27 +208,36 @@ export async function getComposioConnectionStatus(
 }
 
 /**
- * Deletes the user's active or expired account for a toolkit. Composio drops
+ * Delete the user's active and expired accounts for a toolkit. Composio drops
  * the stored credentials, so Nova loses access until the user connects again.
- * Returns the refreshed status after the deletion.
+ * Return the refreshed status after all deletions.
  */
 export async function deleteComposioConnection(
   ownerId: number,
   toolkit: ComposioToolkit,
   fetchImpl: typeof fetch = fetch
 ): Promise<ComposioConnectionStatus> {
-  const before = await getComposioConnectionStatus(ownerId, toolkit, fetchImpl);
-  if (!before.configured) return before;
-  if (!before.connectedAccountId)
+  if (!isComposioConfigured()) return getComposioConnectionStatus(ownerId, toolkit, fetchImpl);
+  const accounts = await listToolkitAccounts(ownerId, toolkit, fetchImpl);
+  const targets = accounts.filter(item => connectedAccountToolkit(item) === toolkit);
+  if (!targets.length) {
+    // Limit legacy payloads without toolkit slugs to the account shown in Settings.
+    const { active, expired } = selectToolkitAccount(accounts);
+    const account = active ?? expired;
+    if (account) targets.push(account);
+  }
+  if (!targets.length)
     throw new ComposioApiError(
       `${toolkitLabel(toolkit)} is not connected, so there is nothing to disconnect.`,
       404
     );
-  await composioRequest(
-    `/api/v3/connected_accounts/${encodeURIComponent(before.connectedAccountId)}`,
-    { method: "DELETE" },
-    fetchImpl
-  );
+  for (const account of targets) {
+    await composioRequest(
+      `/api/v3/connected_accounts/${encodeURIComponent(account.id)}`,
+      { method: "DELETE" },
+      fetchImpl
+    );
+  }
   return getComposioConnectionStatus(ownerId, toolkit, fetchImpl);
 }
 

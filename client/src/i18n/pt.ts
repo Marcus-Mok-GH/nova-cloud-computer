@@ -332,7 +332,7 @@ export const pt: Translations = {
   "settings.codex.device.copyError": "Não foi possível copiar o código de dispositivo.",
   "settings.connectors.status.title": "Verificar status",
   "settings.connectors.status.connected": "{{label}} está conectado – o Nova pode usá-lo agora. {{hint}}",
-  "settings.connectors.status.expired": "O Nova não pode usar {{label}} até que você reconecte.",
+  "settings.connectors.status.expired": "A autorização do {{label}} precisa ser reconectada.",
   "settings.connectors.status.disconnected": "Depois de concluir a autorização na outra aba, o status aqui será atualizado automaticamente.",
   "settings.connectors.status.refresh": "Atualizar status",
   "settings.env.eyebrow": "Variáveis de ambiente",

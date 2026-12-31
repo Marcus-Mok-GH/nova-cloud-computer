@@ -75,6 +75,17 @@ describe("ConnectorsRequestToolActivity", () => {
     expect(render()).toContain("Reconnect Gmail</button>");
   });
 
+  it.each([
+    ["toolkit", { data: { toolkits: { gmail: { connected: false, status: "error" } } } }],
+    ["query", { isError: true, data: undefined }],
+  ] as const)("offers a retry when the %s status lookup fails", (_, status) => {
+    useStatus.mockReturnValueOnce(status);
+    const markup = render();
+    expect(markup).toContain("Couldn&#x27;t check the connection status.");
+    expect(markup).toContain("Retry</button>");
+    expect(markup).not.toContain("Connect Gmail</button>");
+  });
+
   it("waits for status before offering authorization", () => {
     useStatus.mockReturnValueOnce({ isLoading: true });
     const markup = render();

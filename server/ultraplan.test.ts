@@ -117,6 +117,7 @@ describe("ultraplanAllowsTool", () => {
       "solve_equation",
       "research_web",
       "thinker",
+      "request_connector_connection",
       "create_plan",
       "edit_plan",
     ])

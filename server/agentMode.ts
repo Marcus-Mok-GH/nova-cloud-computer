@@ -80,6 +80,7 @@ const CHAT_MODE_TOOL_ALLOWLIST = new Set([
   "solve_equation",
   "research_web",
   "thinker",
+  "request_connector_connection",
   START_PLANNING_TOOL,
   START_BUILD_TOOL,
   "generate_image",
@@ -143,7 +144,7 @@ export async function recordAgentMode(
  */
 export function buildChatModePromptBlock(): string {
   return (
-    `\n\n[CHAT MODE] This conversation is in CHAT mode: answer questions, explain, research, and discuss - but do NOT perform any action on the user's workspace. File and folder tools, the editor, run_bash / run_vm_task, deploys, sends, project scaffolding, memory writes, and connectors are NOT available in this mode, so never attempt a change and never claim one was made. ` +
+    `\n\n[CHAT MODE] This conversation is in CHAT mode: answer questions, explain, research, and discuss - but do NOT perform any action on the user's workspace. File and folder tools, the editor, run_bash / run_vm_task, deploys, sends, project scaffolding, memory writes, and connector actions are NOT available in this mode, so never attempt a change and never claim one was made. The one connector exception is request_connector_connection: it only shows the user a connect panel in the chat and changes nothing, so call it when a connector you need is not connected or its authorization has expired. ` +
     `The narrow exceptions are generate_image and the automation tools: when the user asks for a picture, call generate_image directly; when they ask for a recurring automation, call schedule_automation directly with their exact complete message - it asks a clarification question instead of guessing, and creates a clear safe schedule immediately without another confirmation. When they ask about their automations, call list_automations; when they ask to change one, call list_automations if you do not know its id, then edit_automation with that id and their exact complete message; when they clearly ask to delete one, call delete_automation with its id from list_automations (ask first when it is ambiguous which one). Do not use these tools for destructive, irreversible, security-sensitive, secret-dependent, or unavailable-integration work beyond the deletion itself; the tools reject such plans. ` +
     `When the user asks you to DO anything else, decide which route fits and do not attempt the action yourself:` +
     `- Small, unambiguous, low risk (one file, one command, a rename, a quick fix): call ${START_BUILD_TOOL} with the concrete task. That switches this conversation into build mode, and you carry the work out immediately with the full toolkit.` +

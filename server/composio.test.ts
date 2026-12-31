@@ -205,6 +205,44 @@ describe("Composio connector client", () => {
     );
   });
 
+  it("deletes both active and expired accounts before refreshing the status", async () => {
+    const items = [
+      { id: "active", user_id: "nova-user-8", status: "ACTIVE", toolkit: { slug: "gmail" } },
+      { id: "expired", user_id: "nova-user-8", status: "EXPIRED", toolkit: "gmail" },
+      { id: "other", user_id: "nova-user-9", status: "ACTIVE", toolkit: "gmail" },
+    ];
+    const deleted: string[] = [];
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        deleted.push(String(url).split("/").pop()!);
+        return composioResponse({ success: true });
+      }
+      return composioResponse({ items: items.filter(item => !deleted.includes(item.id)) });
+    });
+    const after = await deleteComposioConnection(8, "gmail", fetchImpl);
+    expect(deleted).toEqual(["active", "expired"]);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(after).toEqual({ configured: true, connected: false, status: "disconnected", needsReauth: false, connectedAccountId: null });
+  });
+
+  it("deletes only the selected legacy account and leaves other toolkits alone", async () => {
+    const items = [
+      { id: "github", user_id: "nova-user-8", status: "ACTIVE", toolkit: "github" },
+      { id: "expired", user_id: "nova-user-8", status: "EXPIRED" },
+      { id: "active", user_id: "nova-user-8", status: "ACTIVE" },
+    ];
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(composioResponse({ items }))
+      .mockResolvedValueOnce(composioResponse({ success: true }))
+      .mockResolvedValueOnce(composioResponse({ items: items.slice(0, 2) }));
+    await deleteComposioConnection(8, "gmail", fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl).toHaveBeenNthCalledWith(2,
+      expect.stringContaining("/api/v3/connected_accounts/active"),
+      expect.objectContaining({ method: "DELETE" })
+    );
+  });
+
   it("refuses to disconnect when the toolkit is not connected", async () => {
     const fetchImpl = vi.fn(async () => composioResponse({ items: [] }));
     await expect(deleteComposioConnection(8, "gmail", fetchImpl)).rejects.toMatchObject({

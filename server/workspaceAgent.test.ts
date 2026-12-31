@@ -7427,12 +7427,13 @@ describe("connector tool gating", () => {
   });
 
   it("explains expired authorizations without offering their tools", async () => {
-    const { connected, expired } = await getConnectorToolkitStates(1, async (_, toolkit) => {
+    const { connected, expired, errored } = await getConnectorToolkitStates(1, async (_, toolkit) => {
       if (toolkit === "vercel") throw new Error("status unavailable");
       return { connected: toolkit === "github", needsReauth: toolkit === "gmail" };
     });
     expect(connected).toEqual(["github"]);
     expect(expired).toEqual(["gmail"]);
+    expect(errored).toEqual(["vercel"]);
     const line = connectorStatusLine(connected, expired);
     expect(line).toContain("Gmail is connected but its authorization has expired");
     expect(line).toContain("Only GitHub tools are available");

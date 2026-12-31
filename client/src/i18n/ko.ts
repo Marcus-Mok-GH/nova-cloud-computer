@@ -332,7 +332,7 @@ export const ko: Translations = {
   "settings.codex.device.copyError": "기기 코드를 복사할 수 없습니다.",
   "settings.connectors.status.title": "상태 확인",
   "settings.connectors.status.connected": "{{label}}가 연결되었습니다 - Nova가 즉시 사용할 수 있습니다. {{hint}}",
-  "settings.connectors.status.expired": "Nova는 {{label}}을(를) 다시 연결할 때까지 사용할 수 없습니다.",
+  "settings.connectors.status.expired": "{{label}} 인증이 다시 연결되어야 합니다.",
   "settings.connectors.status.disconnected": "다른 탭에서 인증을 완료하면 여기의 상태가 자동으로 업데이트됩니다.",
   "settings.connectors.status.refresh": "상태 새로 고침",
   "settings.env.eyebrow": "환경 변수",

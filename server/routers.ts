@@ -856,7 +856,7 @@ export const appRouter = router({
         } catch (error) {
           // Composio rejected the request (bad key, network, etc.) - surface that
           // instead of letting the client render "key missing" for a key that exists.
-          return [toolkit, { configured: keyLength > 0, connected: false, status: "error", connectedAccountId: null, error: error instanceof Error ? error.message : "Composio request failed" }] as const;
+          return [toolkit, { configured: keyLength > 0, connected: false, needsReauth: false, status: "error", connectedAccountId: null, error: error instanceof Error ? error.message : "Composio request failed" }] as const;
         }
       }));
       return { keyLength, toolkits: Object.fromEntries(entries) };

@@ -475,6 +475,10 @@ const {
   unifiedDiff,
 } = await import("./workspace/workspaceAgent");
 
+const { getConnectorToolkitStates, connectorStatusLine } = await import(
+  "./workspace/workspaceConnectors"
+);
+
 // A well-formed end_turn tool call carrying the final reply.
 const endTurnCall = (reply: string) => ({
   id: "call-end",
@@ -7417,6 +7421,21 @@ describe("connector tool gating", () => {
     };
     const connected = await getConnectedConnectorToolkits(1, check as never);
     expect(connected).toEqual(["github", "vercel"]);
+  });
+
+  it("explains expired authorizations without offering their tools", async () => {
+    const { connected, expired } = await getConnectorToolkitStates(1, async (_, toolkit) => {
+      if (toolkit === "vercel") throw new Error("status unavailable");
+      return { connected: toolkit === "github", needsReauth: toolkit === "gmail" };
+    });
+    expect(connected).toEqual(["github"]);
+    expect(expired).toEqual(["gmail"]);
+    const line = connectorStatusLine(connected, expired);
+    expect(line).toContain("Gmail is connected but its authorization has expired");
+    expect(line).toContain("Only GitHub tools are available");
+    expect(connectorStatusLine([], expired)).toMatch(
+      /^no connectors are connected right now.*Gmail.*reconnect it in Settings/
+    );
   });
 
   it("reports only connected toolkits", async () => {

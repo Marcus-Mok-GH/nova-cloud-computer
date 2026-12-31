@@ -260,6 +260,7 @@ import {
 } from "./workspacePrompt";
 import {
   getConnectedConnectorToolkits,
+  getConnectorToolkitStates,
   workspaceToolsForConnectors,
   emailReplyAllowsTool,
   connectorStatusLine,
@@ -748,7 +749,7 @@ ${
       })();
       return sandboxWake;
     };
-    const connectedConnectors = await getConnectedConnectorToolkits(ownerId);
+    const { connected, expired } = await getConnectorToolkitStates(ownerId);
     const identity = await getUserIdentityForUser(ownerId);
     const communicationStyle = await getCommunicationStyleForUser(ownerId);
     // The language the user picked in Settings wins. Without one, the country
@@ -1043,7 +1044,7 @@ ${
         options.scheduleUserMessage !== undefined &&
         (options.channel === "telegram" ||
           (options.channel === "web" && Boolean(effectiveScheduleTimezone))));
-    const allTools = workspaceToolsForConnectors(connectedConnectors).filter(
+    const allTools = workspaceToolsForConnectors(connected).filter(
       tool =>
         !(options.channel === "telegram" &&
           (tool.function.name === "follow_up" ||
@@ -1126,7 +1127,7 @@ ${
             "{{mode}}",
             agentMode === "chat" ? buildChatModePromptBlock() : ""
           )
-          .replace("{{connectors}}", connectorStatusLine(connectedConnectors))
+          .replace("{{connectors}}", connectorStatusLine(connected, expired))
           .replace("{{deployments}}", deploymentsLine)
           .replace("{{environment_variables}}", environmentVarsLine)
           .replace(

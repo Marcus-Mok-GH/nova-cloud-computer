@@ -40,7 +40,8 @@ export class ComposioApiError extends Error {
 export type ComposioConnectionStatus = {
   configured: boolean;
   connected: boolean;
-  status: "active" | "disconnected" | "error";
+  needsReauth: boolean;
+  status: "active" | "expired" | "disconnected" | "error";
   connectedAccountId: string | null;
 };
 
@@ -164,14 +165,14 @@ function connectedAccountToolkit(item: NonNullable<ConnectedAccountsResponse["it
   return item.toolkit?.slug?.toLowerCase() ?? null;
 }
 
-/** Reports whether the user's GitHub account is connected through Composio. */
+/** Reports the user's connection and authorization state for a toolkit. */
 export async function getComposioConnectionStatus(
   ownerId: number,
   toolkit: ComposioToolkit,
   fetchImpl: typeof fetch = fetch
 ): Promise<ComposioConnectionStatus> {
   if (!isComposioConfigured())
-    return { configured: false, connected: false, status: "disconnected", connectedAccountId: null };
+    return { configured: false, connected: false, needsReauth: false, status: "disconnected", connectedAccountId: null };
   const data = await composioRequest<ConnectedAccountsResponse>(
     `/api/v3/connected_accounts?user_id=${encodeURIComponent(composioUserId(ownerId))}&toolkit_slug=${toolkit}`,
     {},
@@ -181,22 +182,24 @@ export async function getComposioConnectionStatus(
   // params (verified live: it returns accounts for every user and toolkit in
   // the project), so scope client-side. Items that omit the toolkit field
   // still match, so an older payload cannot silently hide a real connection.
-  const account = (data.items ?? []).find(item => {
+  const accounts = (data.items ?? []).filter(item => {
     if (item.user_id !== composioUserId(ownerId)) return false;
-    if ((item.status ?? "").toUpperCase() !== "ACTIVE") return false;
     const itemToolkit = connectedAccountToolkit(item);
     return itemToolkit === null || itemToolkit === toolkit;
   });
+  const active = accounts.find(item => item.status?.toUpperCase() === "ACTIVE");
+  const expired = active ? undefined : accounts.find(item => item.status?.toUpperCase() === "EXPIRED");
   return {
     configured: true,
-    connected: Boolean(account),
-    status: account ? "active" : "disconnected",
-    connectedAccountId: account?.id ?? null,
+    connected: Boolean(active),
+    needsReauth: Boolean(expired),
+    status: active ? "active" : expired ? "expired" : "disconnected",
+    connectedAccountId: (active ?? expired)?.id ?? null,
   };
 }
 
 /**
- * Deletes the user's active connected account for a toolkit. Composio drops
+ * Deletes the user's active or expired account for a toolkit. Composio drops
  * the stored credentials, so Nova loses access until the user connects again.
  * Returns the refreshed status after the deletion.
  */
@@ -205,10 +208,9 @@ export async function deleteComposioConnection(
   toolkit: ComposioToolkit,
   fetchImpl: typeof fetch = fetch
 ): Promise<ComposioConnectionStatus> {
-  if (!isComposioConfigured())
-    return { configured: false, connected: false, status: "disconnected", connectedAccountId: null };
   const before = await getComposioConnectionStatus(ownerId, toolkit, fetchImpl);
-  if (!before.connected || !before.connectedAccountId)
+  if (!before.configured) return before;
+  if (!before.connectedAccountId)
     throw new ComposioApiError(
       `${toolkitLabel(toolkit)} is not connected, so there is nothing to disconnect.`,
       404

@@ -4,17 +4,81 @@
  * the per-call context built there.
  */
 import {
+  COMPOSIO_TOOLKITS,
   ComposioApiError,
   GITHUB_OPERATIONS,
   executeComposioTool,
   executeGithubOperation,
+  isComposioConfigured,
   isComposioToolkit,
   isGithubOperation,
   listComposioTools,
   toolkitLabel,
 } from "../composio";
+import { getConnectorToolkitStates } from "../workspace/workspaceConnectors";
 import { type ToolCtx, type ToolExecution } from "./types";
 import { toolGithubClone } from "./githubClone";
+
+export async function toolRequestConnectorConnection(
+  ctx: ToolCtx
+): Promise<ToolExecution> {
+  const { args, ownerId } = ctx;
+  const { connectors } = args;
+  if (
+    !Array.isArray(connectors) ||
+    !connectors.length ||
+    !connectors.every(isComposioToolkit)
+  )
+    return {
+      ok: false,
+      result: `connectors must be a non-empty array of: ${COMPOSIO_TOOLKITS.join(", ")}.`,
+    };
+  if (!isComposioConfigured())
+    return {
+      ok: false,
+      result:
+        "Connectors are not configured on this workspace. The workspace owner must set them up first.",
+    };
+
+  const requested = Array.from(new Set(connectors));
+  const { connected, expired } = await getConnectorToolkitStates(ownerId);
+  const missing = requested.filter(toolkit => !connected.includes(toolkit));
+  const already = requested.filter(toolkit => connected.includes(toolkit));
+  const status = already.length
+    ? "Already connected: " + already.map(toolkitLabel).join(", ") + "."
+    : "";
+  if (!missing.length) return { ok: true, result: status };
+
+  const labels = missing.map(toolkitLabel).join(", ");
+  const reason =
+    typeof args.reason === "string"
+      ? args.reason.trim().slice(0, 240).trimEnd()
+      : undefined;
+  return {
+    ok: true,
+    connectorsRequest: { toolkits: missing, ...(reason ? { reason } : {}) },
+    result: [
+      "The connect panel is now shown in the web chat for " + labels + ".",
+      status,
+      ...missing
+        .filter(toolkit => expired.includes(toolkit))
+        .map(
+          toolkit =>
+            toolkitLabel(toolkit) +
+            " authorization expired. The account must be reconnected."
+        ),
+      "Ask the user to connect there, then retry the original request once authorization finishes.",
+      "In channels without the web chat (e.g. Telegram), tell the user to open their Nova workspace in the browser.",
+    ]
+      .filter(Boolean)
+      .join(" "),
+    action: {
+      kind: "connector",
+      name: "Connect panel: " + labels,
+      operation: "presented",
+    },
+  };
+}
 
 export async function toolGithub(ctx: ToolCtx): Promise<ToolExecution> {
   const { args, str, ownerId } = ctx;

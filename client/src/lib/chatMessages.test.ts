@@ -35,6 +35,34 @@ const toolActivity: ToolActivity = {
 
 const persistedToolMessage = `${TOOL_ACTIVITY_MESSAGE_PREFIX}${JSON.stringify(toolActivity)}`;
 
+describe("connector request activity payload", () => {
+  const parse = (connectorsRequest: unknown) => parsePersistedToolActivity(
+    TOOL_ACTIVITY_MESSAGE_PREFIX + JSON.stringify({
+      ...toolActivity, name: "request_connector_connection", connectorsRequest,
+    })
+  )?.connectorsRequest;
+
+  it("preserves valid requests and normalizes duplicates and whitespace", () => {
+    const request = { toolkits: ["gmail", "github", "vercel"], reason: "Need inbox access" };
+    expect(parse(request)).toEqual(request);
+    expect(parse({
+      toolkits: ["gmail", "github", "gmail", "vercel"], reason: " Need inbox access ",
+    })).toEqual(request);
+    expect(parse({ toolkits: ["github"] })).toEqual({ toolkits: ["github"] });
+  });
+
+  it.each([
+    { toolkits: ["gmail", "unknown"] },
+    { toolkits: [] },
+    { toolkits: "github" },
+    { toolkits: ["gmail"], reason: "   " },
+    { toolkits: ["gmail"], reason: 123 },
+    { toolkits: ["gmail"], reason: "x".repeat(241) },
+  ])("drops invalid request %j", request => {
+    expect(parse(request)).toBeUndefined();
+  });
+});
+
 describe("file preview activity payload", () => {
   it("accepts bounded text and raster image previews and rejects invalid payloads", () => {
     const parse = (preview: unknown) => parsePersistedToolActivity(

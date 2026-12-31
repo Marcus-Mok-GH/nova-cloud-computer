@@ -663,6 +663,32 @@ export const WORKSPACE_TOOLS: GatewayToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "request_connector_connection",
+      description:
+        "Show the user a connect panel in the chat for one or more connectors (GitHub, Gmail, Vercel) they must authorize before their tools can be used. Call it whenever the work needs a connector that is not connected or whose authorization has expired. Already-connected connectors are reported back and are not shown again.",
+      parameters: {
+        type: "object",
+        properties: {
+          connectors: {
+            type: "array",
+            items: { type: "string", enum: ["github", "gmail", "vercel"] },
+            minItems: 1,
+            maxItems: 3,
+            description: "The connectors the work requires.",
+          },
+          reason: {
+            type: "string",
+            description:
+              "One short line shown to the user explaining why access is needed.",
+          },
+        },
+        required: ["connectors"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "github",
       description:
         "Use GitHub through Nova's stable connector interface. Do not search for raw GitHub actions, GitHub App installations, or event endpoints. For every repository operation, pass repo as owner/name (for example 'octocat/Hello-World'). Use number for an issue or pull request number. Search repositories is limited to the connected account by default; use scope:'public' only when the user explicitly asks for public repositories outside their account. When the user says 'my repo' or asks to clone a repository, never accept an arbitrary public match: verify the returned owner and repository before proceeding, and ask for clarification when multiple matches remain. clone_repository downloads the repository archive through the connected account and unpacks its text files into a workspace folder named after the repository (or destination). Only include fields relevant to the selected operation. Requires GitHub to be connected in Settings.",

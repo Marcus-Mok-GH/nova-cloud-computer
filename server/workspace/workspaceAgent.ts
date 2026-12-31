@@ -2152,6 +2152,9 @@ ${
           ...(execution.generatedImage
             ? { image: execution.generatedImage }
             : {}),
+          ...(execution.connectorsRequest
+            ? { connectorsRequest: execution.connectorsRequest }
+            : {}),
           ...(execution.preview ? { preview: execution.preview } : {}),
         });
         messages.push({

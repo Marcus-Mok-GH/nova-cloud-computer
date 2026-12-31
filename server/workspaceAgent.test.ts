@@ -7359,6 +7359,9 @@ describe("connector tool gating", () => {
   it("drops connector tools when nothing is connected", () => {
     const tools = workspaceToolsForConnectors([]);
     expect(
+      tools.find(tool => tool.function.name === "request_connector_connection")
+    ).toBeDefined();
+    expect(
       tools.find(tool => tool.function.name === "use_connector_tool")
     ).toBeUndefined();
     expect(

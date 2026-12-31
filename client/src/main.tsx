@@ -2,11 +2,16 @@ import { createRoot, hydrateRoot } from "react-dom/client";
 import { AppTree, createAppQueryClient, createAppTrpcClient } from "./appTree";
 import { beginLanguageHydrationPass } from "./contexts/LanguageContext";
 import { beginHydrationPass } from "./contexts/ThemeContext";
+import { prefetchNeonAccessToken } from "./lib/neonAuth";
 import "./index.css";
 
 // The bundle loaded, so the boot guard's auto-reload can arm again for any
 // future load that fails (e.g. a deploy invalidating cached hashed chunks).
-try { sessionStorage.removeItem("nova_boot_reload"); } catch { /* storage unavailable */ }
+try {
+  sessionStorage.removeItem("nova_boot_reload");
+} catch {
+  /* storage unavailable */
+}
 
 // Drop the boot guard's recovery marker from the address bar now that boot succeeded.
 try {
@@ -15,7 +20,9 @@ try {
     url.searchParams.delete("nr");
     history.replaceState(null, "", url);
   }
-} catch { /* URL/history unavailable */ }
+} catch {
+  /* URL/history unavailable */
+}
 // A route chunk can fail to load after a deploy: the cached index.html still
 // references the previous hashed chunks, and once a not-yet-visited route's
 // import 404s, React only has the error screen to offer. The boot guard in
@@ -35,6 +42,10 @@ window.addEventListener("vite:preloadError", () => {
   url.searchParams.set("nr", "1");
   location.replace(url.href);
 });
+
+// Overlap the Neon round trip with React mount so the first tRPC batch
+// can reuse the pending request or the JWT it already returned.
+if (typeof window !== "undefined") void prefetchNeonAccessToken();
 
 const queryClient = createAppQueryClient();
 const trpcClient = createAppTrpcClient();

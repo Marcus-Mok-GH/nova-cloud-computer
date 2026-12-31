@@ -1,9 +1,17 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   DEFAULT_LANGUAGE,
   languages,
   languageDirection,
   languageLocale,
+  loadTranslations,
   resolveLanguage,
   translate,
   type LanguageOption,
@@ -38,7 +46,8 @@ function readStoredLanguage(): string | null {
 function detectBrowserLanguage(): string | null {
   try {
     const detected = resolveLanguage(navigator.language);
-    return detected === DEFAULT_LANGUAGE && !navigator.language.toLowerCase().startsWith("en")
+    return detected === DEFAULT_LANGUAGE &&
+      !navigator.language.toLowerCase().startsWith("en")
       ? null
       : detected;
   } catch {
@@ -72,7 +81,9 @@ interface LanguageContextType {
   tPlural: TranslatePluralFn;
 }
 
-const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
+const LanguageContext = createContext<LanguageContextType | undefined>(
+  undefined
+);
 
 function makeTranslate(language: string): TranslateFn {
   return (key, vars) => translate(language, key, vars);
@@ -94,16 +105,42 @@ const fallbackValue: LanguageContextType = {
   setLanguage: () => {},
   t: makeTranslate(DEFAULT_LANGUAGE),
   tPlural: (oneKey, otherKey, count, vars) =>
-    translate(DEFAULT_LANGUAGE, count === 1 ? oneKey : otherKey, { ...vars, count }),
+    translate(DEFAULT_LANGUAGE, count === 1 ? oneKey : otherKey, {
+      ...vars,
+      count,
+    }),
 };
 
+function selectLanguage(language: string) {
+  return {
+    language,
+    loading: language === DEFAULT_LANGUAGE ? null : loadTranslations(language),
+  };
+}
+
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [language, setLanguageState] = useState<string>(() => {
-    // The hydration render skips the stored language so its markup matches the
-    // server's; the effect below adopts it once that render has committed.
-    if (hydrationPass) return DEFAULT_LANGUAGE;
-    return readStoredLanguage() ?? detectBrowserLanguage() ?? DEFAULT_LANGUAGE;
+  const [selection, setSelection] = useState(() => {
+    // Start downloading during mount, but keep SSR and hydration in English.
+    if (typeof window === "undefined" || hydrationPass)
+      return selectLanguage(DEFAULT_LANGUAGE);
+    return selectLanguage(
+      readStoredLanguage() ?? detectBrowserLanguage() ?? DEFAULT_LANGUAGE
+    );
   });
+  const { language, loading } = selection;
+  const setLanguage = useCallback((id: string) => {
+    setSelection(selectLanguage(resolveLanguage(id)));
+  }, []);
+
+  useEffect(() => {
+    if (!loading) return;
+    void loading.then(() => {
+      // Refresh translation callbacks only if this request is still active.
+      setSelection(current =>
+        current.loading === loading ? { ...current, loading: null } : current
+      );
+    });
+  }, [loading]);
 
   // True for the render that adopts the server markup (armed by
   // beginLanguageHydrationPass) until the stored language has been applied.
@@ -114,7 +151,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       pendingHydrationAdoption.current = false;
       const stored = readStoredLanguage();
       if (stored && stored !== language) {
-        setLanguageState(stored);
+        setLanguage(stored);
         return;
       }
     }
@@ -125,9 +162,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* ignore write failures */
     }
-  }, [language]);
-
-  const setLanguage = useCallback((id: string) => setLanguageState(resolveLanguage(id)), []);
+  }, [language, setLanguage]);
 
   const value = useMemo<LanguageContextType>(() => {
     const t = makeTranslate(language);
@@ -139,9 +174,13 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       t,
       tPlural: makeTranslatePlural(t),
     };
-  }, [language, setLanguage]);
+  }, [language, loading, setLanguage]);
 
-  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
+  return (
+    <LanguageContext.Provider value={value}>
+      {children}
+    </LanguageContext.Provider>
+  );
 }
 
 /**

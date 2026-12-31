@@ -1,7 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_LANGUAGE, languages, languageDirection, resolveLanguage, translate } from "@/i18n";
+import {
+  DEFAULT_LANGUAGE,
+  languages,
+  languageDirection,
+  resolveLanguage,
+  loadTranslations,
+  translate,
+} from "@/i18n";
 import { LanguageProvider, useTranslation } from "./LanguageContext";
 
 type LanguageModule = typeof import("./LanguageContext");
@@ -23,6 +30,7 @@ function renderLanguage(module: LanguageModule): string {
  * one-time hydration flag cannot leak into other tests.
  */
 async function loadWithStoredLanguage(id: string) {
+  vi.stubGlobal("window", {});
   const stored = new Map<string, string>([["nova.language", id]]);
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => stored.get(key) ?? null,
@@ -62,16 +70,33 @@ describe("language catalog", () => {
 
   it("reports each language's text direction", () => {
     expect(languageDirection("ar")).toBe("rtl");
-    expect(languages.filter(language => languageDirection(language.id) === "rtl")).toEqual([
-      expect.objectContaining({ id: "ar" }),
-    ]);
-    for (const id of languages.map(language => language.id).filter(id => id !== "ar")) {
+    expect(
+      languages.filter(language => languageDirection(language.id) === "rtl")
+    ).toEqual([expect.objectContaining({ id: "ar" })]);
+    for (const id of languages
+      .map(language => language.id)
+      .filter(id => id !== "ar")) {
       expect(languageDirection(id)).toBe("ltr");
     }
   });
 });
 
 describe("translate", () => {
+  it("uses English until the requested client dictionary arrives", async () => {
+    vi.stubGlobal("window", {});
+    const loading = loadTranslations("fr");
+    expect(translate("fr", "common.save")).toBe("Save");
+    await loading;
+    expect(translate("fr", "common.save")).toBe("Enregistrer");
+    await loadTranslations("klingon");
+    expect(translate("klingon", "common.save")).toBe("Save");
+  });
+
+  it("keeps server lookups in English", async () => {
+    await loadTranslations("es");
+    expect(translate("es", "common.save")).toBe("Save");
+  });
+
   it("looks up keys per language with English fallback", () => {
     expect(translate("en", "common.save")).toBe("Save");
     for (const language of languages) {
@@ -85,8 +110,12 @@ describe("translate", () => {
   });
 
   it("interpolates {{tokens}} and leaves unknown tokens intact", () => {
-    expect(translate("en", "layout.navUnread", { label: "Chats", count: 3 })).toBe("Chats, 3 unread");
-    expect(translate("en", "layout.navUnread")).toBe("{{label}}, {{count}} unread");
+    expect(
+      translate("en", "layout.navUnread", { label: "Chats", count: 3 })
+    ).toBe("Chats, 3 unread");
+    expect(translate("en", "layout.navUnread")).toBe(
+      "{{label}}, {{count}} unread"
+    );
   });
 });
 

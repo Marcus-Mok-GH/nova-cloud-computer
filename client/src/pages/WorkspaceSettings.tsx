@@ -418,9 +418,10 @@ function ConnectorCard({ toolkit }: { toolkit: "github" | "gmail" | "vercel" }) 
     onError: error => toast.error(error.message),
   });
   const entry = status.data?.toolkits?.[toolkit];
+  const expired = entry?.status === "expired" || entry?.needsReauth === true;
   const configured = entry?.configured ?? false;
-  const connected = entry?.connected ?? false;
-  const errored = entry?.status === "error";
+  const connected = !expired && (entry?.connected ?? false);
+  const errored = !expired && entry?.status === "error";
   const keyLength = status.data?.keyLength ?? 0;
   const label = toolkitLabel(toolkit, t);
   const blurb = toolkit === "github"
@@ -441,24 +442,32 @@ function ConnectorCard({ toolkit }: { toolkit: "github" | "gmail" | "vercel" }) 
           <h2 className="mt-1 text-xl font-bold tracking-tight">{label}</h2>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{blurb}</p>
         </div>
+        {expired && <span className="inline-flex items-center gap-2 rounded-full bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"><AlertTriangle size={14} /> {t("settings.connectors.badge.expired")}</span>}
         {connected && <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"><Check size={14} /> {t("settings.connectors.badge.connected", { label })}</span>}
         {errored && <span className="inline-flex items-center gap-2 rounded-full bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-700 dark:bg-red-500/10 dark:text-red-300"><AlertTriangle size={14} /> {t("settings.connectors.badge.rejected")}</span>}
-        {!connected && !errored && configured && <span className="inline-flex items-center gap-2 rounded-full bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-700">{toolkit === "github" ? <Github size={14} /> : toolkit === "gmail" ? <Mail size={14} /> : <Rocket size={14} />} {t("settings.connectors.badge.notConnected")}</span>}
-        {!configured && <span className="inline-flex items-center gap-2 rounded-full bg-muted px-3 py-1.5 text-xs font-bold text-muted-foreground"><AlertTriangle size={14} /> {t("settings.connectors.badge.keyMissing")}</span>}
+        {!expired && !connected && !errored && configured && <span className="inline-flex items-center gap-2 rounded-full bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-700">{toolkit === "github" ? <Github size={14} /> : toolkit === "gmail" ? <Mail size={14} /> : <Rocket size={14} />} {t("settings.connectors.badge.notConnected")}</span>}
+        {!expired && !configured && <span className="inline-flex items-center gap-2 rounded-full bg-muted px-3 py-1.5 text-xs font-bold text-muted-foreground"><AlertTriangle size={14} /> {t("settings.connectors.badge.keyMissing")}</span>}
       </div>
       <div className="mt-6 grid gap-5 lg:grid-cols-2">
         <div className="space-y-4 rounded-2xl border bg-muted/20 p-4">
           <div className="flex items-center gap-2">{toolkit === "github" ? <Github className="size-4 text-primary" /> : toolkit === "gmail" ? <Mail className="size-4 text-primary" /> : <Rocket className="size-4 text-primary" />}<p className="text-sm font-bold">{connected ? t("settings.connectors.disconnect.title", { label }) : t("settings.connectors.connect.title", { label })}</p></div>
           <p className="text-xs leading-5 text-muted-foreground">
-            {errored
-              ? t("settings.connectors.body.rejected", { length: keyLength })
-              : connected
-                ? t("settings.connectors.body.connected", { label })
-                : configured
-                  ? t("settings.connectors.body.configured", { label })
-                  : t("settings.connectors.body.unconfigured")}
+            {expired
+              ? t("settings.connectors.body.expired", { label })
+              : errored
+                ? t("settings.connectors.body.rejected", { length: keyLength })
+                : connected
+                  ? t("settings.connectors.body.connected", { label })
+                  : configured
+                    ? t("settings.connectors.body.configured", { label })
+                    : t("settings.connectors.body.unconfigured")}
           </p>
-          {connected ? (
+          {!connected && (
+            <Button className="w-full" onClick={() => connect.mutate({ toolkit })} disabled={!configured || connect.isPending}>
+              {(connect.isPending || status.isFetching) && <Loader2 className="animate-spin" size={15} />} {t(expired ? "settings.connectors.reconnect.button" : "settings.connectors.connect.button", { label })}
+            </Button>
+          )}
+          {(connected || expired) && (
             <Button
               variant="outline"
               className="w-full text-destructive hover:text-destructive"
@@ -470,16 +479,12 @@ function ConnectorCard({ toolkit }: { toolkit: "github" | "gmail" | "vercel" }) 
             >
               {(disconnect.isPending || status.isFetching) && <Loader2 className="animate-spin" size={15} />} {t("settings.connectors.disconnect.button", { label })}
             </Button>
-          ) : (
-            <Button className="w-full" onClick={() => connect.mutate({ toolkit })} disabled={!configured || connect.isPending}>
-              {(connect.isPending || status.isFetching) && <Loader2 className="animate-spin" size={15} />} {t("settings.connectors.connect.button", { label })}
-            </Button>
           )}
         </div>
         <div className="space-y-4 rounded-2xl border bg-muted/20 p-4">
           <div className="flex items-center gap-2"><RefreshCw className="size-4 text-[var(--nova-info)]" /><p className="text-sm font-bold">{t("settings.connectors.status.title")}</p></div>
           <p className="text-xs leading-5 text-muted-foreground">
-            {connected ? t("settings.connectors.status.connected", { label, hint }) : t("settings.connectors.status.disconnected")}
+            {expired ? t("settings.connectors.status.expired", { label }) : connected ? t("settings.connectors.status.connected", { label, hint }) : t("settings.connectors.status.disconnected")}
           </p>
           <Button variant="outline" className="w-full" onClick={() => void status.refetch()} disabled={status.isFetching}>
             {status.isFetching && <Loader2 className="animate-spin" size={15} />} {t("settings.connectors.status.refresh")}

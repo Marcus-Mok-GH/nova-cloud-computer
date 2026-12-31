@@ -46,6 +46,7 @@ describe("Composio connector client", () => {
       configured: false,
       connected: false,
       status: "disconnected",
+      needsReauth: false,
       connectedAccountId: null,
     });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -59,12 +60,46 @@ describe("Composio connector client", () => {
       configured: true,
       connected: true,
       status: "active",
+      needsReauth: false,
       connectedAccountId: "acc_active",
     });
     expect(fetchImpl).toHaveBeenCalledWith(
       expect.stringContaining("/connected_accounts?user_id=nova-user-3&toolkit_slug=github"),
       expect.objectContaining({ headers: expect.objectContaining({ "x-api-key": "test-composio-key" }) })
     );
+  });
+
+  it("identifies the owner's expired account even when a legacy payload omits the toolkit", async () => {
+    const fetchImpl = vi.fn(async () => composioResponse({
+      items: [
+        { id: "other", user_id: "nova-user-9", status: "EXPIRED" },
+        { id: "github", user_id: "nova-user-4", status: "EXPIRED", toolkit: { slug: "github" } },
+        { id: "mine", user_id: "nova-user-4", status: "Expired" },
+      ],
+    }));
+    await expect(getComposioConnectionStatus(4, "gmail", fetchImpl)).resolves.toEqual({
+      configured: true,
+      connected: false,
+      status: "expired",
+      needsReauth: true,
+      connectedAccountId: "mine",
+    });
+  });
+
+  it("prefers an active account even when an expired account appears first", async () => {
+    const fetchImpl = vi.fn(async () => composioResponse({
+      items: [
+        { id: "old", user_id: "nova-user-4", status: "EXPIRED" },
+        { id: "current", user_id: "nova-user-4", status: "ACTIVE" },
+      ],
+    }));
+    await expect(getComposioConnectionStatus(4, "gmail", fetchImpl)).resolves.toEqual({
+      configured: true,
+      connected: true,
+      status: "active",
+      needsReauth: false,
+      connectedAccountId: "current",
+    });
   });
 
   it("ignores another user's active account when the API returns project-wide accounts", async () => {
@@ -83,6 +118,7 @@ describe("Composio connector client", () => {
       configured: true,
       connected: false,
       status: "disconnected",
+      needsReauth: false,
       connectedAccountId: null,
     });
   });
@@ -102,6 +138,7 @@ describe("Composio connector client", () => {
       configured: true,
       connected: false,
       status: "disconnected",
+      needsReauth: false,
       connectedAccountId: null,
     });
   });
@@ -116,6 +153,7 @@ describe("Composio connector client", () => {
       configured: true,
       connected: true,
       status: "active",
+      needsReauth: false,
       connectedAccountId: "acc_gmail",
     });
   });
@@ -128,11 +166,12 @@ describe("Composio connector client", () => {
       configured: true,
       connected: true,
       status: "active",
+      needsReauth: false,
       connectedAccountId: "acc_active",
     });
   });
 
-  it("deletes the user's active connected account and returns the refreshed status", async () => {
+  it.each(["ACTIVE", "EXPIRED"])("deletes the user's %s account and returns the refreshed status", async status => {
     const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const url = String(_url);
       const calledWith = (path: string) => url.includes(path);
@@ -146,7 +185,7 @@ describe("Composio connector client", () => {
       if (calledWith("/connected_accounts/") && init?.method === "DELETE")
         return composioResponse({ success: true });
       if (calledWith("/connected_accounts/link")) return composioResponse({ redirect_url: "https://example.com/link" });
-      // List endpoint: one active account until the DELETE lands, none after.
+      // List endpoint: one account until the DELETE lands, none after.
       const deleted = fetchImpl.mock.calls.some(call => {
         const [u, i] = call as [string, RequestInit | undefined];
         return String(u).includes("/connected_accounts/") && i?.method === "DELETE";
@@ -154,11 +193,12 @@ describe("Composio connector client", () => {
       return composioResponse({
         items: deleted
           ? []
-          : [{ id: "acc_gmail", user_id: "nova-user-8", status: "ACTIVE", toolkit: { slug: "gmail" } }],
+          : [{ id: "acc_gmail", user_id: "nova-user-8", status, toolkit: { slug: "gmail" } }],
       });
     });
     const after = await deleteComposioConnection(8, "gmail", fetchImpl);
-    expect(after).toEqual({ configured: true, connected: false, status: "disconnected", connectedAccountId: null });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(after).toEqual({ configured: true, connected: false, status: "disconnected", needsReauth: false, connectedAccountId: null });
     expect(fetchImpl).toHaveBeenCalledWith(
       expect.stringContaining("/api/v3/connected_accounts/acc_gmail"),
       expect.objectContaining({ method: "DELETE" })
@@ -167,7 +207,11 @@ describe("Composio connector client", () => {
 
   it("refuses to disconnect when the toolkit is not connected", async () => {
     const fetchImpl = vi.fn(async () => composioResponse({ items: [] }));
-    await expect(deleteComposioConnection(8, "gmail", fetchImpl)).rejects.toThrow("Gmail is not connected");
+    await expect(deleteComposioConnection(8, "gmail", fetchImpl)).rejects.toMatchObject({
+      status: 404,
+      message: expect.stringContaining("Gmail is not connected"),
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(fetchImpl).not.toHaveBeenCalledWith(expect.stringContaining("/connected_accounts/acc"), expect.anything());
   });
 
@@ -369,6 +413,7 @@ describe("Composio connector client", () => {
       configured: true,
       connected: false,
       status: "disconnected",
+      needsReauth: false,
       connectedAccountId: null,
     });
     expect(fetchImpl).toHaveBeenCalledWith(
@@ -393,6 +438,7 @@ describe("Composio connector client", () => {
       configured: true,
       connected: true,
       status: "active",
+      needsReauth: false,
       connectedAccountId: "acc_vercel",
     });
     expect(fetchImpl).toHaveBeenCalledWith(
@@ -409,6 +455,7 @@ describe("Composio connector client", () => {
       configured: true,
       connected: false,
       status: "disconnected",
+      needsReauth: false,
       connectedAccountId: null,
     });
   });

@@ -27,25 +27,36 @@ export async function getConnectedConnectorToolkits(
     toolkit: ComposioToolkit
   ) => Promise<{ connected: boolean }> = getComposioConnectionStatus
 ): Promise<ComposioToolkit[]> {
+  return (await getConnectorToolkitStates(ownerId, statusCheck)).connected;
+}
+
+export async function getConnectorToolkitStates(
+  ownerId: number,
+  statusCheck: (
+    ownerId: number,
+    toolkit: ComposioToolkit
+  ) => Promise<{ connected: boolean; needsReauth?: boolean }> = getComposioConnectionStatus
+): Promise<{ connected: ComposioToolkit[]; expired: ComposioToolkit[] }> {
   const results = await Promise.all(
     COMPOSIO_TOOLKITS.map(async toolkit => {
       try {
-        return {
-          toolkit,
-          connected: (await statusCheck(ownerId, toolkit)).connected,
-        };
+        const { connected, needsReauth } = await statusCheck(ownerId, toolkit);
+        return { toolkit, connected, needsReauth };
       } catch {
         // One broken optional connector must not hide another connector that
         // is healthy and should still be available to the model.
-        return { toolkit, connected: false };
+        return { toolkit, connected: false, needsReauth: false };
       }
     })
   );
   const connected = results.filter(entry => entry.connected).map(entry => entry.toolkit);
   // A server-side GitHub token (gh auth token) stands in for the OAuth
   // connection so cloning works without the Composio flow.
-  if (!connected.includes("github") && ENV.githubAccessToken) return [...connected, "github"];
-  return connected;
+  if (!connected.includes("github") && ENV.githubAccessToken) connected.push("github");
+  const expired = results
+    .filter(entry => entry.needsReauth && !connected.includes(entry.toolkit))
+    .map(entry => entry.toolkit);
+  return { connected, expired };
 }
 
 /** Builds the model tool list: connector tools are exposed only for connected toolkits. */
@@ -99,12 +110,19 @@ export function emailReplyAllowsTool(name: string): boolean {
 }
 
 /** Human-readable connector status line for the system prompt. */
-export function connectorStatusLine(connected: ComposioToolkit[]): string {
-  if (!connected.length)
-    return "no connectors are connected right now, so connector tools are unavailable";
-  const parts = COMPOSIO_TOOLKITS.map(
-    toolkit =>
-      `${toolkitLabel(toolkit)} ${connected.includes(toolkit) ? "is connected" : "is not connected"}`
-  );
+export function connectorStatusLine(
+  connected: ComposioToolkit[],
+  expired: ComposioToolkit[] = []
+): string {
+  const expiryNotice = (toolkit: ComposioToolkit) =>
+    toolkitLabel(toolkit) + " is connected but its authorization has expired. The user must reconnect it in Settings before its tools work";
+  if (!connected.length) {
+    const opening = "no connectors are connected right now, so connector tools are unavailable";
+    return [opening, ...expired.map(expiryNotice)].join(". ");
+  }
+  const parts = COMPOSIO_TOOLKITS.map(toolkit => {
+    if (expired.includes(toolkit)) return expiryNotice(toolkit);
+    return toolkitLabel(toolkit) + (connected.includes(toolkit) ? " is connected" : " is not connected");
+  });
   return `${parts.join("; ")}. Only ${connected.map(toolkit => toolkitLabel(toolkit)).join(" and ")} tools are available`;
 }

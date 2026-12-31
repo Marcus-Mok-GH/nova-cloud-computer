@@ -1,3 +1,4 @@
+import type { ComposioToolkit } from "../composio";
 import { getWorkspaceComputer } from "../db";
 import type {
   AgentAction,
@@ -58,6 +59,8 @@ export type ToolExecution = {
    * render the result inline alongside its workspace file action.
    */
   generatedImage?: string;
+  /** Connectors that still need authorization in the web chat panel. */
+  connectorsRequest?: { toolkits: ComposioToolkit[]; reason?: string };
   /** Structured bounded payload for the user-facing preview_file panel. */
   preview?: { fileId: number; name: string; path: string; mimeType: string; content: string; truncated: boolean };
 };

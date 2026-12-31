@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CodeTaskToolActivity,
   DiffText,
@@ -27,6 +27,61 @@ import {
   toolLineText,
 } from "./toolActivityLine";
 import type { ToolActivity } from "./chatMessages";
+
+const useStatus = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/trpc", () => ({
+  trpc: {
+    useUtils: () => ({ composio: { status: { invalidate: vi.fn() } } }),
+    composio: {
+      status: { useQuery: useStatus },
+      connect: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+    },
+  },
+}));
+
+describe("ConnectorsRequestToolActivity", () => {
+  const request: ToolActivity = {
+    id: "c1",
+    name: "request_connector_connection",
+    state: "completed",
+    args: {},
+    connectorsRequest: { toolkits: ["gmail"], reason: "Need inbox access" },
+  };
+  const render = () => renderToStaticMarkup(<ToolActivityPanel activity={request} />);
+
+  it("offers to connect Gmail and explains why", () => {
+    useStatus.mockReturnValueOnce({ data: { toolkits: {} } });
+    expect(isPanelToolActivity(request.name)).toBe(true);
+    const markup = render();
+    expect(markup).toContain('data-testid="connector-request-panel"');
+    expect(markup).toContain("Nova needs account access");
+    expect(markup).toContain("Need inbox access");
+    expect(markup).toContain("Connect Gmail</button>");
+  });
+
+  it("shows a chip for active accounts", () => {
+    const gmail = { connected: true, status: "active" };
+    useStatus.mockReturnValueOnce({ data: { toolkits: { gmail } } });
+    const markup = render();
+    expect(markup).toContain("Connected");
+    expect(markup).not.toContain("<button");
+  });
+
+  it.each([
+    { connected: true, status: "active", needsReauth: true },
+    { connected: false, status: "expired" },
+  ])("offers to reconnect when authorization lapses %j", gmail => {
+    useStatus.mockReturnValueOnce({ data: { toolkits: { gmail } } });
+    expect(render()).toContain("Reconnect Gmail</button>");
+  });
+
+  it("waits for status before offering authorization", () => {
+    useStatus.mockReturnValueOnce({ isLoading: true });
+    const markup = render();
+    expect(markup).toContain("Checking connection status…");
+    expect(markup).not.toContain("<button");
+  });
+});
 
 const activity = (
   name: string,

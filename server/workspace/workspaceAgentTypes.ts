@@ -3,6 +3,7 @@
  * workspace agent. They live here rather than in workspaceAgent.ts so the
  * run loop and the tool executor can both depend on them without a cycle.
  */
+import type { ComposioToolkit } from "../composio";
 import type { AgentProfileContext } from "../agents";
 import {
   appendChatMessageForUser,
@@ -70,6 +71,8 @@ export type WorkspaceToolActivity = {
    * the run streams. Absent for every other tool.
    */
   image?: string;
+  /** Persisted with the activity row so the connect panel survives reload. */
+  connectorsRequest?: { toolkits: ComposioToolkit[]; reason?: string };
   /** Bounded file content shown by preview_file; never sent as model result. */
   preview?: { fileId: number; name: string; path: string; mimeType: string; content: string; truncated: boolean };
 };

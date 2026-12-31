@@ -35,7 +35,12 @@ import { toolCreatePlan, toolEditPlan } from "../workspaceTools/plans";
 import { toolDeployWebsite, toolDeleteWebsite, toolCreateProjectTemplate } from "../workspaceTools/deploy";
 import { toolSendTelegramMessage, toolSendProgressUpdate, toolPresentFile } from "../workspaceTools/telegram";
 import { toolSetCommunicationStyle, toolSetPersonalisation } from "../workspaceTools/personalisation";
-import { toolGithub, toolListConnectorTools, toolUseConnectorTool } from "../workspaceTools/connectors";
+import {
+  toolGithub,
+  toolListConnectorTools,
+  toolRequestConnectorConnection,
+  toolUseConnectorTool,
+} from "../workspaceTools/connectors";
 import { toolSearchMemories, toolReadMemory, toolSaveMemory, toolDeleteMemory } from "../workspaceTools/memories";
 import { toolSetEnvVar } from "../workspaceTools/envvars";
 import { toolSolveEquation } from "../workspaceTools/equation";
@@ -329,6 +334,8 @@ export async function executeWorkspaceTool(
       return toolSetCommunicationStyle(ctx);
     case "set_personalisation":
       return toolSetPersonalisation(ctx);
+    case "request_connector_connection":
+      return toolRequestConnectorConnection(ctx);
     case "github":
       return toolGithub(ctx);
     case "list_connector_tools":

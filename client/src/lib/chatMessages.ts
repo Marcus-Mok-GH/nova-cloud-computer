@@ -242,6 +242,11 @@ export type ToolActivity = {
    * so the picture stays visible after a reload. Absent for other tools.
    */
   image?: string;
+  /** Validated account access request from request_connector_connection. */
+  connectorsRequest?: {
+    toolkits: Array<"github" | "gmail" | "vercel">;
+    reason?: string;
+  };
   /** Bounded, validated preview_file payload. */
   preview?: { fileId?: number; name: string; path: string; mimeType: string; content: string; truncated: boolean };
   /**
@@ -470,6 +475,23 @@ function parseFilePreview(value: unknown): ToolActivity["preview"] {
   };
 }
 
+function parseConnectorRequest(value: unknown): ToolActivity["connectorsRequest"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { toolkits, reason } = value as Record<string, unknown>;
+  if (!Array.isArray(toolkits) || !toolkits.length) return undefined;
+  const unique: NonNullable<ToolActivity["connectorsRequest"]>["toolkits"] = [];
+  for (const toolkit of toolkits) {
+    if (toolkit !== "github" && toolkit !== "gmail" && toolkit !== "vercel")
+      return undefined;
+    if (!unique.includes(toolkit)) unique.push(toolkit);
+  }
+  if (reason === undefined) return { toolkits: unique };
+  if (typeof reason !== "string") return undefined;
+  const trimmed = reason.trim();
+  if (!trimmed || trimmed.length > 240) return undefined;
+  return { toolkits: unique, reason: trimmed };
+}
+
 export function parsePersistedToolActivity(
   content: string,
   createdAt?: string | Date | null
@@ -509,6 +531,7 @@ export function parsePersistedToolActivity(
         ? parsed.image
         : undefined,
       preview: parseFilePreview(parsed.preview),
+      connectorsRequest: parseConnectorRequest(parsed.connectorsRequest),
     };
   } catch {
     return null;

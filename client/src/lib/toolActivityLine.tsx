@@ -2,10 +2,15 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
+  Github,
+  Loader2,
+  Mail,
+  Rocket,
   TriangleAlert,
   XCircle,
 } from "lucide-react";
 import type { ToolActivity } from "@/lib/chatMessages";
+import { trpc } from "@/lib/trpc";
 import { MarkdownText } from "@/lib/markdown";
 import { WorkingAnimation } from "@/components/WorkingAnimation";
 import { pluralize } from "@shared/text";
@@ -659,6 +664,8 @@ export function toolLineText(activity: ToolActivity): string {
       // The editor specialist passes workspace paths (args.path) while the
       // main agent passes file refs (args.file); both render the same way.
       return withArg("Read File", file || path);
+    case "request_connector_connection":
+      return "Request Connector Connection";
     case "preview_file":
       return withArg("Preview File", file || path);
     case "edit_file":
@@ -922,12 +929,6 @@ export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
   );
 }
 
-/**
- * Panel-style activities, mapped to the component that renders them. Keeping
- * one table means the "is this a panel?" check and the "which panel?"
- * dispatch below can never drift apart. `code_task` is the legacy name for
- * `editor`; `thinking` uses the generic reasoning panel.
- */
 export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }) {
   const [showPath, setShowPath] = useState(false);
   const phase = useCollapsiblePhase(showPath);
@@ -1039,6 +1040,89 @@ export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }
   );
 }
 
+const CONNECTORS = {
+  github: { label: "GitHub", Icon: Github },
+  gmail: { label: "Gmail", Icon: Mail },
+  vercel: { label: "Vercel", Icon: Rocket },
+};
+
+export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActivity }) {
+  const request = activity.connectorsRequest;
+  const utils = trpc.useUtils();
+  const status = trpc.composio.status.useQuery(undefined, {
+    enabled: !!request,
+    retry: false,
+    refetchInterval: 60_000,
+  });
+  const [pending, setPending] = useState<keyof typeof CONNECTORS | null>(null);
+  const connect = trpc.composio.connect.useMutation({
+    onSuccess: async result => {
+      window.open(result.redirectUrl, "_blank", "noopener");
+      await utils.composio.status.invalidate();
+    },
+    onSettled: () => setPending(null),
+  });
+
+  if (!request) return <ToolActivityLine activity={activity} />;
+  return (
+    <div
+      data-testid="connector-request-panel"
+      className="mt-2 w-full min-w-0 rounded-xl border bg-foreground/[0.03] text-sm dark:bg-white/[0.04]"
+    >
+      <div className="px-3.5 py-2.5">
+        <p className="font-semibold">Nova needs account access</p>
+        {request.reason && (
+          <p className="mt-1 break-words text-muted-foreground">{request.reason}</p>
+        )}
+      </div>
+      {status.isLoading ? (
+        <p className="px-3.5 pb-3 text-xs text-muted-foreground">Checking connection status…</p>
+      ) : (
+        request.toolkits.map(toolkit => {
+          const { Icon, label } = CONNECTORS[toolkit];
+          const entry = status.data?.toolkits?.[toolkit];
+          const connected = entry?.connected && entry.status === "active" && entry.needsReauth !== true;
+          const expired = entry?.status === "expired" || entry?.needsReauth === true;
+          return (
+            <div key={toolkit} className="flex flex-wrap items-center gap-2 border-t px-3.5 py-2.5">
+              <span className="mr-auto inline-flex items-center gap-2">
+                <Icon size={16} />{label}
+              </span>
+              {connected ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 size={14} />Connected
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                  disabled={connect.isPending}
+                  onClick={() => {
+                    setPending(toolkit);
+                    connect.mutate({ toolkit });
+                  }}
+                >
+                  {pending === toolkit && <Loader2 size={14} className="animate-spin" />}
+                  {expired ? "Reconnect" : "Connect"} {label}
+                </button>
+              )}
+            </div>
+          );
+        })
+      )}
+      {connect.error && (
+        <p role="alert" className="px-3.5 pb-3 text-xs text-destructive">{connect.error.message}</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Panel-style activities, mapped to the component that renders them. Keeping
+ * one table means the "is this a panel?" check and the "which panel?"
+ * dispatch below can never drift apart. `code_task` is the legacy name for
+ * `editor`; `thinking` uses the generic reasoning panel.
+ */
 const PANEL_COMPONENTS: Record<
   string,
   React.ComponentType<{
@@ -1056,12 +1140,13 @@ const PANEL_COMPONENTS: Record<
   edit_file: EditFileToolActivity,
   generate_image: GeneratedImageToolActivity,
   preview_file: FilePreviewToolActivity,
+  request_connector_connection: ConnectorsRequestToolActivity,
 };
 
 /**
  * Whether an activity renders as an expandable panel rather than a one-line
  * chip: the sub-agent specialists, the model's thinking blocks, the equation
- * solver, and edit_file (whose dropdown holds the diff).
+ * solver, edit_file, generate_image, preview_file, and request_connector_connection.
  */
 export function isPanelToolActivity(name: string): boolean {
   return Object.hasOwn(PANEL_COMPONENTS, name);

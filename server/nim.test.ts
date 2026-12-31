@@ -66,6 +66,14 @@ describe("runNimChat", () => {
     ]);
   });
 
+  it("sends an explicitly requested reasoning effort", async () => {
+    fetchStub.mockResolvedValueOnce(
+      jsonResponse({ choices: [{ message: { content: "analysis" } }] })
+    );
+    await runNimChat({ prompt: "p", systemPrompt: "s", reasoningEffort: "max" });
+    expect(JSON.parse(fetchStub.mock.calls[0][1].body).reasoning_effort).toBe("max");
+  });
+
   it("defaults to the configured NIM coder model", async () => {
     fetchStub.mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: "ok" } }] }));
     await runNimChat({ prompt: "p", systemPrompt: "s" });

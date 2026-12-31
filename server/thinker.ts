@@ -77,6 +77,7 @@ export async function runThinkerTask(
     model: ENV.thinkerModel,
     apiUrl: ENV.thinkerApiUrl,
     apiKey: ENV.thinkerApiKey,
+    reasoningEffort: "max",
     onReasoning: stream?.onReasoning,
     onChunk: stream?.onChunk,
   });

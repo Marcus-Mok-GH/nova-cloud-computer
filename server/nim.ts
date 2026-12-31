@@ -84,6 +84,8 @@ export type NimChatOptions = {
   apiUrl?: string;
   /** Bearer credential; defaults to the shared NIM key. */
   apiKey?: string;
+  /** Explicit reasoning effort for providers that accept the OpenAI-style field. */
+  reasoningEffort?: "low" | "medium" | "high" | "max";
   /** Cap on the generated tokens (default 8192). */
   maxTokens?: number;
   /** Hard client-side cap on the request (default 240s, Vercel-bound). */
@@ -586,6 +588,9 @@ export async function runNimChat(options: NimChatOptions): Promise<string> {
           { role: "user", content: options.prompt },
         ],
         max_tokens: options.maxTokens ?? 8192,
+        ...(options.reasoningEffort
+          ? { reasoning_effort: options.reasoningEffort }
+          : {}),
       },
       options.timeoutMs ?? 240_000,
       {

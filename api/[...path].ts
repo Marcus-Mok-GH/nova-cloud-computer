@@ -1,10 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createRequire } from "node:module";
 import { Readable } from "node:stream";
-import type { Request } from "express";
-import { serialize } from "cookie";
-import { COOKIE_NAME, SEVEN_DAYS_MS, TEST_ACCOUNT_HANDLE, TEST_ACCOUNT_OPEN_ID } from "../shared/const.js";
-import { getSessionCookieOptions } from "../server/_core/cookies.js";
 import { neonAuthBackupBaseUrls } from "../server/_core/neonAuthUrls.js";
 import {
   isSupportBotRequestPath,
@@ -192,7 +188,7 @@ export function isTrpcPathFromRequestUrl(requestUrl: string | undefined) {
  */
 export function isCoDeployedApiPath(path: string | string[] | undefined) {
   const segments = (Array.isArray(path) ? path : path ? [path] : []).flatMap(segment => segment.split("/")).filter(Boolean);
-  return isTrpcPath(segments) || segments[0] === "support" || segments[0] === "workspace" || segments[0] === "chat" || segments[0] === "telegram" || segments[0] === "agent" || segments[0] === "agentmail" || segments[0] === "whop" || segments[0] === "waitlist" || segments[0] === "health" || segments[0] === "status" || segments[0] === "speech" || segments[0] === "v1" || segments[0] === "user-automations" || segments[0] === "scheduled"
+  return isTrpcPath(segments) || segments[0] === "support" || segments[0] === "workspace" || segments[0] === "chat" || segments[0] === "telegram" || segments[0] === "agent" || segments[0] === "agentmail" || segments[0] === "whop" || segments[0] === "waitlist" || segments[0] === "health" || segments[0] === "status" || segments[0] === "speech" || segments[0] === "v1" || segments[0] === "user-automations" || segments[0] === "scheduled" || segments[0] === "test-account"
 }
 
 export function isCoDeployedApiPathFromRequestUrl(requestUrl: string | undefined) {
@@ -494,61 +490,9 @@ export async function proxyApiService(req: VercelRequest, res: VercelResponse, a
   }
 }
 
-// Serverless instances are ephemeral: this per-IP limit softens abuse,
-// but is not a guarantee across instances or cold starts.
-const testAccountSignIns = new Map<string, { count: number; resetAt: number }>();
-
-export async function handleTestAccountSignIn(req: VercelRequest, res: VercelResponse) {
-  res.setHeader("Cache-Control", "no-store");
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
-  const now = Date.now();
-  for (const [ip, entry] of testAccountSignIns) if (entry.resetAt <= now) testAccountSignIns.delete(ip);
-  const forwarded = req.headers["x-forwarded-for"];
-  const ip = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim() || req.socket?.remoteAddress || "unknown";
-  const entry = testAccountSignIns.get(ip) ?? { count: 0, resetAt: now + 60_000 };
-  testAccountSignIns.set(ip, entry);
-  if (++entry.count > 10) {
-    res.setHeader("Retry-After", String(Math.ceil((entry.resetAt - now) / 1000)));
-    return res.status(429).json({ error: "Too many sign-in attempts" });
-  }
-  let body = req.body;
-  try {
-    if (typeof body === "string" || Buffer.isBuffer(body)) body = JSON.parse(body.toString());
-  } catch {
-    return res.status(400).json({ error: "Unknown handle" });
-  }
-  if (typeof body?.handle !== "string" || body.handle.trim() !== TEST_ACCOUNT_HANDLE) return res.status(400).json({ error: "Unknown handle" });
-  try {
-    const { getOrCreateTestAccountUser, rotateTestAccountSession } = await import("../server/db/users.js");
-    const { sdk } = await import("../server/_core/sdk.js");
-    const user = await getOrCreateTestAccountUser();
-    if (!user) throw new Error("Test account is unavailable");
-    const epoch = await rotateTestAccountSession(user.id);
-    if (typeof epoch !== "number" || !Number.isFinite(epoch)) throw new Error("Test account epoch is unavailable");
-    const token = await sdk.createSessionToken(TEST_ACCOUNT_OPEN_ID, { expiresInMs: SEVEN_DAYS_MS, name: user.name ?? "Test Account", epoch });
-    // Express's res.cookie uses milliseconds and adds Expires alongside
-    // Max-Age. Vercel exposes setHeader, so serialize the same attributes.
-    res.setHeader("Set-Cookie", serialize(COOKIE_NAME, token, { ...getSessionCookieOptions(req as Request), maxAge: SEVEN_DAYS_MS / 1000, expires: new Date(Date.now() + SEVEN_DAYS_MS) }));
-    return res.status(200).json({ ok: true });
-  } catch (error) {
-    console.error("[Auth] Test account sign-in failed", error);
-    return res.status(500).json({ error: "Could not sign in" });
-  }
-}
-
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const proxyPath = getNeonAuthPathFromCatchall(req.query.path) ?? getNeonAuthPathFromRequestUrl(req.url);
   if (proxyPath !== null) return proxyNeonAuth(req, res, proxyPath);
-
-  const pathname = new URL(req.url ?? "/", "http://nova-proxy.local").pathname;
-  const catchallPath = (Array.isArray(req.query.path) ? req.query.path.join("/") : req.query.path)?.replace(/^\/+|\/+$/g, "");
-  if (pathname === "/api/test-account/sign-in" || catchallPath === "test-account/sign-in") {
-    await prepareDatabaseForRequest(req.url);
-    return handleTestAccountSignIn(req, res);
-  }
 
   if (isCoDeployedApiPath(req.query.path) || isCoDeployedApiPathFromRequestUrl(req.url)) {
     await prepareDatabaseForRequest(req.url);

@@ -27,6 +27,7 @@ import { ENV } from "./_core/env";
 import { trackBackgroundWork } from "./backgroundWork";
 import { handleWhopWebhook, isWhopConfigured } from "./whop";
 import { createWaitlistHandler } from "./waitlist";
+import { handleTestAccountSignIn } from "./testAccountSignIn";
 import { workspaceApiRouter } from "./workspaceApi";
 import { normalizeBinaryDataUri } from "./workspace/workspaceSync";
 import {
@@ -192,7 +193,9 @@ app.post(
 );
 // Base64 chat image attachments make the default 1mb JSON limit too small;
 // 4mb stays under Vercel's 4.5mb serverless request-body cap.
-app.use(express.json({ limit: "4mb" })); app.use(express.urlencoded({ limit: "1mb", extended: true })); app.use("/api/trpc", createExpressMiddleware({ router: appRouter, createContext }));
+app.use(express.json({ limit: "4mb" })); app.use(express.urlencoded({ limit: "1mb", extended: true }));
+app.post("/api/test-account/sign-in", handleTestAccountSignIn);
+app.use("/api/trpc", createExpressMiddleware({ router: appRouter, createContext }));
 app.use(automationPlannerRouter);
 app.use("/api/v1", inferenceApiRouter);
 // The workspace API: a second key type that drives the agent's computer.

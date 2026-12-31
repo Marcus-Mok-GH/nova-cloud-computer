@@ -12,7 +12,7 @@ import {
 import type { ToolActivity } from "@/lib/chatMessages";
 import { trpc } from "@/lib/trpc";
 import { MarkdownText } from "@/lib/markdown";
-import { WorkingAnimation } from "@/components/WorkingAnimation";
+import { WorkingAnimation } from "@/components/WorkingAnimation";import { BrowserLivestream } from "@/components/BrowserLivestream";
 import { pluralize } from "@shared/text";
 
 /* ------------------------------------------------------------------ *
@@ -2222,6 +2222,22 @@ export function ToolRunGroup({
   );
 }
 
+/** The name of the desktop-browser tool whose live screen the chat can show. */
+export const BROWSE_TOOL_NAME = "browse";
+
+/** Whether this stretch of tool calls touched the desktop browser at all. */
+export function hasBrowseActivity(activities: ToolActivity[]): boolean {
+  return activities.some(activity => activity.name === BROWSE_TOOL_NAME);
+}
+
+/** Whether a browse call is running right now, so the stream should poll. */
+export function isBrowsingNow(activities: ToolActivity[]): boolean {
+  return activities.some(
+    activity =>
+      activity.name === BROWSE_TOOL_NAME && activity.state === "running"
+  );
+}
+
 /**
  * The live view of a tool run: the history toggle above the single
  * one-at-a-time stage. Kept under its long-standing name because the
@@ -2271,6 +2287,10 @@ export function LiveActivityCard({
         durationSec={durationSec}
       />
       <SingleToolStage activities={activities} working={working} />
+      {hasBrowseActivity(activities) &&
+        (working || isBrowsingNow(activities)) && (
+          <BrowserLivestream active={isBrowsingNow(activities)} />
+        )}
     </div>
   );
 }

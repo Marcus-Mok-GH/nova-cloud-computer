@@ -108,6 +108,8 @@ import { DisposableAccountError } from "./disposableAccount";
 import { MAX_REFERRALS_PER_ACCOUNT } from "@shared/referral";
 import { claimReferralForUser, referralLinkForUser } from "./referralClaim";
 import { cancelAgentVmRun, getAgentVmStatus, listAgentVmRuns, startAgentVmRun } from "./agentVm";
+import { peekDesktopScreen } from "./desktopBrowser";
+import { getE2BClient } from "./e2b";
 import { sendAccountDeletionOtp, verifyAccountDeletionOtp } from "./accountDeletion";
 import { ApiKeyLimitError, ApiKeyStorageError, API_KEY_SCOPES, createApiKeyForUser, listApiKeysForUser, renameApiKeyForUser, revokeApiKeyForUser } from "./apiKeys";
 import { cancelActiveAgentVmRunsForUser, requestAgentStopForUser, listPersonalitiesForUser, getActivePersonalityIdForUser, setActivePersonalityForUser, createPersonalityForUser, updatePersonalityForUser, deletePersonalityForUser } from "./db";
@@ -965,6 +967,21 @@ export const appRouter = router({
     write: protectedProcedure.input(z.object({ data: z.string().min(1).max(8192) })).mutation(async ({ ctx, input }) => { await assertTerminalAccess(ctx.user.id); try { await writeTerminalForUser(ctx.user.id, input.data); return { written: true as const }; } catch (error) { throw terminalRouteError(error, "Nova could not send that input."); } }),
     resize: protectedProcedure.input(terminalSizeInput).mutation(async ({ ctx, input }) => { await assertTerminalAccess(ctx.user.id); try { return await resizeTerminalForUser(ctx.user.id, input); } catch { throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Nova could not resize the terminal." }); } }),
     stop: protectedProcedure.mutation(async ({ ctx }) => { try { return await stopTerminalForUser(ctx.user.id); } catch (error) { throw terminalRouteError(error, "Nova could not close the terminal."); } }),
+  }),
+  browser: router({
+    /** The workspace's live desktop frame, when its browser session is ready. */
+    frame: protectedProcedure.query(async ({ ctx }) => {
+      const workspace = await getOrCreateWorkspace(ctx.user.id);
+      const client = getE2BClient();
+      if (!client || !workspace.browserSandboxId) return { ready: false as const };
+      const peek = await peekDesktopScreen({
+        client,
+        sandboxId: workspace.browserSandboxId,
+      });
+      return peek.ok
+        ? { ready: true as const, frame: peek.dataUri }
+        : { ready: false as const };
+    }),
   }),
   agentVm: router({
     status: protectedProcedure.query(({ ctx }) => getAgentVmStatus(ctx.user.id)), list: protectedProcedure.query(({ ctx }) => listAgentVmRuns(ctx.user.id)),

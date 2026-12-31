@@ -74,6 +74,21 @@ export type DesktopBrowseOutcome = {
   screenshot?: DesktopCapture;
 };
 
+export type DesktopStreamFrame =
+  | { ok: true; dataUri: string }
+  | { ok: false; reason: "unreachable" | "not-ready" | "capture-failed" };
+
+const DESKTOP_STREAM_CACHE_MS = 800;
+const desktopStreamCache = new Map<
+  string,
+  { capturedAt: number; frame: DesktopStreamFrame }
+>();
+
+/** Clears the process-local frames so isolated tests start with a fresh screen. */
+export function resetDesktopStreamCache() {
+  desktopStreamCache.clear();
+}
+
 export type DesktopAction =
   | { kind: "capture"; name?: string; summary: string }
   | { kind: "open"; url: string; summary: string }
@@ -541,6 +556,51 @@ async function captureScreen(sandbox: E2BSandboxLike): Promise<string> {
     return `data:image/png;base64,${Buffer.from(bytes).toString("base64")}`;
   } finally {
     await sandbox.files.remove?.(path).catch(() => undefined);
+  }
+}
+
+/**
+ * Looks at an existing desktop without starting a sandbox or its session.
+ * Nearby polls share a recent capture; a missing desktop or a capture hiccup
+ * comes back as a quiet failure so the live view can try again next time.
+ */
+export async function peekDesktopScreen(input: {
+  client: E2BClientLike;
+  sandboxId: string;
+}): Promise<DesktopStreamFrame> {
+  // A frame younger than the cache window answers a poll before any
+  // connection is made, so several open tabs and a fast interval cost one
+  // capture, not one sandbox connection each.
+  const cached = desktopStreamCache.get(input.sandboxId);
+  if (cached && Date.now() - cached.capturedAt < DESKTOP_STREAM_CACHE_MS)
+    return cached.frame;
+
+  let sandbox: E2BSandboxLike;
+  try {
+    sandbox = await input.client.connect(input.sandboxId, {
+      timeoutMs: desktopSandboxTimeoutMs(),
+    });
+  } catch {
+    return { ok: false, reason: "unreachable" };
+  }
+  if (!(await isDesktopReady(sandbox)))
+    return { ok: false, reason: "not-ready" };
+
+  try {
+    const frame: DesktopStreamFrame = {
+      ok: true,
+      dataUri: await captureScreen(sandbox),
+    };
+    desktopStreamCache.delete(input.sandboxId);
+    desktopStreamCache.set(input.sandboxId, { capturedAt: Date.now(), frame });
+    while (desktopStreamCache.size > 8) {
+      const oldest = desktopStreamCache.keys().next().value;
+      if (oldest === undefined) break;
+      desktopStreamCache.delete(oldest);
+    }
+    return frame;
+  } catch {
+    return { ok: false, reason: "capture-failed" };
   }
 }
 

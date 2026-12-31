@@ -69,8 +69,7 @@ export async function runThinkerTask(
   }
 
   const parts: string[] = [`Question to think through:\n\n${trimmed}`];
-  if (context?.trim())
-    parts.push(`Context and material:\n\n${context.trim()}`);
+  if (context?.trim()) parts.push(`Context and material:\n\n${context.trim()}`);
   const analysis = await runNimChat({
     prompt: parts.join("\n\n"),
     systemPrompt: THINKER_SYSTEM_PROMPT,

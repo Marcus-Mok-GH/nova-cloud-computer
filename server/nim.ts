@@ -67,7 +67,9 @@ export function isNimConfigured(apiKey?: string) {
 const NIM_REASONING_MODEL_PATTERN = /kimi-k(3|[2-9]\.[5-9])/i;
 
 /** Deep-reasoning request fields for models that support them, else {}. */
-export function nimReasoningParamsForModel(modelId: string): Record<string, unknown> {
+export function nimReasoningParamsForModel(
+  modelId: string
+): Record<string, unknown> {
   return NIM_REASONING_MODEL_PATTERN.test(modelId)
     ? { reasoning_effort: "max" }
     : {};
@@ -163,14 +165,25 @@ export type NimAgentChatOptions = {
 export type NimAgentReply =
   /** The reasoning text the model produced before its answer, when present. */
   | { kind: "text"; text: string; reasoning?: string }
-  | { kind: "tool_calls"; text: string; toolCalls: NimAgentToolCall[]; reasoning?: string };
+  | {
+      kind: "tool_calls";
+      text: string;
+      toolCalls: NimAgentToolCall[];
+      reasoning?: string;
+    };
 
 /** The final text, tolerating a string or OpenAI-style content part array. */
 function extractText(content: unknown): string {
   if (typeof content === "string") return content.trim();
   if (Array.isArray(content)) {
     return content
-      .map(part => (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : ""))
+      .map(part =>
+        part &&
+        typeof part === "object" &&
+        typeof (part as { text?: unknown }).text === "string"
+          ? (part as { text: string }).text
+          : ""
+      )
       .join("")
       .trim();
   }
@@ -204,16 +217,25 @@ function resolveNimTarget(options: {
 /** Shared endpoint/transport resolution for both chat variants. */
 function nimChatEndpoint(target: NimRequestTarget): URL {
   if (!isNimConfigured(target.apiKey)) {
-    throw new NimConfigError("The coding specialist is not configured on this workspace - the workspace owner must finish setting it up.");
+    throw new NimConfigError(
+      "The coding specialist is not configured on this workspace - the workspace owner must finish setting it up."
+    );
   }
   if (!target.model) {
     throw new NimConfigError(
       "A model ID is required when this workspace uses a custom model endpoint - ask the workspace owner to set one (e.g. 'z-ai/glm-5.3-flash')."
     );
   }
-  const endpoint = new URL(`${target.apiUrl.replace(/\/+$/, "")}/chat/completions`);
-  const loopback = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(endpoint.hostname);
-  if (endpoint.protocol !== "https:" && !(endpoint.protocol === "http:" && loopback)) {
+  const endpoint = new URL(
+    `${target.apiUrl.replace(/\/+$/, "")}/chat/completions`
+  );
+  const loopback = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(
+    endpoint.hostname
+  );
+  if (
+    endpoint.protocol !== "https:" &&
+    !(endpoint.protocol === "http:" && loopback)
+  ) {
     // The key travels in the Authorization header: refuse to send it over
     // an unencrypted transport to anything that is not this machine.
     throw new NimConfigError(
@@ -269,7 +291,11 @@ async function postNimChat(
     onChunk?: (chunk: string) => void;
   } = {}
 ): Promise<{
-  message?: { content?: unknown; tool_calls?: unknown; reasoning_content?: unknown };
+  message?: {
+    content?: unknown;
+    tool_calls?: unknown;
+    reasoning_content?: unknown;
+  };
 }> {
   const target = resolveNimTarget(options);
   const endpoint = nimChatEndpoint(target);
@@ -330,12 +356,18 @@ async function postNimChat(
           : undefined,
       });
     } catch (error) {
-      if (error instanceof Error && error.name === "TimeoutError" && !timedOutOnce && canRetryAfter(0)) {
+      if (
+        error instanceof Error &&
+        error.name === "TimeoutError" &&
+        !timedOutOnce &&
+        canRetryAfter(0)
+      ) {
         timedOutOnce = true;
         continue;
       }
       if (attempt < MAX_NIM_ATTEMPTS && retryWaitTotalMs < MAX_RETRY_WAIT_MS) {
-        const wait = RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
+        const wait =
+          RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
         if (canRetryAfter(wait)) {
           retryWaitTotalMs += wait;
           await sleep(wait);
@@ -356,7 +388,10 @@ async function postNimChat(
           streamed = await readNimStreamedChat(response, options);
         } catch (error) {
           streamError = error;
-          const partial = error as { partialText?: string; partialReasoning?: string };
+          const partial = error as {
+            partialText?: string;
+            partialReasoning?: string;
+          };
           streamed = {
             text: partial.partialText ?? "",
             reasoning: partial.partialReasoning ?? "",
@@ -376,10 +411,16 @@ async function postNimChat(
               },
             };
           }
-          if (attempt >= MAX_NIM_ATTEMPTS || retryWaitTotalMs >= MAX_RETRY_WAIT_MS) {
+          if (
+            attempt >= MAX_NIM_ATTEMPTS ||
+            retryWaitTotalMs >= MAX_RETRY_WAIT_MS
+          ) {
             throw streamError;
           }
-          const wait = RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
+          const wait =
+            RETRY_BACKOFF_MS[
+              Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)
+            ];
           if (!canRetryAfter(wait)) {
             throw streamError;
           }
@@ -398,10 +439,14 @@ async function postNimChat(
             },
           };
         }
-        if (attempt >= MAX_NIM_ATTEMPTS || retryWaitTotalMs >= MAX_RETRY_WAIT_MS) {
+        if (
+          attempt >= MAX_NIM_ATTEMPTS ||
+          retryWaitTotalMs >= MAX_RETRY_WAIT_MS
+        ) {
           return { message: { content: streamed.text } };
         }
-        const wait = RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
+        const wait =
+          RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
         if (!canRetryAfter(wait)) {
           return { message: { content: streamed.text } };
         }
@@ -410,7 +455,13 @@ async function postNimChat(
         continue;
       }
       const payload = (await response.json().catch(() => null)) as {
-        choices?: { message?: { content?: unknown; tool_calls?: unknown; reasoning_content?: unknown } }[];
+        choices?: {
+          message?: {
+            content?: unknown;
+            tool_calls?: unknown;
+            reasoning_content?: unknown;
+          };
+        }[];
       } | null;
       return payload?.choices?.[0] ?? {};
     }
@@ -435,13 +486,23 @@ async function postNimChat(
     }
     // Client-side rejections of the tools payload mean the served model
     // does not implement function calling - a distinct, recoverable case.
-    if (response.status === 400 || response.status === 404 || response.status === 422) {
+    if (
+      response.status === 400 ||
+      response.status === 404 ||
+      response.status === 422
+    ) {
       throw new NimToolsUnsupportedError(failure.message);
     }
-    if (!RETRYABLE_STATUS.has(response.status) || attempt >= MAX_NIM_ATTEMPTS || retryWaitTotalMs >= MAX_RETRY_WAIT_MS) {
+    if (
+      !RETRYABLE_STATUS.has(response.status) ||
+      attempt >= MAX_NIM_ATTEMPTS ||
+      retryWaitTotalMs >= MAX_RETRY_WAIT_MS
+    ) {
       throw failure;
     }
-    const wait = retryAfterMs(response) ?? RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
+    const wait =
+      retryAfterMs(response) ??
+      RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
     if (!canRetryAfter(wait)) throw failure;
     retryWaitTotalMs += wait;
     await sleep(wait);
@@ -465,7 +526,9 @@ function streamDeltaText(value: unknown): string {
   if (Array.isArray(value)) {
     return value
       .map(part =>
-        part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string"
+        part &&
+        typeof part === "object" &&
+        typeof (part as { text?: unknown }).text === "string"
           ? (part as { text: string }).text
           : ""
       )
@@ -492,7 +555,13 @@ async function readNimStreamedChat(
     (response.headers.get("content-type") ?? "").includes("text/event-stream");
   if (!isEventStream) {
     const payload = (await response.json().catch(() => null)) as {
-      choices?: { message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown } }[];
+      choices?: {
+        message?: {
+          content?: unknown;
+          reasoning_content?: unknown;
+          reasoning?: unknown;
+        };
+      }[];
     } | null;
     const message = payload?.choices?.[0]?.message ?? {};
     const text = extractText(message.content);
@@ -522,7 +591,11 @@ async function readNimStreamedChat(
     try {
       const event = JSON.parse(data) as {
         choices?: Array<{
-          delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown };
+          delta?: {
+            content?: unknown;
+            reasoning_content?: unknown;
+            reasoning?: unknown;
+          };
         }>;
       };
       const delta = event.choices?.[0]?.delta;
@@ -546,7 +619,9 @@ async function readNimStreamedChat(
   const framer = createSseLineFramer(handleLine, {
     maxLineLength: 1_048_576,
     lineLengthError: () =>
-      new Error("The coding specialist stream exceeded the maximum SSE line length."),
+      new Error(
+        "The coding specialist stream exceeded the maximum SSE line length."
+      ),
   });
   try {
     for (;;) {
@@ -563,8 +638,12 @@ async function readNimStreamedChat(
     // delivered. Attach the partial text so the caller can retry from it
     // (or return it) instead of discarding a half-finished analysis.
     const partial = error instanceof Error ? error : new Error(String(error));
-    (partial as Error & { partialText?: string; partialReasoning?: string }).partialText = text;
-    (partial as Error & { partialText?: string; partialReasoning?: string }).partialReasoning = reasoning;
+    (
+      partial as Error & { partialText?: string; partialReasoning?: string }
+    ).partialText = text;
+    (
+      partial as Error & { partialText?: string; partialReasoning?: string }
+    ).partialReasoning = reasoning;
     throw partial;
   } finally {
     reader.cancel().catch(() => {});
@@ -610,7 +689,8 @@ export async function runNimChat(options: NimChatOptions): Promise<string> {
   } catch (error) {
     // A plain chat never sends tools, so tools rejection is impossible;
     // unwrap that class into a generic failure for stable caller semantics.
-    if (error instanceof NimToolsUnsupportedError) throw new Error(error.message);
+    if (error instanceof NimToolsUnsupportedError)
+      throw new Error(error.message);
     throw error;
   }
 }
@@ -663,7 +743,12 @@ export async function runNimAgentChat(
   const text = extractText(message.message?.content);
   const reasoning = extractReasoning(message.message ?? {});
   if (toolCalls.length > 0) {
-    return { kind: "tool_calls", text, toolCalls, ...(reasoning ? { reasoning } : {}) };
+    return {
+      kind: "tool_calls",
+      text,
+      toolCalls,
+      ...(reasoning ? { reasoning } : {}),
+    };
   }
   if (!text) {
     throw new Error("The coding specialist finished without a reply.");

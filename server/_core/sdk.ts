@@ -1,4 +1,12 @@
-import { AXIOS_TIMEOUT_MS, COOKIE_NAME, SEVEN_DAYS_MS, ONE_YEAR_MS, decodeOAuthState, isDeveloperEmail } from "@shared/const";
+import {
+  AXIOS_TIMEOUT_MS,
+  COOKIE_NAME,
+  SEVEN_DAYS_MS,
+  ONE_YEAR_MS,
+  TEST_ACCOUNT_OPEN_ID,
+  decodeOAuthState,
+  isDeveloperEmail,
+} from "@shared/const";
 import { ForbiddenError } from "@shared/_core/errors";
 import axios, { type AxiosInstance } from "axios";
 import { parse as parseCookieHeader } from "cookie";
@@ -7,7 +15,10 @@ import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { ENV } from "./env";
-import { newSignupRejectionMessage, shouldRejectNewSignup } from "../disposableAccount";
+import {
+  newSignupRejectionMessage,
+  shouldRejectNewSignup,
+} from "../disposableAccount";
 import type {
   ExchangeTokenRequest,
   ExchangeTokenResponse,
@@ -23,6 +34,7 @@ export type SessionPayload = {
   openId: string;
   appId: string;
   name: string;
+  epoch?: number;
 };
 
 const EXCHANGE_TOKEN_PATH = `/webdev.v1.WebDevAuthPublicService/ExchangeToken`;
@@ -175,13 +187,14 @@ class SDKServer {
    */
   async createSessionToken(
     openId: string,
-    options: { expiresInMs?: number; name?: string } = {}
+    options: { expiresInMs?: number; name?: string; epoch?: number } = {}
   ): Promise<string> {
     return this.signSession(
       {
         openId,
         appId: ENV.appId || "nova",
         name: options.name || "",
+        epoch: options.epoch,
       },
       options
     );
@@ -200,6 +213,7 @@ class SDKServer {
       openId: payload.openId,
       appId: payload.appId,
       name: payload.name,
+      epoch: payload.epoch,
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setExpirationTime(expirationSeconds)
@@ -208,7 +222,7 @@ class SDKServer {
 
   async verifySession(
     cookieValue: string | undefined | null
-  ): Promise<{ openId: string; appId: string; name: string } | null> {
+  ): Promise<SessionPayload | null> {
     if (!cookieValue) {
       console.warn("[Auth] Missing session cookie");
       return null;
@@ -219,7 +233,7 @@ class SDKServer {
       const { payload } = await jwtVerify(cookieValue, secretKey, {
         algorithms: ["HS256"],
       });
-      const { openId, appId, name } = payload as Record<string, unknown>;
+      const { openId, appId, name, epoch } = payload as Record<string, unknown>;
 
       if (
         !isNonEmptyString(openId) ||
@@ -234,6 +248,7 @@ class SDKServer {
         openId,
         appId,
         name,
+        epoch: typeof epoch === "number" ? epoch : undefined,
       };
     } catch (error) {
       console.warn("[Auth] Session verification failed", String(error));
@@ -299,6 +314,10 @@ class SDKServer {
     const signedInAt = new Date();
     let user = await db.getUserByOpenId(sessionUserId);
 
+    // The test account rotates its session epoch on every sign-in; every
+    // authentication path must enforce it, including REST routes outside tRPC.
+    if (session.openId === TEST_ACCOUNT_OPEN_ID && (typeof session.epoch !== "number" || !user || session.epoch !== user.sessionEpoch)) throw ForbiddenError("Invalid session cookie");
+
     // If user not in DB, sync from OAuth server automatically
     if (!user) {
       let userInfo: Awaited<ReturnType<typeof this.getUserInfoWithJwt>>;
@@ -320,7 +339,12 @@ class SDKServer {
       // authenticates with `sdk.authenticateRequest`. Kept outside the sync
       // try/catch so the refusal reaches the caller as itself instead of
       // being rewritten into "Failed to sync user info".
-      if (shouldRejectNewSignup(await db.getUserByOpenId(userInfo.openId), userInfo.email)) {
+      if (
+        shouldRejectNewSignup(
+          await db.getUserByOpenId(userInfo.openId),
+          userInfo.email
+        )
+      ) {
         throw ForbiddenError(newSignupRejectionMessage(userInfo.email));
       }
       await db.upsertUser({

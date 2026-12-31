@@ -1,6 +1,6 @@
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { InsertUser, users } from "../../drizzle/schema";
-import { isDeveloperEmail, SOLE_DEVELOPER_EMAIL } from "@shared/const";
+import { isDeveloperEmail, SOLE_DEVELOPER_EMAIL, TEST_ACCOUNT_OPEN_ID } from "@shared/const";
 import type { CreditRole } from "../credits";
 import { requireDb } from "./core";
 
@@ -292,4 +292,28 @@ export async function saveUserOnboardingFlow(
       updatedAt: new Date(),
     })
     .where(eq(users.id, userId));
+}
+
+/** Find the built-in test account's Nova row, creating it on first use. The
+ * account never holds an email address: it exists for the handle-only sign-in
+ * flow, which is why it bypasses the disposable-mailbox signup gate entirely. */
+export async function getOrCreateTestAccountUser() {
+  await upsertUser({ openId: TEST_ACCOUNT_OPEN_ID, name: "Test Account", loginMethod: "test_account" });
+  return getUserByOpenId(TEST_ACCOUNT_OPEN_ID);
+}
+
+/** Bump the test account's session epoch and return the new value. Every
+ * sign-in rotates the epoch, so a session token minted earlier is rejected
+ * on its next authenticated request and only one device holds the account. */
+export async function rotateTestAccountSession(userId: number) {
+  const db = await requireDb();
+  const result = await db.execute(sql`
+    UPDATE "users"
+    SET "sessionEpoch" = COALESCE("sessionEpoch", 0) + 1
+    WHERE "id" = ${userId}
+    RETURNING "sessionEpoch"
+  `) as unknown as { rows?: Array<{ sessionEpoch: number | string }> } | Array<{ sessionEpoch: number | string }>;
+  const rows = Array.isArray(result) ? result : result.rows ?? [];
+  const row = rows[0];
+  return row ? Number(row.sessionEpoch) : undefined;
 }

@@ -596,6 +596,13 @@
       "when": 1799018400000,
       "tag": "0084_codify_production_drift",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1799018460000,
+      "tag": "0085_test_account_session_epoch",
+      "breakpoints": true
     }
   ]
 }

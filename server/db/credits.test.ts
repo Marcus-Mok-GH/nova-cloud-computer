@@ -4,9 +4,11 @@
  * `hasActiveAccessForUser` gates usage itself: a paid or plus plan, an
  * operator role, or a standard account still inside its 14-day trial.
  */
-import { describe, expect, it, vi } from "vitest";
-import { userSubscriptions, users } from "../../drizzle/schema";
-import type { CreditRole } from "../credits";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { TEST_ACCOUNT_OPEN_ID } from "@shared/const";
+import { dailyCredits, userSubscriptions, users } from "../../drizzle/schema";
+import { BASE_DAILY_USAGE_UNITS, DEFAULT_DAILY_CREDITS, type CreditRole } from "../credits";
 
 const { getUserRole } = vi.hoisted(() => ({
   getUserRole: vi.fn(async (): Promise<CreditRole> => "user"),
@@ -15,26 +17,119 @@ const { getUserRole } = vi.hoisted(() => ({
 let subscriptionRows: unknown[] = [];
 /** Rows for the users select (the free-trial window is measured from createdAt). */
 let userRows: unknown[] = [];
+let dailyCreditRows: unknown[] = [];
 const fakeDb = {
+  execute: vi.fn(),
   select: () => ({
     from: (table: unknown) => ({
       where: () => ({
-        limit: async () => (table === userSubscriptions ? subscriptionRows : table === users ? userRows : []),
+        limit: async () => (table === userSubscriptions ? subscriptionRows : table === users ? userRows : table === dailyCredits ? dailyCreditRows : []),
       }),
     }),
   }),
 };
 
 vi.mock("./core", () => ({ requireDb: async () => fakeDb }));
-vi.mock("./users", () => ({ getUserRole }));
+vi.mock("./users", () => ({ getUserRole, getUserEmailForUser: async () => "test@mailinator.com" }));
+vi.mock("./workspace", () => ({ getOrCreateWorkspace: vi.fn(async () => ({ id: 10 })) }));
+vi.mock("./usageBoosts", () => ({ getActiveBoostMultiplierForUser: async () => null }));
+vi.mock("./referrals", () => ({ getReferralBonusPoolForUser: async () => ({ totalUnits: 0, usedUnits: 0, remainingUnits: 0 }) }));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  getUserRole.mockResolvedValue("user");
+  subscriptionRows = [];
+  userRows = [];
+  dailyCreditRows = [];
+  fakeDb.execute.mockReset();
+});
 
 const {
+  claimDailyCreditForUser,
+  claimInferenceRequestForUser,
+  getDailyCreditStatusForUser,
   getModelAccessForUser,
   getSubscriptionForUser,
   hasActiveAccessForUser,
   hasProAccessForUser,
   isFreeTrialActiveForUser,
+  settleDailyCreditOverflowForUser,
+  settleDailyCreditUsageForUser,
 } = await import("./credits");
+const { getOrCreateWorkspace } = await import("./workspace");
+const dialect = new PgDialect();
+
+describe("built-in test account entitlements", () => {
+  beforeEach(() => {
+    userRows = [{ openId: TEST_ACCOUNT_OPEN_ID, createdAt: new Date(0) }];
+    subscriptionRows = [{ plan: "free", status: "cancelled" }];
+  });
+
+  it("keeps a synthetic active Pro plan despite a cancelled subscription and expired trial", async () => {
+    await expect(getSubscriptionForUser(1)).resolves.toEqual({ plan: "paid", status: "active", provider: "test_account", currentPeriodEnd: null, cancelAtPeriodEnd: false, whopCheckoutConfigId: null });
+    await expect(getModelAccessForUser(1)).resolves.toBe("pro");
+    await expect(hasProAccessForUser(1)).resolves.toBe(true);
+    await expect(hasActiveAccessForUser(1)).resolves.toBe(true);
+    expect(getUserRole).not.toHaveBeenCalled();
+  });
+
+  it("reports developer-style unlimited usage even above the paid allowance with a disposable email", async () => {
+    dailyCreditRows = [{ usedCredits: 1_000_000, inputTokens: 200, outputTokens: 300 }];
+    await expect(getDailyCreditStatusForUser(1)).resolves.toMatchObject({ plan: "paid", unlimited: true, dailyCredits: null, multiplier: null, usedCredits: 1_000_000, usageLimitUnits: null, usageUsedUnits: 1_000_000, usagePercent: null, remainingCredits: null, inputTokens: 200, outputTokens: 300 });
+  });
+
+  it("claims daily credits through the same uncapped ledger path as a developer", async () => {
+    fakeDb.execute.mockResolvedValue({ rows: [{ usedCredits: 1_000_001, allocatedCredits: DEFAULT_DAILY_CREDITS }] });
+    await expect(claimDailyCreditForUser(1)).resolves.toEqual({ usedCredits: 1_000_001, allocatedCredits: DEFAULT_DAILY_CREDITS });
+    const testAccountQuery = dialect.sqlToQuery(fakeDb.execute.mock.calls[0][0]);
+    expect(testAccountQuery.sql).not.toContain('WHERE "daily_credits"."usedCredits"');
+    userRows = [{ openId: "developer" }];
+    getUserRole.mockResolvedValue("developer");
+    await claimDailyCreditForUser(1);
+    expect(dialect.sqlToQuery(fakeDb.execute.mock.calls[1][0])).toEqual(testAccountQuery);
+  });
+
+  it.each([null, 1, 0, -1, 1.5, NaN])("claims inference without a ledger write or workspace lookup for cap %s", async cap => {
+    await expect(claimInferenceRequestForUser(1, cap)).resolves.toEqual({ usedRequests: 0 });
+    expect(fakeDb.execute).not.toHaveBeenCalled();
+    expect(getOrCreateWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("settles usage and overflow without enforcing an allowance", async () => {
+    fakeDb.execute.mockResolvedValue({ rows: [{ usedCredits: 2_000_000, inputTokens: 20, outputTokens: 30 }] });
+    await expect(settleDailyCreditUsageForUser(1, 1_000_000, { prompt_tokens: 20, completion_tokens: 30 })).resolves.toEqual({ usedCredits: 2_000_000, inputTokens: 20, outputTokens: 30 });
+    await expect(settleDailyCreditOverflowForUser(1, 1_000_000, {})).resolves.toEqual({ usedCredits: 2_000_000 });
+    for (const [query] of fakeDb.execute.mock.calls) {
+      expect(dialect.sqlToQuery(query).sql).not.toContain('WHERE "daily_credits"."usedCredits"');
+    }
+  });
+});
+
+describe("standard user usage regression", () => {
+  beforeEach(() => {
+    userRows = [{ openId: "ordinary_user", createdAt: new Date(0) }];
+  });
+
+  it("preserves the free plan and denies access after the trial", async () => {
+    await expect(getSubscriptionForUser(2)).resolves.toEqual({ plan: "free", status: "inactive", provider: "whop", currentPeriodEnd: null, cancelAtPeriodEnd: false, whopCheckoutConfigId: null });
+    await expect(getModelAccessForUser(2)).resolves.toBe("free");
+    await expect(hasActiveAccessForUser(2)).resolves.toBe(false);
+  });
+
+  it("keeps disposable-email users limited and denies their daily claim", async () => {
+    await expect(getDailyCreditStatusForUser(2)).resolves.toMatchObject({ plan: "free", unlimited: false, dailyCredits: BASE_DAILY_USAGE_UNITS });
+    await expect(claimDailyCreditForUser(2)).resolves.toBeUndefined();
+    expect(fakeDb.execute).not.toHaveBeenCalled();
+  });
+
+  it("continues to enforce inference caps in SQL and rejects invalid caps", async () => {
+    fakeDb.execute.mockResolvedValue({ rows: [] });
+    await expect(claimInferenceRequestForUser(2, 1)).resolves.toBeUndefined();
+    expect(dialect.sqlToQuery(fakeDb.execute.mock.calls[0][0]).sql).toContain('WHERE "mistral_inference_allowances"."usedRequests" <');
+    await expect(claimInferenceRequestForUser(2, 0)).resolves.toBeUndefined();
+    expect(fakeDb.execute).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("hasProAccessForUser", () => {
   it("grants Pro access to an admin role without any subscription", async () => {

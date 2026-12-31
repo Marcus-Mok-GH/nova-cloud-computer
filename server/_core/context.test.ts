@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { COOKIE_NAME } from "@shared/const";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { COOKIE_NAME, SEVEN_DAYS_MS, TEST_ACCOUNT_OPEN_ID } from "@shared/const";
+import { decodeJwt, SignJWT } from "jose";
 
 // The pinned developer address from shared/const.ts. Duplicated here so the test
 // fails loudly if the constant and this fixture ever drift apart.
@@ -32,9 +33,11 @@ vi.mock("./sdk", () => ({
 vi.mock("./env", () => ({
   ENV: {
     cookieSecret: "test-cookie-secret",
+    oAuthServerUrl: "https://oauth.example.com",
     neonAuthJwksUrl: "",
     neonAuthIssuer: "",
     neonAuthAudience: "",
+    neonAuthVerificationConfigs: [],
   },
 }));
 
@@ -204,5 +207,73 @@ describe("workspace provisioning check", () => {
       expect(mocks.ensureUserWorkspaceProvisioned).toHaveBeenCalledTimes(1)
     );
     expect(mocks.ensureUserWorkspaceProvisioned).toHaveBeenCalledWith(2);
+  });
+});
+
+describe("test-account session epoch gate", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.getUserByOpenId.mockResolvedValue(storedUser({ openId: TEST_ACCOUNT_OPEN_ID, email: null, name: "Test Account", role: "user", sessionEpoch: 7 }));
+    mocks.ensureUserWorkspaceProvisioned.mockResolvedValue(undefined);
+    mocks.createSessionToken.mockResolvedValue("refreshed-token");
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it("accepts a matching epoch and preserves it when refreshing the cookie", async () => {
+    const { sdk } = await vi.importActual<typeof import("./sdk")>("./sdk");
+    mocks.createSessionToken.mockImplementation(sdk.createSessionToken.bind(sdk));
+    mocks.verifySession.mockResolvedValue({ openId: TEST_ACCOUNT_OPEN_ID, name: "Test Account", epoch: 7 });
+    const opts = sessionOptions() as unknown as Parameters<typeof createContext>[0];
+
+    const ctx = await createContext(opts);
+
+    expect(ctx.user?.openId).toBe(TEST_ACCOUNT_OPEN_ID);
+    expect(mocks.createSessionToken).toHaveBeenCalledWith(TEST_ACCOUNT_OPEN_ID, { expiresInMs: SEVEN_DAYS_MS, name: "Test Account", epoch: 7 });
+    const token = vi.mocked(opts.res.cookie).mock.calls[0][1];
+    expect(await sdk.verifySession(token)).toMatchObject({ epoch: 7 });
+    // A second request with the refreshed cookie must remain authenticated.
+    mocks.verifySession.mockResolvedValue(await sdk.verifySession(token));
+    expect((await createContext(opts)).user?.openId).toBe(TEST_ACCOUNT_OPEN_ID);
+  });
+
+  it.each([6, undefined, "7", null, NaN])("rejects a stale or invalid epoch (%s)", async epoch => {
+    mocks.verifySession.mockResolvedValue({ openId: TEST_ACCOUNT_OPEN_ID, name: "Test Account", epoch });
+    expect((await createContext(sessionOptions())).user).toBeNull();
+    expect(mocks.createSessionToken).not.toHaveBeenCalled();
+    expect(mocks.upsertUser).not.toHaveBeenCalled();
+  });
+
+  it("rejects a missing epoch claim", async () => {
+    mocks.verifySession.mockResolvedValue({ openId: TEST_ACCOUNT_OPEN_ID, name: "Test Account" });
+    expect((await createContext(sessionOptions())).user).toBeNull();
+  });
+
+  it("rejects a missing test-account row without recreating it", async () => {
+    mocks.verifySession.mockResolvedValue({ openId: TEST_ACCOUNT_OPEN_ID, name: "Test Account", epoch: 7 });
+    mocks.getUserByOpenId.mockResolvedValue(null);
+    expect((await createContext(sessionOptions())).user).toBeNull();
+    expect(mocks.upsertUser).not.toHaveBeenCalled();
+  });
+
+  it("accepts a regular user without an epoch and keeps the refreshed token byte-identical", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-31T00:00:00Z"));
+    const { sdk } = await vi.importActual<typeof import("./sdk")>("./sdk");
+    mocks.createSessionToken.mockImplementation(sdk.createSessionToken.bind(sdk));
+    mocks.verifySession.mockResolvedValue({ openId: "regular-user", name: "Regular User", epoch: undefined });
+    mocks.getUserByOpenId.mockResolvedValue(storedUser({ openId: "regular-user", email: null, name: "Regular User", role: "user" }));
+    const opts = sessionOptions() as unknown as Parameters<typeof createContext>[0];
+
+    expect((await createContext(opts)).user?.openId).toBe("regular-user");
+
+    expect(mocks.createSessionToken).toHaveBeenCalledWith("regular-user", { expiresInMs: SEVEN_DAYS_MS, name: "Regular User" });
+    const token = vi.mocked(opts.res.cookie).mock.calls[0][1];
+    expect(decodeJwt(token)).not.toHaveProperty("epoch");
+    const legacyToken = await new SignJWT({ openId: "regular-user", appId: "nova", name: "Regular User" })
+      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .setExpirationTime(Math.floor((Date.now() + SEVEN_DAYS_MS) / 1000))
+      .sign(new TextEncoder().encode("test-cookie-secret"));
+    expect(token).toBe(legacyToken);
   });
 });

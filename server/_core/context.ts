@@ -1,5 +1,5 @@
 import type { CreateExpressContextOptions } from "@trpc/server/adapters/express";
-import { COOKIE_NAME, SEVEN_DAYS_MS, isDeveloperEmail } from "@shared/const";
+import { COOKIE_NAME, SEVEN_DAYS_MS, TEST_ACCOUNT_OPEN_ID, isDeveloperEmail } from "@shared/const";
 import { parse as parseCookieHeader } from "cookie";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import type { User } from "../../drizzle/schema";
@@ -156,13 +156,16 @@ async function authenticateBearerToken(header: string | undefined, clientIp?: st
   return null;
 }
 
-async function authenticateFirstPartySession(cookieHeader: string | undefined): Promise<{ user: User; identity: NeonIdentity } | BannedAuthentication | null> {
+async function authenticateFirstPartySession(cookieHeader: string | undefined): Promise<{ user: User; identity: NeonIdentity; epoch?: number } | BannedAuthentication | null> {
   if (!ENV.cookieSecret) return null;
   const sessionToken = parseCookieHeader(cookieHeader ?? "")[COOKIE_NAME];
   if (!sessionToken) return null;
   const session = await sdk.verifySession(sessionToken);
   if (!session) return null;
   let user = await getUserByOpenId(session.openId);
+  // The test account must have a current stored epoch; never recreate it
+  // from a cookie on a standby whose identity row has not arrived yet.
+  if (session.openId === TEST_ACCOUNT_OPEN_ID && (typeof session.epoch !== "number" || !user || session.epoch !== user.sessionEpoch)) return null;
   if (!user) {
     // Cold standby: the identity rows have not reached this database yet (a
     // double outage serving from the second standby). The cookie is
@@ -197,6 +200,7 @@ async function authenticateFirstPartySession(cookieHeader: string | undefined): 
   ensureWorkspaceInBackground(user.id);
   return {
     user,
+    epoch: session.openId === TEST_ACCOUNT_OPEN_ID ? session.epoch : undefined,
     identity: {
       openId: session.openId,
       email: user.email,
@@ -205,10 +209,10 @@ async function authenticateFirstPartySession(cookieHeader: string | undefined): 
   };
 }
 
-async function persistFirstPartySession(opts: CreateExpressContextOptions, identity: NeonIdentity) {
+async function persistFirstPartySession(opts: CreateExpressContextOptions, identity: NeonIdentity, epoch?: number) {
   if (!ENV.cookieSecret) return;
   try {
-    const token = await sdk.createSessionToken(identity.openId, { expiresInMs: SEVEN_DAYS_MS, name: identity.name });
+    const token = await sdk.createSessionToken(identity.openId, { expiresInMs: SEVEN_DAYS_MS, name: identity.name, ...(epoch === undefined ? {} : { epoch }) });
     opts.res.cookie(COOKIE_NAME, token, { ...getSessionCookieOptions(opts.req), maxAge: SEVEN_DAYS_MS });
   } catch (error) {
     console.warn("[Auth] Could not persist first-party session", error instanceof Error ? error.message : error);
@@ -245,7 +249,7 @@ export async function createContext(opts: CreateExpressContextOptions): Promise<
     return { req: opts.req, res: opts.res, user: null, banned: true, disposableRejected: false };
   }
   if (firstParty) {
-    await persistFirstPartySession(opts, firstParty.identity);
+    await persistFirstPartySession(opts, firstParty.identity, firstParty.epoch);
     return { req: opts.req, res: opts.res, user: firstParty.user, banned: false, disposableRejected: false };
   }
 

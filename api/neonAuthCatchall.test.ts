@@ -9,6 +9,7 @@ import {
   isSchedulerSelfCallPath,
   isTrpcPath,
   isTrpcPathFromRequestUrl,
+  needsDatabaseBootstrap,
   normalizeProxiedSessionCookie,
   proxyApiService,
   proxyNeonAuth,
@@ -55,6 +56,15 @@ describe("Neon Auth catch-all dispatch", () => {
     expect(isCoDeployedApiPath(["chat", "other"])).toBe(true);
     expect(isCoDeployedApiPathFromRequestUrl("/api/chat/stream?request=1")).toBe(true);
     expect(isCoDeployedApiPathFromRequestUrl("/api/chat/delete")).toBe(true);
+  });
+
+  it("keeps test-account sign-in co-deployed while Neon Auth stays proxied", () => {
+    expect(isCoDeployedApiPath("test-account/sign-in")).toBe(true);
+    expect(isCoDeployedApiPath(["test-account", "sign-in"])).toBe(true);
+    expect(isCoDeployedApiPathFromRequestUrl("/api/test-account/sign-in?source=test")).toBe(true);
+    expect(isCoDeployedApiPath("neon-auth/x")).toBe(false);
+    expect(isCoDeployedApiPathFromRequestUrl("/api/neon-auth/x")).toBe(false);
+    expect(needsDatabaseBootstrap("/api/test-account/sign-in")).toBe(true);
   });
 
   it("keeps automation creation and its scheduled callbacks co-deployed", () => {

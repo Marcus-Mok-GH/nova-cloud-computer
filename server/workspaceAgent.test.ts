@@ -700,6 +700,7 @@ describe("Nova tool-calling workspace agent", () => {
     );
     // Research plus the transition tool only - nothing that changes anything.
     expect(toolNames).toContain("research_web");
+    expect(toolNames).toContain("browse");
     expect(toolNames).toContain("read_file");
     expect(toolNames).toContain("start_planning");
     expect(toolNames).toContain("start_build");

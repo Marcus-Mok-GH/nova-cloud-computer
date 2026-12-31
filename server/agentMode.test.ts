@@ -98,6 +98,7 @@ describe("chatModeAllowsTool", () => {
       "read_skill",
       "solve_equation",
       "research_web",
+      "browse",
       "thinker",
       "request_connector_connection",
       START_PLANNING_TOOL,
@@ -141,6 +142,7 @@ describe("mode instructions", () => {
   it("frames chat mode around researching and the model's route choice", () => {
     const block = buildChatModePromptBlock();
     expect(block).toContain("[CHAT MODE]");
+    expect(block).toContain("The browse tool is available for looking at live web pages.");
     expect(block).toContain("do NOT perform any action");
     expect(block).toContain(START_PLANNING_TOOL);
     expect(block).toContain(START_BUILD_TOOL);

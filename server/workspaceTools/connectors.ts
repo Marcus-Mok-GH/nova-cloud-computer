@@ -3,6 +3,7 @@
  * composio catalog/raw tools (Gmail, Vercel). Called by the executor with
  * the per-call context built there.
  */
+import { ENV } from "../_core/env";
 import {
   COMPOSIO_TOOLKITS,
   ComposioApiError,
@@ -41,7 +42,15 @@ export async function toolRequestConnectorConnection(
     };
 
   const requested = Array.from(new Set(connectors));
-  const { connected, expired } = await getConnectorToolkitStates(ownerId);
+  const { connected, expired, errored } = await getConnectorToolkitStates(ownerId);
+  const failed = requested.filter(toolkit => errored.includes(toolkit));
+  if (failed.length) {
+    const labels = failed.map(toolkitLabel).join(", ");
+    return {
+      ok: false,
+      result: `Could not check the connection status for ${labels} (Composio request failed). Retry the request in a moment.`,
+    };
+  }
   const missing = requested.filter(toolkit => !connected.includes(toolkit));
   const already = requested.filter(toolkit => connected.includes(toolkit));
   const status = already.length
@@ -69,6 +78,9 @@ export async function toolRequestConnectorConnection(
         ),
       "Ask the user to connect there, then retry the original request once authorization finishes.",
       "In channels without the web chat (e.g. Telegram), tell the user to open their Nova workspace in the browser.",
+      missing.includes("github") && ENV.githubAccessToken
+        ? "GitHub cloning with the configured access token keeps working; reconnecting restores the remaining GitHub tools."
+        : "",
     ]
       .filter(Boolean)
       .join(" "),

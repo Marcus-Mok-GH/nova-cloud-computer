@@ -27,7 +27,10 @@ export async function getConnectedConnectorToolkits(
     toolkit: ComposioToolkit
   ) => Promise<{ connected: boolean }> = getComposioConnectionStatus
 ): Promise<ComposioToolkit[]> {
-  return (await getConnectorToolkitStates(ownerId, statusCheck)).connected;
+  const { connected } = await getConnectorToolkitStates(ownerId, statusCheck);
+  // Keep cloning available when the server has a GitHub token.
+  if (!connected.includes("github") && ENV.githubAccessToken) connected.push("github");
+  return connected;
 }
 
 export async function getConnectorToolkitStates(
@@ -36,27 +39,29 @@ export async function getConnectorToolkitStates(
     ownerId: number,
     toolkit: ComposioToolkit
   ) => Promise<{ connected: boolean; needsReauth?: boolean }> = getComposioConnectionStatus
-): Promise<{ connected: ComposioToolkit[]; expired: ComposioToolkit[] }> {
+): Promise<{
+  connected: ComposioToolkit[];
+  expired: ComposioToolkit[];
+  errored: ComposioToolkit[];
+}> {
   const results = await Promise.all(
     COMPOSIO_TOOLKITS.map(async toolkit => {
       try {
         const { connected, needsReauth } = await statusCheck(ownerId, toolkit);
-        return { toolkit, connected, needsReauth };
+        return { toolkit, connected, needsReauth, errored: false };
       } catch {
         // One broken optional connector must not hide another connector that
         // is healthy and should still be available to the model.
-        return { toolkit, connected: false, needsReauth: false };
+        return { toolkit, connected: false, needsReauth: false, errored: true };
       }
     })
   );
   const connected = results.filter(entry => entry.connected).map(entry => entry.toolkit);
-  // A server-side GitHub token (gh auth token) stands in for the OAuth
-  // connection so cloning works without the Composio flow.
-  if (!connected.includes("github") && ENV.githubAccessToken) connected.push("github");
   const expired = results
     .filter(entry => entry.needsReauth && !connected.includes(entry.toolkit))
     .map(entry => entry.toolkit);
-  return { connected, expired };
+  const errored = results.filter(entry => entry.errored).map(entry => entry.toolkit);
+  return { connected, expired, errored };
 }
 
 /** Builds the model tool list: connector tools are exposed only for connected toolkits. */

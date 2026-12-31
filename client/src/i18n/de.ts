@@ -332,7 +332,7 @@ export const de: Translations = {
   "settings.codex.device.copyError": "Gerätecode konnte nicht kopiert werden.",
   "settings.connectors.status.title": "Status prüfen",
   "settings.connectors.status.connected": "{{label}} ist verbunden – Nova kann es jetzt nutzen. {{hint}}",
-  "settings.connectors.status.expired": "Nova kann {{label}} nicht verwenden, bis Sie es erneut verbinden.",
+  "settings.connectors.status.expired": "Die {{label}}-Autorisierung muss erneut verbunden werden.",
   "settings.connectors.status.disconnected": "Nach Abschluss der Autorisierung im anderen Tab wird der Status hier automatisch aktualisiert.",
   "settings.connectors.status.refresh": "Status aktualisieren",
   "settings.env.eyebrow": "Umgebungsvariablen",

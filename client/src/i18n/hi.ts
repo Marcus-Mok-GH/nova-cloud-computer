@@ -332,7 +332,7 @@ export const hi: Translations = {
   "settings.codex.device.copyError": "डिवाइस कोड कॉपी नहीं किया जा सका।",
   "settings.connectors.status.title": "स्थिति जाँचें",
   "settings.connectors.status.connected": "{{label}} जुड़ा हुआ है - Nova इसे अभी उपयोग कर सकता है। {{hint}}",
-  "settings.connectors.status.expired": "नोवा {{label}} का उपयोग तब तक नहीं कर सकती जब तक आप पुनः जुड़े नहीं।",
+  "settings.connectors.status.expired": "{{label}} अधिकृत करने के लिए पुनः कनेक्ट करने की आवश्यकता है।",
   "settings.connectors.status.disconnected": "अन्य टैब में प्राधिकरण पूरा करने के बाद, यहाँ की स्थिति स्वतः अपडेट हो जाएगी।",
   "settings.connectors.status.refresh": "स्थिति रीफ़्रेश करें",
   "settings.env.eyebrow": "पर्यावरण चर",

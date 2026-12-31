@@ -1055,12 +1055,24 @@ export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActi
     refetchInterval: 60_000,
   });
   const [pending, setPending] = useState<keyof typeof CONNECTORS | null>(null);
+  const authTab = useRef<Window | null>(null);
+  const [authUrls, setAuthUrls] = useState<Partial<Record<keyof typeof CONNECTORS, string>>>({});
   const connect = trpc.composio.connect.useMutation({
-    onSuccess: async result => {
-      window.open(result.redirectUrl, "_blank", "noopener");
+    onSuccess: async (result, { toolkit }) => {
+      const tab = authTab.current;
+      if (tab && !tab.closed) {
+        tab.location.href = result.redirectUrl;
+      } else {
+        window.open(result.redirectUrl, "_blank", "noopener");
+      }
+      setAuthUrls(urls => ({ ...urls, [toolkit]: result.redirectUrl }));
       await utils.composio.status.invalidate();
     },
-    onSettled: () => setPending(null),
+    onError: () => authTab.current?.close(),
+    onSettled: () => {
+      authTab.current = null;
+      setPending(null);
+    },
   });
 
   if (!request) return <ToolActivityLine activity={activity} />;
@@ -1081,6 +1093,8 @@ export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActi
         request.toolkits.map(toolkit => {
           const { Icon, label } = CONNECTORS[toolkit];
           const entry = status.data?.toolkits?.[toolkit];
+          const statusFailed = status.isError || entry?.status === "error";
+          const authUrl = authUrls[toolkit];
           const connected = entry?.connected && entry.status === "active" && entry.needsReauth !== true;
           const expired = entry?.status === "expired" || entry?.needsReauth === true;
           return (
@@ -1088,7 +1102,18 @@ export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActi
               <span className="mr-auto inline-flex items-center gap-2">
                 <Icon size={16} />{label}
               </span>
-              {connected ? (
+              {statusFailed ? (
+                <>
+                  <span className="text-xs text-muted-foreground">Couldn&apos;t check the connection status.</span>
+                  <button
+                    type="button"
+                    className="rounded-lg bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80"
+                    onClick={() => void status.refetch()}
+                  >
+                    Retry
+                  </button>
+                </>
+              ) : connected ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                   <CheckCircle2 size={14} />Connected
                 </span>
@@ -1098,6 +1123,9 @@ export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActi
                   className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
                   disabled={connect.isPending}
                   onClick={() => {
+                    const tab = window.open("about:blank", "_blank");
+                    if (tab) tab.opener = null;
+                    authTab.current = tab;
                     setPending(toolkit);
                     connect.mutate({ toolkit });
                   }}
@@ -1105,6 +1133,11 @@ export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActi
                   {pending === toolkit && <Loader2 size={14} className="animate-spin" />}
                   {expired ? "Reconnect" : "Connect"} {label}
                 </button>
+              )}
+              {authUrl && !connected && (
+                <p className="w-full text-xs text-muted-foreground">
+                  If the tab did not open, <a href={authUrl} target="_blank" rel="noopener noreferrer" className="underline">open the authorization page</a>.
+                </p>
               )}
             </div>
           );

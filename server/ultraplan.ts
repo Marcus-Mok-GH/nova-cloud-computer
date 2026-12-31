@@ -69,6 +69,7 @@ const ULTRAPLAN_TOOL_ALLOWLIST = new Set([
   "solve_equation",
   "research_web",
   "thinker",
+  "request_connector_connection",
   // The plan document itself is the one thing an ultraplan turn writes.
   "create_plan",
   "edit_plan",
@@ -133,7 +134,7 @@ ${taskLine}
 Plan deeply before writing:
 - Decompose the task into the concrete questions you need answered: what must change, where in the workspace it lives, which files and existing patterns are involved, what could break, and how success will be verified.
 - Explore for real, in parallel where you can: use list_workspace and read_file to inspect the relevant files and folders, and search_memories / read_memory for what was decided earlier. Use thinker for the hard reasoning - architecture, integration points, trade-offs, and failure modes. Use research_web only when the plan depends on current external facts, and cite the sources you use. Do not guess about the workspace when a tool can tell you.
-- This turn is read-only except for the plan document: every other write tool (create/edit/rename/move/delete for files and folders, run_bash and run_vm_task, editor, deploy/delete website, project scaffolding, Telegram sends, memory writes, and connectors) is not available to you, so never attempt to change anything. The only writes you may make are create_plan and edit_plan, which write this conversation's plan file (PLAN_<chat id>.md at the workspace root).
+- This turn is read-only except for the plan document: every other write tool (create/edit/rename/move/delete for files and folders, run_bash and run_vm_task, editor, deploy/delete website, project scaffolding, Telegram sends, memory writes, and connector actions) is not available to you, so never attempt to change anything. The only writes you may make are create_plan and edit_plan, which write this conversation's plan file (PLAN_<chat id>.md at the workspace root). The one connector exception is request_connector_connection: it only shows the user a connect panel in the chat and changes nothing, so call it when a connector the plan depends on is not connected or its authorization has expired.
 Then synthesize one complete plan, in this order:
 1. EXECUTIVE SUMMARY - one short paragraph: the task, the approach, and the expected outcome.
 2. APPROACHES - compare 2-3 genuine options on complexity, risk, effort (files touched), reversibility, and test coverage; recommend one and say why.

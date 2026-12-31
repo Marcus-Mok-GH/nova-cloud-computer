@@ -332,7 +332,7 @@ export const ru: Translations = {
   "settings.codex.device.copyError": "Не удалось скопировать код устройства.",
   "settings.connectors.status.title": "Проверить статус",
   "settings.connectors.status.connected": "{{label}} подключён – Nova может использовать его сейчас. {{hint}}",
-  "settings.connectors.status.expired": "Nova не сможет использовать {{label}}, пока вы не переподключите.",
+  "settings.connectors.status.expired": "Авторизация {{label}} требует переподключения.",
   "settings.connectors.status.disconnected": "После завершения авторизации во вкладке, статус здесь обновится автоматически.",
   "settings.connectors.status.refresh": "Обновить статус",
   "settings.env.eyebrow": "Переменные среды",

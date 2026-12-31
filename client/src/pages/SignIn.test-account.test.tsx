@@ -180,7 +180,7 @@ describe("test-account sign-in", () => {
     expect(container.textContent).toContain(
       "Please enter a valid email address, like you@example.com."
     );
-    expect(container.querySelector("form")!.noValidate).toBe(false);
+    expect(container.querySelector("form")!.noValidate).toBe(true);
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(mocks.sendVerificationOtp).not.toHaveBeenCalled();
     expect(mocks.setLocation).not.toHaveBeenCalled();

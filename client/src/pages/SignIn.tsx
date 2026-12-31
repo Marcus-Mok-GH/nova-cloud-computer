@@ -287,7 +287,7 @@ export default function SignIn() {
             <p className="mt-4 text-xs leading-relaxed text-muted-foreground">Codes expire after a few minutes. If nothing arrives, check your spam folder before resending.</p>
           </div>
         ) : (
-          <form onSubmit={requestOTP} noValidate={email.trim() === TEST_ACCOUNT_HANDLE} className="mt-7 space-y-4">
+          <form onSubmit={requestOTP} noValidate className="mt-7 space-y-4">
             <label className="block text-sm font-semibold text-card-foreground">
               Email address
               <input className="mt-2 h-12 w-full rounded-xl border border-input bg-background px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground sm:text-sm focus:border-ring focus:ring-4 focus:ring-ring/15" name={EMAIL_INPUT_NAME} value={email} onChange={event => setEmail(event.target.value)} type="email" autoComplete="email" required placeholder="you@example.com" />

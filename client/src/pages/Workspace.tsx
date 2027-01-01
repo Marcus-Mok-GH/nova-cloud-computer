@@ -87,6 +87,20 @@ import { TrialEndedNotice } from "@/components/TrialEndedNotice";
 
 export { teamPlanKickoff } from "@/hooks/useWorkspaceChat";
 
+function PinnedBrowserSession({ recordingId }: { recordingId?: string }) {
+  // The stream remounts inside the recording panel when its ID arrives.
+  const [lastFrame, setLastFrame] = useState<string>();
+  return recordingId ? (
+    <BrowserSessionPanel
+      recordingId={recordingId}
+      active
+      initialFrame={lastFrame}
+    />
+  ) : (
+    <BrowserLivestream active onFrame={setLastFrame} />
+  );
+}
+
 /**
  * Existing accounts on a throwaway mailbox stay signed in, but Nova-hosted
  * compute and the daily usage limit are off. The only way forward is
@@ -748,14 +762,10 @@ export default function Workspace() {
                 className="max-h-[40vh] shrink-0 overflow-y-auto border-b border-foreground/[0.10] bg-background px-4 py-2 sm:px-7"
               >
                 <div className="mx-auto w-full max-w-md">
-                  {pinnedBrowser.browserRecordingId ? (
-                    <BrowserSessionPanel
-                      recordingId={pinnedBrowser.browserRecordingId}
-                      active
-                    />
-                  ) : (
-                    <BrowserLivestream active />
-                  )}
+                  <PinnedBrowserSession
+                    key={`${chatId}:${pinnedBrowser.id}`}
+                    recordingId={pinnedBrowser.browserRecordingId}
+                  />
                 </div>
               </aside>
             )}

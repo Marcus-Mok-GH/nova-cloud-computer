@@ -341,3 +341,65 @@ it("passes active-turn polling only to the current run, even if old history stil
   expect(interval(oldId)(unavailable)).toBe(false);
   expect(interval(recordingId)(unavailable)).toBe(1000);
 });
+
+it("retains the pinned live frame while the recording ID arrives and pending frames are unavailable", () => {
+  const frame = "data:image/png;base64,cGlubmVk";
+  fixture.frame.mockReturnValue({ data: { ready: true, frame } });
+  fixture.liveEvents = [
+    { kind: "tool", activity: { ...browse, browserRecordingId: undefined } },
+  ];
+  render();
+  expect(
+    container
+      .querySelector('[data-testid="browser-livestream-frame"]')
+      ?.getAttribute("src")
+  ).toBe(frame);
+  fixture.frame.mockReturnValue({ data: { ready: false } });
+  fixture.liveEvents = [{ kind: "tool", activity: browse }];
+  render();
+  expect(
+    container.querySelector('[data-testid="browser-session-panel"]')
+  ).not.toBeNull();
+  expect(
+    container
+      .querySelector('[data-testid="browser-livestream-frame"]')
+      ?.getAttribute("src")
+  ).toBe(frame);
+  expect(container.querySelector("video")).toBeNull();
+  fixture.frame.mockReturnValue({ isError: true });
+  render();
+  expect(
+    container
+      .querySelector('[data-testid="browser-livestream-frame"]')
+      ?.getAttribute("src")
+  ).toBe(frame);
+  fixture.recording.mockReturnValue({
+    data: { status: "ready" },
+    refetch: fixture.refetchRecording,
+  });
+  render();
+  expect(container.querySelector("video")?.getAttribute("src")).toBe(
+    "/api/browser/recording/" + recordingId
+  );
+  expect(
+    container.querySelector('[data-testid="browser-livestream"]')
+  ).toBeNull();
+});
+
+it("does not reuse a pinned frame for another browse activity", () => {
+  fixture.frame.mockReturnValue({
+    data: { ready: true, frame: "data:image/png;base64,b2xk" },
+  });
+  fixture.liveEvents = [
+    { kind: "tool", activity: { ...browse, browserRecordingId: undefined } },
+  ];
+  render();
+  fixture.frame.mockReturnValue({ data: { ready: false } });
+  fixture.liveEvents = [
+    { kind: "tool", activity: { ...browse, id: "another-browse" } },
+  ];
+  render();
+  expect(
+    container.querySelector('[data-testid="browser-livestream-frame"]')
+  ).toBeNull();
+});

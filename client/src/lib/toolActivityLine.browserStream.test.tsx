@@ -414,9 +414,15 @@ describe("browser session panel", () => {
     expect(useFrame.mock.calls.at(-1)![1].enabled).toBe(true);
   });
 
-  it("keeps reloaded completed groups live and polling until publication", () => {
+  it("polls pending historical recording status without accessing workspace-live frames", () => {
+    useFrame.mockReturnValue({
+      data: { ready: true, frame: "data:image/png;base64,b3RoZXItdHVybg==" },
+    });
     render(<ToolRunGroup activities={[recordedBrowse("completed")]} />);
-    expect(useFrame.mock.calls.at(-1)![1].enabled).toBe(true);
+    expect(useFrame).not.toHaveBeenCalled();
+    expect(
+      container!.querySelector('[data-testid="browser-livestream"]')
+    ).toBeNull();
     const interval = useRecording.mock.calls.at(-1)![1].refetchInterval;
     expect(interval({ state: { data: { status: "pending" } } })).toBe(1000);
     expect(interval({ state: { data: { status: "unavailable" } } })).toBe(
@@ -462,6 +468,35 @@ describe("browser session panel", () => {
       ).not.toBeNull();
       expect(useFrame.mock.calls.at(-1)![1].enabled).toBe(state === "running");
       expect(useRecording).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["completed", "failed"] as const)(
+    "retains the last live frame and stops polling when browse %s and the card settles",
+    state => {
+      const frame = "data:image/png;base64,c2V0dGxlZA==";
+      useFrame.mockReturnValue({ data: { ready: true, frame } });
+      render(<LiveActivityCard activities={[activity("browse")]} working />);
+      const stream = container!.querySelector(
+        '[data-testid="browser-livestream"]'
+      );
+      expect(useFrame.mock.calls.at(-1)![1].enabled).toBe(true);
+      useFrame.mockReturnValue({ data: { ready: false } });
+      render(
+        <LiveActivityCard
+          activities={[activity("browse", state)]}
+          working={false}
+        />
+      );
+      expect(
+        container!.querySelector('[data-testid="browser-livestream"]')
+      ).toBe(stream);
+      expect(container!.querySelector("img")?.getAttribute("src")).toBe(frame);
+      expect(useFrame.mock.calls.at(-1)![1]).toMatchObject({
+        enabled: false,
+        refetchInterval: false,
+      });
+      expect(stream?.textContent).toBe("Live browser");
     }
   );
 

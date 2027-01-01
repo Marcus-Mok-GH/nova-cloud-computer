@@ -86,9 +86,12 @@ const desktopStreamCache = new Map<
   { capturedAt: number; frame: DesktopStreamFrame }
 >();
 
-/** Clears the process-local frames so isolated tests start with a fresh screen. */
+const desktopStreamInFlight = new Map<string, Promise<DesktopStreamFrame>>();
+
+/** Clears process-local captures so isolated tests start with a fresh screen. */
 export function resetDesktopStreamCache() {
   desktopStreamCache.clear();
+  desktopStreamInFlight.clear();
 }
 
 export type DesktopAction =
@@ -431,6 +434,7 @@ export async function startDesktopRecording(sandbox: E2BSandboxLike): Promise<De
       await sleep(POLL_INTERVAL_MS);
       if ((await recordingCommand(sandbox, recordingProcessProbe(id))).exitCode === 0)
         return { id, sandbox };
+      throw new Error("Recording process did not start");
     })(), 2000);
   } catch {
     // Launch may have succeeded before the transport failed.
@@ -816,32 +820,48 @@ export async function peekDesktopScreen(input: {
   if (cached && Date.now() - cached.capturedAt < DESKTOP_STREAM_CACHE_MS)
     return cached.frame;
 
-  let sandbox: E2BSandboxLike;
-  try {
-    sandbox = await input.client.connect(input.sandboxId, {
-      timeoutMs: desktopSandboxTimeoutMs(),
-    });
-  } catch {
-    return { ok: false, reason: "unreachable" };
-  }
-  if (!(await isDesktopReady(sandbox)))
-    return { ok: false, reason: "not-ready" };
+  const inFlight = desktopStreamInFlight.get(input.sandboxId);
+  if (inFlight) return inFlight;
+
+  const pending = (async (): Promise<DesktopStreamFrame> => {
+    let sandbox: E2BSandboxLike;
+    try {
+      sandbox = await input.client.connect(input.sandboxId, {
+        timeoutMs: desktopSandboxTimeoutMs(),
+      });
+    } catch {
+      return { ok: false, reason: "unreachable" };
+    }
+    if (!(await isDesktopReady(sandbox)))
+      return { ok: false, reason: "not-ready" };
+
+    try {
+      return { ok: true, dataUri: await captureScreen(sandbox) };
+    } catch {
+      return { ok: false, reason: "capture-failed" };
+    }
+  })();
+  desktopStreamInFlight.set(input.sandboxId, pending);
 
   try {
-    const frame: DesktopStreamFrame = {
-      ok: true,
-      dataUri: await captureScreen(sandbox),
-    };
-    desktopStreamCache.delete(input.sandboxId);
-    desktopStreamCache.set(input.sandboxId, { capturedAt: Date.now(), frame });
-    while (desktopStreamCache.size > 8) {
-      const oldest = desktopStreamCache.keys().next().value;
-      if (oldest === undefined) break;
-      desktopStreamCache.delete(oldest);
+    const frame = await pending;
+    // A reset invalidates older work, including captures still settling.
+    if (frame.ok && desktopStreamInFlight.get(input.sandboxId) === pending) {
+      desktopStreamCache.delete(input.sandboxId);
+      desktopStreamCache.set(input.sandboxId, {
+        capturedAt: Date.now(),
+        frame,
+      });
+      while (desktopStreamCache.size > 8) {
+        const oldest = desktopStreamCache.keys().next().value;
+        if (oldest === undefined) break;
+        desktopStreamCache.delete(oldest);
+      }
     }
     return frame;
-  } catch {
-    return { ok: false, reason: "capture-failed" };
+  } finally {
+    if (desktopStreamInFlight.get(input.sandboxId) === pending)
+      desktopStreamInFlight.delete(input.sandboxId);
   }
 }
 

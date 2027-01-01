@@ -28,6 +28,7 @@ import {
   getProjectForUser,
   getChatForUser,
   getOrCreateWorkspace,
+  getStoredWorkspaceBrowserSandboxId,
   getAutomationRecordForUser,
   getActiveAgentRunInChat,
   hasLiveRunningProcessForChat,
@@ -969,21 +970,27 @@ export const appRouter = router({
     stop: protectedProcedure.mutation(async ({ ctx }) => { try { return await stopTerminalForUser(ctx.user.id); } catch (error) { throw terminalRouteError(error, "Nova could not close the terminal."); } }),
   }),
   browser: router({
-    recording: protectedProcedure.input(z.object({ id: z.string().uuid() })).query(async ({ ctx, input }) => {
-      const workspace = await getOrCreateWorkspace(ctx.user.id);
-      const client = getE2BClient();
-      if (!client || !workspace.browserSandboxId) return { status: "unavailable" as const };
-      const recording = await readDesktopRecording({ client, sandboxId: workspace.browserSandboxId, id: input.id });
-      return { status: recording.status };
-    }),
+    recording: protectedProcedure
+      .input(z.object({ id: z.string().uuid() }))
+      .query(async ({ ctx, input }) => {
+        const sandboxId = await getStoredWorkspaceBrowserSandboxId(ctx.user.id);
+        const client = getE2BClient();
+        if (!client || !sandboxId) return { status: "unavailable" as const };
+        const recording = await readDesktopRecording({
+          client,
+          sandboxId,
+          id: input.id,
+        });
+        return { status: recording.status };
+      }),
     /** The workspace's live desktop frame, when its browser session is ready. */
     frame: protectedProcedure.query(async ({ ctx }) => {
-      const workspace = await getOrCreateWorkspace(ctx.user.id);
+      const sandboxId = await getStoredWorkspaceBrowserSandboxId(ctx.user.id);
       const client = getE2BClient();
-      if (!client || !workspace.browserSandboxId) return { ready: false as const };
+      if (!client || !sandboxId) return { ready: false as const };
       const peek = await peekDesktopScreen({
         client,
-        sandboxId: workspace.browserSandboxId,
+        sandboxId,
       });
       return peek.ok
         ? { ready: true as const, frame: peek.dataUri }

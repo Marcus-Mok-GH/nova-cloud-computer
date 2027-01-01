@@ -175,6 +175,19 @@ export async function updateWorkspaceBrowserSandbox(workspaceId: number, sandbox
   await db.update(workspaces).set({ browserSandboxId: sandboxId }).where(eq(workspaces.id, workspaceId));
 }
 
+/** Read the owner's saved desktop sandbox without creating a workspace or waking a VM. */
+export async function getStoredWorkspaceBrowserSandboxId(
+  ownerId: number
+): Promise<string | null> {
+  const db = await requireDb();
+  const [workspace] = await db
+    .select({ browserSandboxId: workspaces.browserSandboxId })
+    .from(workspaces)
+    .where(eq(workspaces.ownerId, ownerId))
+    .limit(1);
+  return workspace?.browserSandboxId ?? null;
+}
+
 export async function getOrCreateWorkspace(ownerId: number) {
   const db = await requireDb();
   const existing = await db.select().from(workspaces).where(eq(workspaces.ownerId, ownerId)).limit(1);

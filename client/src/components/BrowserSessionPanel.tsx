@@ -11,15 +11,18 @@ const UNAVAILABLE_RETRY_WINDOW_MS = 10_000;
 export function BrowserSessionPanel({
   recordingId,
   active,
+  initialFrame,
 }: {
   recordingId: string;
   active: boolean;
+  initialFrame?: string;
 }) {
   return (
     <RecordingPanel
       key={recordingId}
       recordingId={recordingId}
       active={active}
+      initialFrame={initialFrame}
     />
   );
 }
@@ -27,9 +30,11 @@ export function BrowserSessionPanel({
 function RecordingPanel({
   recordingId,
   active,
+  initialFrame,
 }: {
   recordingId: string;
   active: boolean;
+  initialFrame?: string;
 }) {
   const unavailableRetryUntil = useRef<number | null>(null);
   const recording = trpc.browser.recording.useQuery(
@@ -156,7 +161,7 @@ function RecordingPanel({
         </video>
       ) : (
         <>
-          {live && <BrowserLivestream active />}
+          {active && <BrowserLivestream active initialFrame={initialFrame} />}
           <p className="px-1 text-xs text-muted-foreground">
             {loadingFallback
               ? "Loading browser recording for authenticated playback…"

@@ -64,11 +64,45 @@ describe("desktop recording", () => {
       if (transportFailure) run.mockRejectedValue(new Error("offline"));
       else run.mockResolvedValue({ ...ok, exitCode: 1 });
       expect(await startDesktopRecording(sandbox)).toBeUndefined();
+      if (!transportFailure) expect(run).toHaveBeenCalledTimes(1);
       expect(
         run.mock.calls.some(([, options]) => (options as any)?.background)
       ).toBe(false);
     }
   });
+
+  it.each(["nonzero", "rejected", "timeout"])(
+    "closes and cleans up after a %s post-launch process probe",
+    async failure => {
+      vi.useFakeTimers();
+      const { sandbox, run } = fake();
+      run.mockImplementation(async command => {
+        if (command.startsWith("pid=$(cat ")) {
+          if (failure === "rejected") throw new Error("probe failed");
+          if (failure === "timeout") return new Promise<never>(() => {});
+          return { ...ok, exitCode: 1 };
+        }
+        return ok;
+      });
+
+      const pending = startDesktopRecording(sandbox);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await pending).toBeUndefined();
+      const launch = run.mock.calls.find(
+        ([, options]) => (options as { background?: boolean })?.background
+      )![0];
+      const closed = launch.match(/test ! -e (\S+\.closed)/)![1];
+      expect(
+        run.mock.calls.some(
+          ([command]) =>
+            command.startsWith("touch " + closed + ";") &&
+            command.includes('kill -INT "$pid"')
+        )
+      ).toBe(true);
+      expect(run.mock.calls.at(-1)?.[0]).toContain('kill -KILL "$pid"');
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
 
   it("cleans up a failed launch and tolerates cleanup transport errors", async () => {
     const { sandbox, run } = fake();

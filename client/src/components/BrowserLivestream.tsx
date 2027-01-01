@@ -1,7 +1,15 @@
-import React, { useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 
-export function BrowserLivestream({ active }: { active: boolean }) {
+export function BrowserLivestream({
+  active,
+  initialFrame,
+  onFrame,
+}: {
+  active: boolean;
+  initialFrame?: string;
+  onFrame?: (frame: string) => void;
+}) {
   const stream = trpc.browser.frame.useQuery(undefined, {
     enabled: active,
     refetchInterval: active ? 1000 : false,
@@ -9,10 +17,13 @@ export function BrowserLivestream({ active }: { active: boolean }) {
     refetchOnWindowFocus: false,
     retry: false,
   });
-  const lastFrame = useRef<string | undefined>(undefined);
+  const lastFrame = useRef<string | undefined>(initialFrame);
   const freshFrame = stream.data?.ready ? stream.data.frame : undefined;
   if (freshFrame) lastFrame.current = freshFrame;
   const frame = freshFrame ?? lastFrame.current;
+  useEffect(() => {
+    if (freshFrame) onFrame?.(freshFrame);
+  }, [freshFrame, onFrame]);
 
   return (
     <div

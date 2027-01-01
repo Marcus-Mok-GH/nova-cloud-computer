@@ -1,7 +1,7 @@
 import type { Request, Response, RequestHandler } from "express";
 import { HttpError } from "@shared/_core/errors";
 import { isBrowserRecordingId } from "@shared/browserRecording";
-import { getOrCreateWorkspace } from "./db";
+import { getStoredWorkspaceBrowserSandboxId } from "./db";
 import { createContext } from "./_core/context";
 import { getE2BClient } from "./e2b";
 import {
@@ -39,7 +39,7 @@ type Authenticate = (
 
 /** Use tRPC's Neon Bearer and cookie authentication for this route only. */
 async function authenticateRecording(req: Request, res: Response) {
-  const context = await createContext({ req, res });
+  const context = await createContext({ req, res, provisionWorkspace: false });
   if (context.banned || context.disposableRejected || !context.user) {
     res
       .status(context.banned || context.disposableRejected ? 403 : 401)
@@ -63,13 +63,13 @@ export function createBrowserRecordingHandler(
         res.status(400).json({ error: "Invalid recording ID" });
         return;
       }
-      const workspace = await getOrCreateWorkspace(user.id);
+      const sandboxId = await getStoredWorkspaceBrowserSandboxId(user.id);
       const client = getE2BClient();
       const recording =
-        client && workspace.browserSandboxId
+        client && sandboxId
           ? await openDesktopRecording({
               client,
-              sandboxId: workspace.browserSandboxId,
+              sandboxId,
               id,
             })
           : undefined;

@@ -367,8 +367,14 @@ export async function runWorkspaceAgent(
   let recording: DesktopRecording | undefined;
   let recordingStart: Promise<void> | undefined;
   let recordingClosed = false;
+  const activityAppends = new Map<string, Promise<void>>();
+  const terminalActivities = new Set<string>();
   const emitTool = async (tool: WorkspaceToolActivity) => {
+    if (terminalActivities.has(tool.id)) return;
     if (recordingClosed && tool.name === "browse") return;
+    // Seal the activity before awaiting the event sink, so delayed producers
+    // cannot reopen it while its terminal event or append is pending.
+    if (tool.state !== "running") terminalActivities.add(tool.id);
     if (tool.name === "browse" && tool.state === "running" && !firstBrowse)
       firstBrowse = tool;
     if (firstBrowse?.id === tool.id) {
@@ -384,21 +390,35 @@ export async function runWorkspaceAgent(
     // A recording update may have been awaiting its event when the run closed.
     if (recordingClosed && tool.name === "browse") return;
 
-    // Persist every state (including "running") so a conversation opened in
-    // the web app can show the task as it happens; the client renders the
-    // latest row per activity id.
-    try {
-      const persistedTool = tool.preview
-        ? { ...tool, preview: { ...tool.preview, content: "" } }
-        : tool;
-      await appendChatMessageForUser(ownerId, {
-        chatId,
-        role: "assistant",
-        content: `${TOOL_ACTIVITY_MESSAGE_PREFIX}${JSON.stringify(persistedTool)}`,
-      });
-    } catch (error) {
-      console.error("[Tool activity] failed to persist", error);
-    }
+    // An event sink can finish after a terminal transition overtakes it.
+    if (tool.state === "running" && terminalActivities.has(tool.id)) return;
+
+    // Serialize appends for this activity only, including terminal states.
+    // Do not race the queue against a timer: an uncancelled insert could then
+    // land after the terminal row and final reply. Database connection and
+    // statement timeouts still bound individual database operations.
+    const previous = activityAppends.get(tool.id) ?? Promise.resolve();
+    const pending = previous.then(async () => {
+      if (tool.state === "running" && terminalActivities.has(tool.id)) return;
+      // Persist accepted states (including "running") so the web app can show
+      // the task as it happens; the client renders the latest row per id.
+      try {
+        const persistedTool = tool.preview
+          ? { ...tool, preview: { ...tool.preview, content: "" } }
+          : tool;
+        await appendChatMessageForUser(ownerId, {
+          chatId,
+          role: "assistant",
+          content: `${TOOL_ACTIVITY_MESSAGE_PREFIX}${JSON.stringify(persistedTool)}`,
+        });
+      } catch (error) {
+        console.error("[Tool activity] failed to persist", error);
+      }
+    });
+    activityAppends.set(tool.id, pending);
+    await pending;
+    if (activityAppends.get(tool.id) === pending)
+      activityAppends.delete(tool.id);
   };
   /**
    * In a team chat every reply is attributed to the agent that wrote it;

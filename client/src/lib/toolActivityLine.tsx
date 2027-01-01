@@ -2440,11 +2440,9 @@ function LiveActivityDetails({
         durationSec={durationSec}
       />
       <SingleToolStage activities={activities} working={working} />
-      {showLivestream &&
-        hasBrowseActivity(activities) &&
-        (working || isBrowsingNow(activities)) && (
-          <BrowserLivestream active={isBrowsingNow(activities)} />
-        )}
+      {showLivestream && hasBrowseActivity(activities) && (
+        <BrowserLivestream active={isBrowsingNow(activities)} />
+      )}
     </div>
   );
 }

@@ -1,17 +1,26 @@
 import type { Request, Response } from "express";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@shared/_core/errors";
 
-const { workspace, getClient, openRecording, read, context } = vi.hoisted(
-  () => ({
-    context: vi.fn(),
-    workspace: vi.fn(),
-    getClient: vi.fn(),
-    openRecording: vi.fn(),
-    read: vi.fn(),
-  })
-);
-vi.mock("./db", () => ({ getOrCreateWorkspace: workspace }));
+const {
+  workspace,
+  provisionWorkspace,
+  getClient,
+  openRecording,
+  read,
+  context,
+} = vi.hoisted(() => ({
+  context: vi.fn(),
+  workspace: vi.fn(),
+  provisionWorkspace: vi.fn(),
+  getClient: vi.fn(),
+  openRecording: vi.fn(),
+  read: vi.fn(),
+}));
+vi.mock("./db", () => ({
+  getOrCreateWorkspace: provisionWorkspace,
+  getStoredWorkspaceBrowserSandboxId: workspace,
+}));
 vi.mock("./_core/context", () => ({ createContext: context }));
 vi.mock("./e2b", () => ({ getE2BClient: getClient }));
 vi.mock("./desktopBrowser", () => ({
@@ -80,14 +89,16 @@ async function request(
 beforeEach(() => {
   vi.resetAllMocks();
   authenticate.mockResolvedValue({ id: 1 });
-  workspace.mockImplementation(async owner => ({
-    browserSandboxId: "desktop-" + owner,
-  }));
+  workspace.mockImplementation(async owner => "desktop-" + owner);
   getClient.mockReturnValue(client);
   read.mockImplementation(async (start, end) =>
     Buffer.alloc(end - start + 1, 7)
   );
   openRecording.mockResolvedValue({ size: 3 * cap, read });
+});
+
+afterEach(() => {
+  expect(provisionWorkspace).not.toHaveBeenCalled();
 });
 
 describe("strict recording ranges", () => {
@@ -137,6 +148,7 @@ describe("authenticated recording delivery", () => {
         headers: { authorization: "Bearer neon-session", range: "bytes=0-1" },
       }),
       res: expect.any(Object),
+      provisionWorkspace: false,
     });
     expect(authenticate).not.toHaveBeenCalled();
     expect(workspace).toHaveBeenCalledWith(7);
@@ -207,11 +219,16 @@ describe("authenticated recording delivery", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it.each([1, 2])(
-    "uses only caller %s's sandbox despite supplied query parameters",
-    async owner => {
+  it.each([
+    [1, "GET"],
+    [2, "GET"],
+    [1, "HEAD"],
+    [2, "HEAD"],
+  ] as const)(
+    "uses only caller %s's sandbox for %s despite supplied query parameters",
+    async (owner, method) => {
       authenticate.mockResolvedValue({ id: owner });
-      await request("bytes=0-1");
+      await request("bytes=0-1", id, method);
       expect(workspace).toHaveBeenCalledWith(owner);
       expect(openRecording).toHaveBeenCalledWith({
         client,
@@ -230,13 +247,26 @@ describe("authenticated recording delivery", () => {
     expect((await request("bytes=0-1")).statusCode).toBe(206);
   });
 
+  it.each(["GET", "HEAD"])(
+    "returns 404 for %s without a workspace or saved desktop",
+    async method => {
+      workspace.mockResolvedValue(null);
+      const res = await request("bytes=0-1", id, method);
+      expect(res.statusCode).toBe(404);
+      expect(res.payload).toEqual({ error: "Recording unavailable" });
+      expect(workspace).toHaveBeenCalledWith(1);
+      expect(openRecording).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+    }
+  );
+
   it("returns 404 when that caller has no recording, sandbox, or E2B client", async () => {
     openRecording.mockResolvedValue(undefined);
     expect((await request()).statusCode).toBe(404);
     openRecording.mockClear();
-    workspace.mockResolvedValue({ browserSandboxId: null });
+    workspace.mockResolvedValue(null);
     expect((await request()).statusCode).toBe(404);
-    workspace.mockResolvedValue({ browserSandboxId: "desktop-1" });
+    workspace.mockResolvedValue("desktop-1");
     getClient.mockReturnValue(null);
     expect((await request()).statusCode).toBe(404);
     expect(openRecording).not.toHaveBeenCalled();

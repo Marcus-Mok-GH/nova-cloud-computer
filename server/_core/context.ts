@@ -17,6 +17,8 @@ import { isSupportBotRequestPath } from "./supportBotPath";
 
 export type TrpcContext = { req: CreateExpressContextOptions["req"]; res: CreateExpressContextOptions["res"]; user: User | null; banned: boolean; disposableRejected?: boolean };
 
+type ContextPolicy = { provisionWorkspace?: boolean };
+
 type NeonIdentity = {
   openId: string;
   email: string | null;
@@ -99,7 +101,8 @@ function ensureWorkspaceInBackground(userId: number) {
  */
 export async function loadOrCreateUserFromIdentity(
   identity: NeonIdentity,
-  clientIp?: string
+  clientIp?: string,
+  policy: ContextPolicy = {}
 ): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
   let user = await getUserByOpenId(identity.openId);
   if (user?.bannedAt) return { banned: true };
@@ -118,11 +121,11 @@ export async function loadOrCreateUserFromIdentity(
     user = await getUserByOpenId(identity.openId);
     if (user?.bannedAt) return { banned: true };
   }
-  if (user) ensureWorkspaceInBackground(user.id);
+  if (user && policy.provisionWorkspace !== false) ensureWorkspaceInBackground(user.id);
   return user ? { user, identity } : null;
 }
 
-async function verifyNeonBearerToken(token: string, keySet: ReturnType<typeof getJwks>, config: NeonAuthVerificationConfig, clientIp?: string): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
+async function verifyNeonBearerToken(token: string, keySet: ReturnType<typeof getJwks>, config: NeonAuthVerificationConfig, clientIp?: string, policy: ContextPolicy = {}): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
   if (!keySet || !config.issuer || !config.audience) return null;
   const { payload } = await jwtVerify(token, keySet, {
     issuer: config.issuer,
@@ -130,7 +133,7 @@ async function verifyNeonBearerToken(token: string, keySet: ReturnType<typeof ge
   });
   const identity = normalizeNeonIdentity(payload);
   if (!identity) return null;
-  return loadOrCreateUserFromIdentity(identity, clientIp);
+  return loadOrCreateUserFromIdentity(identity, clientIp, policy);
 }
 
 /** The client IP of a request: the first hop of `x-forwarded-for` behind the
@@ -142,12 +145,12 @@ function requestClientIp(req: { ip?: string; headers: Record<string, string | st
   return first || req.ip || undefined;
 }
 
-async function authenticateBearerToken(header: string | undefined, clientIp?: string): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
+async function authenticateBearerToken(header: string | undefined, clientIp?: string, policy: ContextPolicy = {}): Promise<BearerAuthentication | BannedAuthentication | DisposableRejectedAuthentication | null> {
   if (!header?.startsWith("Bearer ")) return null;
   const token = header.slice(7);
   for (const config of getNeonVerificationConfigs()) {
     try {
-      const result = await verifyNeonBearerToken(token, getJwks(config.jwksUrl), config, clientIp);
+      const result = await verifyNeonBearerToken(token, getJwks(config.jwksUrl), config, clientIp, policy);
       if (result) return result;
     } catch (error) {
       console.warn("[Auth] Neon token validation failed", error instanceof Error ? error.message : error);
@@ -156,7 +159,7 @@ async function authenticateBearerToken(header: string | undefined, clientIp?: st
   return null;
 }
 
-async function authenticateFirstPartySession(cookieHeader: string | undefined): Promise<{ user: User; identity: NeonIdentity; epoch?: number } | BannedAuthentication | null> {
+async function authenticateFirstPartySession(cookieHeader: string | undefined, policy: ContextPolicy = {}): Promise<{ user: User; identity: NeonIdentity; epoch?: number } | BannedAuthentication | null> {
   if (!ENV.cookieSecret) return null;
   const sessionToken = parseCookieHeader(cookieHeader ?? "")[COOKIE_NAME];
   if (!sessionToken) return null;
@@ -197,7 +200,7 @@ async function authenticateFirstPartySession(cookieHeader: string | undefined): 
     });
     user.role = "developer";
   }
-  ensureWorkspaceInBackground(user.id);
+  if (policy.provisionWorkspace !== false) ensureWorkspaceInBackground(user.id);
   return {
     user,
     epoch: session.openId === TEST_ACCOUNT_OPEN_ID ? session.epoch : undefined,
@@ -219,7 +222,21 @@ async function persistFirstPartySession(opts: Pick<CreateExpressContextOptions, 
   }
 }
 
-export async function createContext(opts: Pick<CreateExpressContextOptions, "req" | "res">): Promise<TrpcContext> {
+function isBrowserReadRequestPath(path: string | undefined): boolean {
+  if (!path) return false;
+  // Match the Express tRPC adapter exactly. Empty or unknown batch entries
+  // retain provisioning, as does every procedure outside these two reads.
+  let procedurePath: string;
+  try {
+    procedurePath = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1));
+  } catch {
+    return false;
+  }
+  const procedures = procedurePath.split(",");
+  return procedures.every(procedure => procedure === "browser.frame" || procedure === "browser.recording");
+}
+
+export async function createContext(opts: Pick<CreateExpressContextOptions, "req" | "res"> & ContextPolicy): Promise<TrpcContext> {
   // The public Q&A assistant answers from a server-owned brief and never
   // touches the database, so its requests skip the session lookup entirely:
   // the widget keeps answering while the database is unavailable or over
@@ -232,7 +249,10 @@ export async function createContext(opts: Pick<CreateExpressContextOptions, "req
     return { req: opts.req, res: opts.res, user: null, banned: false, disposableRejected: false };
   }
 
-  const bearer = await authenticateBearerToken(opts.req.header("authorization"), requestClientIp(opts.req));
+  const policy = {
+    provisionWorkspace: opts.provisionWorkspace ?? !isBrowserReadRequestPath(opts.req.path),
+  };
+  const bearer = await authenticateBearerToken(opts.req.header("authorization"), requestClientIp(opts.req), policy);
   if (bearer && "banned" in bearer) {
     return { req: opts.req, res: opts.res, user: null, banned: true, disposableRejected: false };
   }
@@ -244,7 +264,7 @@ export async function createContext(opts: Pick<CreateExpressContextOptions, "req
     return { req: opts.req, res: opts.res, user: bearer.user, banned: false, disposableRejected: false };
   }
 
-  const firstParty = await authenticateFirstPartySession(opts.req.header("cookie"));
+  const firstParty = await authenticateFirstPartySession(opts.req.header("cookie"), policy);
   if (firstParty && "banned" in firstParty) {
     return { req: opts.req, res: opts.res, user: null, banned: true, disposableRejected: false };
   }

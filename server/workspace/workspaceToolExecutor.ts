@@ -134,7 +134,8 @@ export async function executeWorkspaceTool(
     userMessage: string;
     timezone?: string;
     clarification?: ScheduleClarificationState;
-  }
+  },
+  onDesktopReady?: ToolCtx["onDesktopReady"]
 ): Promise<ToolExecution> {
   let args: Record<string, unknown> = {};
   try {
@@ -171,6 +172,7 @@ export async function executeWorkspaceTool(
   };
   const ctx: ToolCtx = {
     ownerId,
+    onDesktopReady,
     computer,
     args,
     str,

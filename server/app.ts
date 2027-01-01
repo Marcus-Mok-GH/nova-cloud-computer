@@ -1,4 +1,5 @@
 import express from "express";
+import { createBrowserRecordingHandler } from "./browserRecordingRoute";
 import { NOVA_SIGNATURE_HEADER, verifySelfCallSignature } from "./selfCall";
 import { getDb, kickChainSync, pingDatabase } from "./db";
 import { getWorkspaceComputer } from "./db";
@@ -201,6 +202,7 @@ app.use("/api/v1", inferenceApiRouter);
 // The workspace API: a second key type that drives the agent's computer.
 app.use("/api/workspace/v1", workspaceApiRouter);
 async function authenticatedUser(req: express.Request, res: express.Response) { const user = await sdk.authenticateRequest(req); if (!user) { res.status(401).json({ error: "Unauthorized" }); return null; } return user; }
+app.get("/api/browser/recording/:id", createBrowserRecordingHandler());
 /**
  * Public: the pre-launch waitlist is the only action available to a signed-out
  * visitor, so it cannot require a session. It stores nothing locally - the

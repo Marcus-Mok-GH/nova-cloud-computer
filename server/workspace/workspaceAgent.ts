@@ -1,3 +1,5 @@
+import { startDesktopRecording, stopDesktopRecording, type DesktopRecording } from "../desktopBrowser";
+import { isBrowserRecordingId } from "@shared/browserRecording";
 import {
   AI_UNAVAILABLE_PREFIX,
   CITATIONS_MESSAGE_PREFIX,
@@ -361,10 +363,26 @@ export async function runWorkspaceAgent(
   content: string,
   options: WorkspaceAgentOptions = {}
 ) {
+  let firstBrowse: WorkspaceToolActivity | undefined;
+  let recording: DesktopRecording | undefined;
+  let recordingStart: Promise<void> | undefined;
+  let recordingClosed = false;
   const emitTool = async (tool: WorkspaceToolActivity) => {
+    if (recordingClosed && tool.name === "browse") return;
+    if (tool.name === "browse" && tool.state === "running" && !firstBrowse)
+      firstBrowse = tool;
+    if (firstBrowse?.id === tool.id) {
+      tool = { ...tool, ...(recording ? { browserRecordingId: recording.id } : {}) };
+      firstBrowse = tool;
+    }
+    if (tool.browserRecordingId && !isBrowserRecordingId(tool.browserRecordingId)) {
+      tool = { ...tool, browserRecordingId: undefined };
+    }
     try {
       await options.onEvent?.({ type: "tool", tool });
     } catch {}
+    // A recording update may have been awaiting its event when the run closed.
+    if (recordingClosed && tool.name === "browse") return;
 
     // Persist every state (including "running") so a conversation opened in
     // the web app can show the task as it happens; the client renders the
@@ -409,7 +427,15 @@ export async function runWorkspaceAgent(
     INTERNAL_MESSAGE_PREFIXES.some(prefix => text.startsWith(prefix))
       ? `\u200b${text}`
       : text;
+  const closeRecordingActivity = async () => {
+    if (recordingClosed) return;
+    if (firstBrowse?.state === "running") {
+      await emitTool({ ...firstBrowse, state: "failed" });
+    }
+    recordingClosed = true;
+  };
   const persistAssistant = async (reply: string) => {
+    await closeRecordingActivity();
     const message = await appendChatMessageForUser(ownerId, {
       chatId,
       role: "assistant",
@@ -2078,7 +2104,22 @@ ${
                     timezone: effectiveScheduleTimezone,
                     clarification: pendingScheduleClarification,
                   }
-                : undefined
+                : undefined,
+              async desktop => {
+                if (recordingClosed ||
+                    desktop.sandboxId !== computer.workspace.browserSandboxId) return;
+                if (recordingStart) return recordingStart;
+                recordingStart = (async () => {
+                  const started = await startDesktopRecording(desktop);
+                  if (recordingClosed) {
+                    if (started) await raceToolDeadline(() => stopDesktopRecording(started), Date.now() + 2000).catch(() => undefined);
+                    return;
+                  }
+                  recording = started;
+                  if (recording && firstBrowse) await emitTool({ ...firstBrowse });
+                })().catch(() => undefined);
+                await recordingStart;
+              }
             );
           }, deadlineAtMs);
         } catch (error) {
@@ -2587,6 +2628,11 @@ ${
     const message = await persistAssistant(reply + failedStepsNote);
     return { message, actions, outOfBudget: false };
   } finally {
+    // Never wait for startup here: its continuation stops a late recorder.
+    await closeRecordingActivity();
+    if (recording) {
+      await raceToolDeadline(() => stopDesktopRecording(recording!), Date.now() + 2000).catch(() => undefined);
+    }
     // End of run, on every exit path (completed, stopped, deadline, error):
     // sync the live sandbox filesystem - files created or changed by bash,
     // VM tasks, or mirrored tool ops - back into the durable Neon/S3 store,

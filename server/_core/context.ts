@@ -209,7 +209,7 @@ async function authenticateFirstPartySession(cookieHeader: string | undefined): 
   };
 }
 
-async function persistFirstPartySession(opts: CreateExpressContextOptions, identity: NeonIdentity, epoch?: number) {
+async function persistFirstPartySession(opts: Pick<CreateExpressContextOptions, "req" | "res">, identity: NeonIdentity, epoch?: number) {
   if (!ENV.cookieSecret) return;
   try {
     const token = await sdk.createSessionToken(identity.openId, { expiresInMs: SEVEN_DAYS_MS, name: identity.name, ...(epoch === undefined ? {} : { epoch }) });
@@ -219,7 +219,7 @@ async function persistFirstPartySession(opts: CreateExpressContextOptions, ident
   }
 }
 
-export async function createContext(opts: CreateExpressContextOptions): Promise<TrpcContext> {
+export async function createContext(opts: Pick<CreateExpressContextOptions, "req" | "res">): Promise<TrpcContext> {
   // The public Q&A assistant answers from a server-owned brief and never
   // touches the database, so its requests skip the session lookup entirely:
   // the widget keeps answering while the database is unavailable or over

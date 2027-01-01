@@ -31,8 +31,11 @@ export async function toolBrowse(ctx: ToolCtx): Promise<ToolExecution> {
     workspaceId: computer.workspace.id,
     command,
     sandboxId: computer.workspace.browserSandboxId,
-    onSandboxCreated: sandboxId =>
-      updateWorkspaceBrowserSandbox(computer.workspace.id, sandboxId),
+    onDesktopReady: ctx.onDesktopReady,
+    onSandboxCreated: async sandboxId => {
+      await updateWorkspaceBrowserSandbox(computer.workspace.id, sandboxId);
+      computer.workspace.browserSandboxId = sandboxId;
+    },
   });
   const saved = browse.screenshot
     ? await saveBrowseCapture(ownerId, browse.screenshot)

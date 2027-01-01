@@ -1489,3 +1489,10 @@ describe("citationsByReplyId", () => {
     expect(isInternalChatMessage(citationsRow(2, ["https://a.example"]), "assistant")).toBe(true);
   });
 });
+
+describe("browser recording activity payload", () => {
+  it.each(["12345678-1234-4234-8234-123456789abc", "../../tmp/a.mp4", "data:video/mp4;base64,AAAA", 123, null])("validates the opaque recording ID %s", browserRecordingId => {
+    const parsed = parsePersistedToolActivity(TOOL_ACTIVITY_MESSAGE_PREFIX + JSON.stringify({ ...toolActivity, name: "browse", browserRecordingId }));
+    expect(parsed?.browserRecordingId).toBe(browserRecordingId === "12345678-1234-4234-8234-123456789abc" ? browserRecordingId : undefined);
+  });
+});

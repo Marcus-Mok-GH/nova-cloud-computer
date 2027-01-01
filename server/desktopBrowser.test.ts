@@ -231,6 +231,22 @@ describe("runDesktopBrowseCommand", () => {
     expect(result.result).toContain("Example Domain");
   });
 
+  it("notifies the run after desktop readiness and before navigation, tolerating callback failure", async () => {
+    const { sandbox, commands } = fakeSandbox();
+    const { client } = fakeClient({ connect: vi.fn(async () => sandbox) });
+    const onDesktopReady = vi.fn(async desktop => {
+      expect(desktop).toBe(sandbox);
+      const issued = commandsOf(commands);
+      expect(issued.some(command => command.includes(probe.readiness))).toBe(true);
+      expect(issued.some(command => command.includes("gtk-launch"))).toBe(false);
+      throw new Error("recorder unavailable");
+    });
+    const result = await runDesktopBrowseCommand({ client, workspaceId: 7, ownerId: 1,
+      command: "open example.com", sandboxId: sandbox.sandboxId, onDesktopReady });
+    expect(result.ok).toBe(true);
+    expect(onDesktopReady).toHaveBeenCalledTimes(1);
+  });
+
   it("provisions the desktop sandbox once and records its id for later calls", async () => {
     const { sandbox, commands } = fakeSandbox();
     const onSandboxCreated = vi.fn(async () => undefined);

@@ -1,3 +1,4 @@
+import { isBrowserRecordingId } from "@shared/browserRecording";
 // The internal-row markers are a byte-for-byte contract with the server's
 // writers; both sides import the single definition in `@shared/const`.
 import {
@@ -242,6 +243,7 @@ export type ToolActivity = {
    * so the picture stays visible after a reload. Absent for other tools.
    */
   image?: string;
+  browserRecordingId?: string;
   /** Validated account access request from request_connector_connection. */
   connectorsRequest?: {
     toolkits: Array<"github" | "gmail" | "vercel">;
@@ -530,6 +532,7 @@ export function parsePersistedToolActivity(
         parsed.image.length <= MAX_EMBEDDED_TOOL_IMAGE_CHARS
         ? parsed.image
         : undefined,
+      browserRecordingId: isBrowserRecordingId(parsed.browserRecordingId) ? parsed.browserRecordingId : undefined,
       preview: parseFilePreview(parsed.preview),
       connectorsRequest: parseConnectorRequest(parsed.connectorsRequest),
     };

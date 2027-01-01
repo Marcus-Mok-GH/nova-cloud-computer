@@ -108,7 +108,7 @@ import { DisposableAccountError } from "./disposableAccount";
 import { MAX_REFERRALS_PER_ACCOUNT } from "@shared/referral";
 import { claimReferralForUser, referralLinkForUser } from "./referralClaim";
 import { cancelAgentVmRun, getAgentVmStatus, listAgentVmRuns, startAgentVmRun } from "./agentVm";
-import { peekDesktopScreen } from "./desktopBrowser";
+import { readDesktopRecording, peekDesktopScreen } from "./desktopBrowser";
 import { getE2BClient } from "./e2b";
 import { sendAccountDeletionOtp, verifyAccountDeletionOtp } from "./accountDeletion";
 import { ApiKeyLimitError, ApiKeyStorageError, API_KEY_SCOPES, createApiKeyForUser, listApiKeysForUser, renameApiKeyForUser, revokeApiKeyForUser } from "./apiKeys";
@@ -969,6 +969,13 @@ export const appRouter = router({
     stop: protectedProcedure.mutation(async ({ ctx }) => { try { return await stopTerminalForUser(ctx.user.id); } catch (error) { throw terminalRouteError(error, "Nova could not close the terminal."); } }),
   }),
   browser: router({
+    recording: protectedProcedure.input(z.object({ id: z.string().uuid() })).query(async ({ ctx, input }) => {
+      const workspace = await getOrCreateWorkspace(ctx.user.id);
+      const client = getE2BClient();
+      if (!client || !workspace.browserSandboxId) return { status: "unavailable" as const };
+      const recording = await readDesktopRecording({ client, sandboxId: workspace.browserSandboxId, id: input.id });
+      return { status: recording.status };
+    }),
     /** The workspace's live desktop frame, when its browser session is ready. */
     frame: protectedProcedure.query(async ({ ctx }) => {
       const workspace = await getOrCreateWorkspace(ctx.user.id);

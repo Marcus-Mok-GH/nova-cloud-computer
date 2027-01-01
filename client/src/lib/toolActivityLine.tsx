@@ -12,7 +12,9 @@ import {
 import type { ToolActivity } from "@/lib/chatMessages";
 import { trpc } from "@/lib/trpc";
 import { MarkdownText } from "@/lib/markdown";
-import { WorkingAnimation } from "@/components/WorkingAnimation";import { BrowserLivestream } from "@/components/BrowserLivestream";
+import { WorkingAnimation } from "@/components/WorkingAnimation";
+import { BrowserLivestream } from "@/components/BrowserLivestream";
+import { BrowserSessionPanel } from "@/components/BrowserSessionPanel";
 import { pluralize } from "@shared/text";
 
 /* ------------------------------------------------------------------ *
@@ -299,7 +301,11 @@ function CollapsibleToolPanel({
         />
       </button>
       {phase !== "closed" && (
-        <div inert={!open} aria-hidden={!open} className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}>
+        <div
+          inert={!open}
+          aria-hidden={!open}
+          className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}
+        >
           <div className="tool-panel-anim-clip">
             <div data-testid={panelTestId} className={panelClassName}>
               {children}
@@ -386,7 +392,9 @@ function PlainToolActivity({ activity }: { activity: ToolActivity }) {
         />
       </button>
       {phase !== "closed" && (
-        <div inert={!open} aria-hidden={!open}
+        <div
+          inert={!open}
+          aria-hidden={!open}
           data-testid="plain-tool-detail"
           className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""} mt-1.5 w-full min-w-0`}
         >
@@ -401,7 +409,9 @@ function PlainToolActivity({ activity }: { activity: ToolActivity }) {
               {detail && (
                 <div className={command ? "mt-2 min-w-0" : "min-w-0"}>
                   <PanelLabel className="mb-0.5">Output</PanelLabel>
-                  <MonoPre failed={activity.state === "failed"}>{detail}</MonoPre>
+                  <MonoPre failed={activity.state === "failed"}>
+                    {detail}
+                  </MonoPre>
                 </div>
               )}
             </div>
@@ -482,10 +492,7 @@ function groupActivities(activities: ToolActivity[]): ActivityGroup[] {
  * that mints colon-namespaced ids), so they group too instead of
  * rendering as loose Nova rows.
  */
-function isEditorStep(
-  candidate: ToolActivity,
-  editor: ToolActivity
-): boolean {
+function isEditorStep(candidate: ToolActivity, editor: ToolActivity): boolean {
   return (
     candidate.owner === "coding-specialist" ||
     candidate.id.startsWith(`${editor.id}:`)
@@ -577,9 +584,7 @@ export function isOwnerTagged(activity: ToolActivity): boolean {
  * Display label for who made a tool call. Nova's own calls render no badge
  * (they are the default voice of the thread); every sub-agent is named.
  */
-export function toolOwnerLabel(
-  activity: ToolActivity
-): string | null {
+export function toolOwnerLabel(activity: ToolActivity): string | null {
   switch (activity.owner) {
     case "coding-specialist":
       return "Editor (sub-agent)";
@@ -797,8 +802,7 @@ export function toolLineText(activity: ToolActivity): string {
 }
 
 export function ToolActivityLine({ activity }: { activity: ToolActivity }) {
-  const StatusIcon =
-    activity.state === "completed" ? CheckCircle2 : XCircle;
+  const StatusIcon = activity.state === "completed" ? CheckCircle2 : XCircle;
   // Both settled outcomes sit in the quiet resting tone - a tick for a step
   // that did its job, a cross for one that did not. A failure is recorded in
   // the icon alone: a whole red row plus the error text under it reads as an
@@ -825,9 +829,7 @@ export function ToolActivityLine({ activity }: { activity: ToolActivity }) {
         {activity.state === "running" ? (
           <WorkingAnimation size={30} />
         ) : (
-          <StatusIcon
-            className={`size-3.5 shrink-0 ${stateClass}`}
-          />
+          <StatusIcon className={`size-3.5 shrink-0 ${stateClass}`} />
         )}
         <span className="min-w-0 truncate">{line}</span>
       </span>
@@ -881,7 +883,8 @@ export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
   // bottom, so while the model thinks keep it scrolled to show the newest
   // text. A settled panel stays put when re-opened for reading.
   useEffect(() => {
-    if (running && open && phase === "open") scrollPanelToBottom(detailRef.current);
+    if (running && open && phase === "open")
+      scrollPanelToBottom(detailRef.current);
   }, [running, open, phase, activity.detail]);
   return (
     <div
@@ -910,7 +913,11 @@ export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
         />
       </button>
       {phase !== "closed" && (
-        <div inert={!open} aria-hidden={!open} className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}>
+        <div
+          inert={!open}
+          aria-hidden={!open}
+          className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}
+        >
           <div className="tool-panel-anim-body">
             <div
               ref={detailRef}
@@ -929,7 +936,11 @@ export function ThinkingToolActivity({ activity }: { activity: ToolActivity }) {
   );
 }
 
-export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }) {
+export function FilePreviewToolActivity({
+  activity,
+}: {
+  activity: ToolActivity;
+}) {
   const [showPath, setShowPath] = useState(false);
   const phase = useCollapsiblePhase(showPath);
   const [showFull, setShowFull] = useState(false);
@@ -950,43 +961,74 @@ export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }
     void fetch(`/api/workspace/files/${preview.fileId}/preview`, {
       credentials: "include",
       signal: controller.signal,
-    }).then(async response => {
-      const body = (await response.json().catch(() => null)) as {
-        content?: unknown;
-        mimeType?: unknown;
-        truncated?: unknown;
-        error?: unknown;
-      } | null;
-      if (!response.ok || typeof body?.content !== "string" || typeof body.mimeType !== "string")
-        throw new Error(typeof body?.error === "string" ? body.error : "The current file could not be loaded.");
-      setLoadedFile({
-        id: preview.fileId!,
-        content: body.content,
-        mimeType: body.mimeType,
-        truncated: body.truncated === true,
+    })
+      .then(async response => {
+        const body = (await response.json().catch(() => null)) as {
+          content?: unknown;
+          mimeType?: unknown;
+          truncated?: unknown;
+          error?: unknown;
+        } | null;
+        if (
+          !response.ok ||
+          typeof body?.content !== "string" ||
+          typeof body.mimeType !== "string"
+        )
+          throw new Error(
+            typeof body?.error === "string"
+              ? body.error
+              : "The current file could not be loaded."
+          );
+        setLoadedFile({
+          id: preview.fileId!,
+          content: body.content,
+          mimeType: body.mimeType,
+          truncated: body.truncated === true,
+        });
+      })
+      .catch(error => {
+        if (!controller.signal.aborted)
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : "The current file could not be loaded."
+          );
       });
-    }).catch(error => {
-      if (!controller.signal.aborted)
-        setLoadError(error instanceof Error ? error.message : "The current file could not be loaded.");
-    });
     return () => controller.abort();
   }, [preview?.fileId, preview?.content]);
-  const content = preview?.content || (preview?.fileId && preview.fileId === loadedFile?.id ? loadedFile.content : "");
-  const mimeType = preview?.content ? preview.mimeType : loadedFile?.mimeType ?? preview?.mimeType;
-  const truncated = preview?.content ? preview.truncated : loadedFile?.truncated ?? preview?.truncated;
+  const content =
+    preview?.content ||
+    (preview?.fileId && preview.fileId === loadedFile?.id
+      ? loadedFile.content
+      : "");
+  const mimeType = preview?.content
+    ? preview.mimeType
+    : (loadedFile?.mimeType ?? preview?.mimeType);
+  const truncated = preview?.content
+    ? preview.truncated
+    : (loadedFile?.truncated ?? preview?.truncated);
   const loadingCurrentFile = Boolean(
-    preview && !preview.content && preview.fileId && loadedFile?.id !== preview.fileId && !loadError
+    preview &&
+      !preview.content &&
+      preview.fileId &&
+      loadedFile?.id !== preview.fileId &&
+      !loadError
   );
   const image = Boolean(
     mimeType?.startsWith("image/") &&
-    /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(content)
+      /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(content)
   );
   const visibleText = preview
-    ? showFull ? content : content.slice(0, 1800)
+    ? showFull
+      ? content
+      : content.slice(0, 1800)
     : "";
 
   return (
-    <div data-testid="file-preview-panel" className="mt-2 w-full min-w-0 overflow-hidden rounded-xl bg-foreground/[0.03] dark:bg-white/[0.04]">
+    <div
+      data-testid="file-preview-panel"
+      className="mt-2 w-full min-w-0 overflow-hidden rounded-xl bg-foreground/[0.03] dark:bg-white/[0.04]"
+    >
       <button
         type="button"
         onClick={() => setShowPath(value => !value)}
@@ -996,20 +1038,37 @@ export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }
         {preview?.name || trimmedArg(args, "file") || "File preview"}
       </button>
       {phase !== "closed" && (
-        <div inert={!showPath} aria-hidden={!showPath} className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}>
+        <div
+          inert={!showPath}
+          aria-hidden={!showPath}
+          className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}
+        >
           <div className="tool-panel-anim-body">
-            <div data-testid="file-preview-path" className="break-all border-b border-border/70 px-3.5 py-2 text-xs text-muted-foreground">
+            <div
+              data-testid="file-preview-path"
+              className="break-all border-b border-border/70 px-3.5 py-2 text-xs text-muted-foreground"
+            >
               {preview?.path ?? "Path unavailable"}
             </div>
           </div>
         </div>
       )}
       {activity.state === "running" ? (
-        <div className="px-3.5 py-3"><LiveNote>Preparing file preview…</LiveNote></div>
+        <div className="px-3.5 py-3">
+          <LiveNote>Preparing file preview…</LiveNote>
+        </div>
       ) : preview ? (
         <div className="px-3.5 py-3">
-          {loadingCurrentFile && <p className="mb-2 text-xs text-muted-foreground">Loading current file contents…</p>}
-          {loadError && <p role="alert" className="mb-2 text-xs text-destructive">{loadError}</p>}
+          {loadingCurrentFile && (
+            <p className="mb-2 text-xs text-muted-foreground">
+              Loading current file contents…
+            </p>
+          )}
+          {loadError && (
+            <p role="alert" className="mb-2 text-xs text-destructive">
+              {loadError}
+            </p>
+          )}
           {!image && content.length > 0 && (
             <button
               type="button"
@@ -1020,21 +1079,36 @@ export function FilePreviewToolActivity({ activity }: { activity: ToolActivity }
               {showFull ? "Show preview" : "Show full contents"}
             </button>
           )}
-          <div data-testid="file-preview-content" className="max-h-80 overflow-auto rounded-lg bg-background/70 p-3">
+          <div
+            data-testid="file-preview-content"
+            className="max-h-80 overflow-auto rounded-lg bg-background/70 p-3"
+          >
             {image ? (
-              <img src={content} alt={preview.name} className="max-h-72 max-w-full object-contain" />
+              <img
+                src={content}
+                alt={preview.name}
+                className="max-h-72 max-w-full object-contain"
+              />
             ) : (
-              <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-5">{visibleText}</pre>
+              <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-5">
+                {visibleText}
+              </pre>
             )}
             {truncated && (
               <p className="mt-2 text-xs text-muted-foreground">
-                Preview truncated to fit. The complete file remains in the workspace.
+                Preview truncated to fit. The complete file remains in the
+                workspace.
               </p>
             )}
           </div>
         </div>
       ) : (
-        <div className="px-3.5 py-3"><FailedDetail activity={activity} fallback="File preview unavailable." /></div>
+        <div className="px-3.5 py-3">
+          <FailedDetail
+            activity={activity}
+            fallback="File preview unavailable."
+          />
+        </div>
       )}
     </div>
   );
@@ -1046,7 +1120,11 @@ const CONNECTORS = {
   vercel: { label: "Vercel", Icon: Rocket },
 };
 
-export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActivity }) {
+export function ConnectorsRequestToolActivity({
+  activity,
+}: {
+  activity: ToolActivity;
+}) {
   const request = activity.connectorsRequest;
   const utils = trpc.useUtils();
   const status = trpc.composio.status.useQuery(undefined, {
@@ -1056,7 +1134,9 @@ export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActi
   });
   const [pending, setPending] = useState<keyof typeof CONNECTORS | null>(null);
   const authTab = useRef<Window | null>(null);
-  const [authUrls, setAuthUrls] = useState<Partial<Record<keyof typeof CONNECTORS, string>>>({});
+  const [authUrls, setAuthUrls] = useState<
+    Partial<Record<keyof typeof CONNECTORS, string>>
+  >({});
   const connect = trpc.composio.connect.useMutation({
     onSuccess: async (result, { toolkit }) => {
       const tab = authTab.current;
@@ -1084,27 +1164,41 @@ export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActi
       <div className="px-3.5 py-2.5">
         <p className="font-semibold">Nova needs account access</p>
         {request.reason && (
-          <p className="mt-1 break-words text-muted-foreground">{request.reason}</p>
+          <p className="mt-1 break-words text-muted-foreground">
+            {request.reason}
+          </p>
         )}
       </div>
       {status.isLoading ? (
-        <p className="px-3.5 pb-3 text-xs text-muted-foreground">Checking connection status…</p>
+        <p className="px-3.5 pb-3 text-xs text-muted-foreground">
+          Checking connection status…
+        </p>
       ) : (
         request.toolkits.map(toolkit => {
           const { Icon, label } = CONNECTORS[toolkit];
           const entry = status.data?.toolkits?.[toolkit];
           const statusFailed = status.isError || entry?.status === "error";
           const authUrl = authUrls[toolkit];
-          const connected = entry?.connected && entry.status === "active" && entry.needsReauth !== true;
-          const expired = entry?.status === "expired" || entry?.needsReauth === true;
+          const connected =
+            entry?.connected &&
+            entry.status === "active" &&
+            entry.needsReauth !== true;
+          const expired =
+            entry?.status === "expired" || entry?.needsReauth === true;
           return (
-            <div key={toolkit} className="flex flex-wrap items-center gap-2 border-t px-3.5 py-2.5">
+            <div
+              key={toolkit}
+              className="flex flex-wrap items-center gap-2 border-t px-3.5 py-2.5"
+            >
               <span className="mr-auto inline-flex items-center gap-2">
-                <Icon size={16} />{label}
+                <Icon size={16} />
+                {label}
               </span>
               {statusFailed ? (
                 <>
-                  <span className="text-xs text-muted-foreground">Couldn&apos;t check the connection status.</span>
+                  <span className="text-xs text-muted-foreground">
+                    Couldn&apos;t check the connection status.
+                  </span>
                   <button
                     type="button"
                     className="rounded-lg bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground hover:bg-secondary/80"
@@ -1115,7 +1209,8 @@ export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActi
                 </>
               ) : connected ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                  <CheckCircle2 size={14} />Connected
+                  <CheckCircle2 size={14} />
+                  Connected
                 </span>
               ) : (
                 <button
@@ -1130,13 +1225,24 @@ export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActi
                     connect.mutate({ toolkit });
                   }}
                 >
-                  {pending === toolkit && <Loader2 size={14} className="animate-spin" />}
+                  {pending === toolkit && (
+                    <Loader2 size={14} className="animate-spin" />
+                  )}
                   {expired ? "Reconnect" : "Connect"} {label}
                 </button>
               )}
               {authUrl && !connected && (
                 <p className="w-full text-xs text-muted-foreground">
-                  If the tab did not open, <a href={authUrl} target="_blank" rel="noopener noreferrer" className="underline">open the authorization page</a>.
+                  If the tab did not open,{" "}
+                  <a
+                    href={authUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline"
+                  >
+                    open the authorization page
+                  </a>
+                  .
                 </p>
               )}
             </div>
@@ -1144,7 +1250,9 @@ export function ConnectorsRequestToolActivity({ activity }: { activity: ToolActi
         })
       )}
       {connect.error && (
-        <p role="alert" className="px-3.5 pb-3 text-xs text-destructive">{connect.error.message}</p>
+        <p role="alert" className="px-3.5 pb-3 text-xs text-destructive">
+          {connect.error.message}
+        </p>
       )}
     </div>
   );
@@ -1422,13 +1530,14 @@ export function CodeTaskToolActivity({
   // expandable full text instead of collapsing to the program name in
   // the one-liner. Shown in every state - a settled panel whose result
   // detail is gone still has its steps to show.
-  const steps = editorSteps.length > 0 ? (
-    <div data-testid="editor-steps" className="mb-2.5 flex flex-col gap-1">
-      {editorSteps.map(step => (
-        <PlainToolActivity key={step.id} activity={step} />
-      ))}
-    </div>
-  ) : null;
+  const steps =
+    editorSteps.length > 0 ? (
+      <div data-testid="editor-steps" className="mb-2.5 flex flex-col gap-1">
+        {editorSteps.map(step => (
+          <PlainToolActivity key={step.id} activity={step} />
+        ))}
+      </div>
+    ) : null;
   return (
     <CollapsibleToolPanel
       testId="code-task-tool-activity"
@@ -1601,14 +1710,13 @@ export function EditFileToolActivity({ activity }: { activity: ToolActivity }) {
  * one whose payload exceeded the reader's guard) says so instead of opening
  * an empty frame.
  */
-export function GeneratedImageDetail({
-  activity,
-}: {
-  activity: ToolActivity;
-}) {
+export function GeneratedImageDetail({ activity }: { activity: ToolActivity }) {
   if (activity.state === "failed")
     return (
-      <FailedDetail activity={activity} fallback="The image could not be generated." />
+      <FailedDetail
+        activity={activity}
+        fallback="The image could not be generated."
+      />
     );
   if (activity.image)
     return (
@@ -1652,7 +1760,9 @@ export function GeneratedImageToolActivity({
     >
       {prompt ? (
         <div className={PANEL_HEADER_CLASS}>
-          <PanelLabel>Prompt{aspectRatio ? ` · ${aspectRatio}` : ""}</PanelLabel>
+          <PanelLabel>
+            Prompt{aspectRatio ? ` · ${aspectRatio}` : ""}
+          </PanelLabel>
           <p className="break-words whitespace-pre-wrap text-sm leading-6 text-foreground">
             {prompt}
           </p>
@@ -1679,17 +1789,49 @@ export function GeneratedImageToolActivity({
  * some writing, a handful of commands - is what a reader actually wants.
  */
 const LOCAL_OPEN_EXTENSIONS = new Set([
-  "html", "htm", "js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "json",
-  "md", "txt", "csv", "xml", "yml", "yaml", "png", "jpg", "jpeg", "gif",
-  "svg", "webp", "pdf", "zip", "tar", "gz", "py", "rb", "go", "rs", "sh",
+  "html",
+  "htm",
+  "js",
+  "mjs",
+  "cjs",
+  "ts",
+  "tsx",
+  "jsx",
+  "css",
+  "json",
+  "md",
+  "txt",
+  "csv",
+  "xml",
+  "yml",
+  "yaml",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "svg",
+  "webp",
+  "pdf",
+  "zip",
+  "tar",
+  "gz",
+  "py",
+  "rb",
+  "go",
+  "rs",
+  "sh",
 ]);
 
 function isDirectUrlBrowseCommand(command: string): boolean {
   const match = /^open\s+(.+)$/i.exec(command.trim());
-  const target = match?.[1]?.trim().replace(/^['"]|['"]$/g, "").split(/\s+/)[0];
+  const target = match?.[1]
+    ?.trim()
+    .replace(/^['"]|['"]$/g, "")
+    .split(/\s+/)[0];
   if (!target) return false;
   if (/^https?:\/\//i.test(target)) return true;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(target) || /^[/~.]/.test(target)) return false;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target) || /^[/~.]/.test(target))
+    return false;
   const host = target.split(/[/?#]/)[0] ?? "";
   const extension = host.split(".").pop()?.toLowerCase() ?? "";
   return host.includes(".") && !LOCAL_OPEN_EXTENSIONS.has(extension);
@@ -1937,10 +2079,7 @@ export function ToolHistoryToggle({
   const scrollRef = useRef<HTMLDivElement>(null);
   const summary = summarizeActivities(tallyFrom ?? previous);
   const failed = summary.failed;
-  const tally = [
-    summary.categories,
-    failed > 0 ? `${failed} failed` : "",
-  ]
+  const tally = [summary.categories, failed > 0 ? `${failed} failed` : ""]
     .filter(Boolean)
     .join(" · ");
   const label =
@@ -1984,7 +2123,12 @@ export function ToolHistoryToggle({
         />
       </button>
       {phase !== "closed" && (
-        <div inert={!open} aria-hidden={!open} data-testid="tool-history-detail" className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}>
+        <div
+          inert={!open}
+          aria-hidden={!open}
+          data-testid="tool-history-detail"
+          className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}
+        >
           <div className="tool-panel-anim-body">
             {done && tally ? (
               <p
@@ -2073,10 +2217,7 @@ export function SingleToolStage({
     window.clearTimeout(leavingTimerRef.current);
     leavingTimerRef.current = window.setTimeout(() => setLeaving(null), 360);
   }, [currentId, working, finished]);
-  useEffect(
-    () => () => window.clearTimeout(leavingTimerRef.current),
-    []
-  );
+  useEffect(() => () => window.clearTimeout(leavingTimerRef.current), []);
 
   const stageLabel = !finished
     ? "Working now"
@@ -2085,7 +2226,10 @@ export function SingleToolStage({
       : "Finished";
 
   return (
-    <div data-testid="single-tool-stage" className="flex w-full min-w-0 flex-col gap-1.5">
+    <div
+      data-testid="single-tool-stage"
+      className="flex w-full min-w-0 flex-col gap-1.5"
+    >
       <div className="flex min-w-0 items-center gap-2 px-1">
         {!finished ? (
           <WorkingAnimation size={24} />
@@ -2134,7 +2278,9 @@ export function SingleToolStage({
             <ActivityRow
               activity={current.activity}
               editorSteps={
-                isEditorActivity(current.activity) ? current.editorSteps : undefined
+                isEditorActivity(current.activity)
+                  ? current.editorSteps
+                  : undefined
               }
             />
           ) : (
@@ -2158,7 +2304,7 @@ export function SingleToolStage({
  * still contains a running tool stays open too, so a refreshed browser keeps
  * showing live progress.
  */
-export function ToolRunGroup({
+function PersistedToolDetails({
   activities,
   ownerBadge,
   durationSec,
@@ -2210,7 +2356,12 @@ export function ToolRunGroup({
         />
       </button>
       {phase !== "closed" && (
-        <div inert={!open} aria-hidden={!open} data-testid="tool-run-group-detail" className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}>
+        <div
+          inert={!open}
+          aria-hidden={!open}
+          data-testid="tool-run-group-detail"
+          className={`tool-panel-anim${phase === "closing" ? " tool-panel-anim-closing" : ""}`}
+        >
           <div className="tool-panel-anim-body">
             <div className="mt-1.5 flex w-full min-w-0 flex-col border-s border-foreground/[0.08] ps-3 dark:border-white/[0.08]">
               <StepsDetail activities={activities} />
@@ -2243,13 +2394,15 @@ export function isBrowsingNow(activities: ToolActivity[]): boolean {
  * one-at-a-time stage. Kept under its long-standing name because the
  * workspace renders every live run through it.
  */
-export function LiveActivityCard({
+function LiveActivityDetails({
   activities,
   working,
   durationSec,
+  showLivestream = true,
 }: {
   activities: ToolActivity[];
   working: boolean;
+  showLivestream?: boolean;
   /** Wall-clock seconds the finished run took; labels the settled stage. */
   durationSec?: number;
 }) {
@@ -2287,10 +2440,100 @@ export function LiveActivityCard({
         durationSec={durationSec}
       />
       <SingleToolStage activities={activities} working={working} />
-      {hasBrowseActivity(activities) &&
+      {showLivestream &&
+        hasBrowseActivity(activities) &&
         (working || isBrowsingNow(activities)) && (
           <BrowserLivestream active={isBrowsingNow(activities)} />
         )}
     </div>
+  );
+}
+
+/**
+ * Keep the recording in the same parent and child slot across the handoff.
+ * Only the surrounding tool views change type when the ledger takes over.
+ */
+export function ToolRunView({
+  activities,
+  live,
+  activeTurn = false,
+  durationSec,
+  ownerBadge,
+}: {
+  activities: ToolActivity[];
+  live: boolean;
+  activeTurn?: boolean;
+  durationSec?: number;
+  ownerBadge?: React.ReactNode;
+}) {
+  const browseIndex = activities.findIndex(
+    activity =>
+      activity.name === BROWSE_TOOL_NAME && activity.browserRecordingId
+  );
+  const browse = activities[browseIndex];
+  const recordingId = browse?.browserRecordingId;
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-1.5">
+      {live && recordingId && browseIndex > 0 ? (
+        <LiveActivityDetails
+          activities={activities.slice(0, browseIndex)}
+          working={activeTurn}
+          showLivestream={false}
+        />
+      ) : null}
+      {recordingId ? (
+        <div className="flex w-full min-w-0 flex-col gap-1.5">
+          {live ? <ActivityRow activity={browse} /> : null}
+          <BrowserSessionPanel recordingId={recordingId} active={activeTurn} />
+        </div>
+      ) : null}
+      {live ? (
+        !recordingId || browseIndex < activities.length - 1 ? (
+          <LiveActivityDetails
+            activities={
+              recordingId ? activities.slice(browseIndex + 1) : activities
+            }
+            working={activeTurn}
+            showLivestream={!recordingId}
+            durationSec={durationSec}
+          />
+        ) : null
+      ) : (
+        <PersistedToolDetails
+          activities={activities}
+          durationSec={durationSec}
+          ownerBadge={ownerBadge}
+        />
+      )}
+    </div>
+  );
+}
+
+export function ToolRunGroup(props: {
+  activities: ToolActivity[];
+  ownerBadge?: React.ReactNode;
+  durationSec?: number;
+  activeTurn?: boolean;
+}) {
+  return <ToolRunView {...props} live={false} />;
+}
+
+export function LiveActivityCard({
+  working,
+  ...props
+}: {
+  activities: ToolActivity[];
+  working: boolean;
+  durationSec?: number;
+}) {
+  return (
+    <ToolRunView
+      {...props}
+      live
+      activeTurn={
+        working ||
+        props.activities.some(activity => activity.state === "running")
+      }
+    />
   );
 }

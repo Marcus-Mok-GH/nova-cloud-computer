@@ -397,9 +397,13 @@ vi.mock("./researcher", () => ({
   runResearch: runResearchMock,
 }));
 
+const startDesktopRecordingMock = vi.hoisted(() => vi.fn());
+const stopDesktopRecordingMock = vi.hoisted(() => vi.fn());
 const runDesktopBrowseCommandMock = vi.hoisted(() => vi.fn());
 vi.mock("./desktopBrowser", () => ({
   runDesktopBrowseCommand: runDesktopBrowseCommandMock,
+  startDesktopRecording: startDesktopRecordingMock,
+  stopDesktopRecording: stopDesktopRecordingMock,
 }));
 
 vi.mock("./workspace/workspaceSync", () => ({
@@ -700,6 +704,7 @@ describe("Nova tool-calling workspace agent", () => {
     );
     // Research plus the transition tool only - nothing that changes anything.
     expect(toolNames).toContain("research_web");
+    expect(toolNames).toContain("browse");
     expect(toolNames).toContain("read_file");
     expect(toolNames).toContain("start_planning");
     expect(toolNames).toContain("start_build");
@@ -3327,6 +3332,114 @@ describe("Nova tool-calling workspace agent", () => {
       ).toEqual(["call-code:c1:running", "call-code:c1:completed"]);
     });
 
+    it.each(["completed", "failed"] as const)(
+      "seals %s activities while unrelated IDs persist independently",
+      async state => {
+        const sandbox = fakeSandbox();
+        enableSandbox(sandbox);
+        const originalAppend = append.getMockImplementation()!;
+        let release!: () => void;
+        const blocked = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        let didStart!: () => void;
+        const started = new Promise<void>(resolve => { didStart = resolve; });
+        type Activity = {
+          id: string;
+          name: string;
+          state: "running" | "completed" | "failed";
+          args: Record<string, string>;
+        };
+        let emit!: (activity: Activity) => Promise<void>;
+        const first: Activity = {
+          id: "c1",
+          name: "read_file",
+          state: "running",
+          args: { path: "index.html" },
+        };
+        const events: string[] = [];
+        const persisted: string[] = [];
+        append.mockImplementation(async (owner, input) => {
+          const activity = input.content.startsWith(
+            TOOL_ACTIVITY_MESSAGE_PREFIX
+          )
+            ? JSON.parse(
+                input.content.slice(TOOL_ACTIVITY_MESSAGE_PREFIX.length)
+              )
+            : undefined;
+          if (activity?.id === "call-code:c1" && activity.state === "running") {
+            didStart();
+            await blocked;
+          }
+          const row = await originalAppend(owner, input);
+          if (activity) persisted.push(activity.id + ":" + activity.state);
+          return row;
+        });
+        try {
+          runAutonomousCoderTaskMock
+            .mockReset()
+            .mockImplementationOnce(async options => {
+              emit = options.onToolActivity;
+              const running = emit(first);
+              await started;
+              // This must complete while c1's database append is still blocked.
+              await emit({ ...first, id: "c2" });
+              await emit({ ...first, id: "c2", state: "completed" });
+              expect(persisted).toContain("call-code:c2:completed");
+              const terminal = emit({ ...first, state });
+              // Reject updates even while the terminal append is queued.
+              await emit(first);
+              release();
+              await Promise.all([running, terminal]);
+              await emit(first);
+              await emit({
+                ...first,
+                state: state === "failed" ? "completed" : "failed",
+              });
+              return {
+                kind: "autonomous",
+                summary: "Done.",
+                writtenPaths: [],
+                commandsRun: 0,
+                rounds: 1,
+                model: "moonshotai/kimi-k3",
+              };
+            });
+          chatWithAiGateway
+            .mockReset()
+            .mockImplementation(endTurnEchoOnNudge)
+            .mockResolvedValueOnce(
+              chatResult({
+                toolCalls: [
+                  {
+                    id: "call-code",
+                    name: "editor",
+                    arguments: '{"task":"inspect the page"}',
+                  },
+                ],
+              })
+            )
+            .mockResolvedValueOnce(chatResult({ text: "Inspected." }));
+          await runWorkspaceAgent(1, 3, "look at the page", {
+            onEvent: event => {
+              if (event.type === "tool")
+                events.push(event.tool.id + ":" + event.tool.state);
+            },
+          });
+          await emit(first);
+          expect(
+            persisted.filter(row => row.startsWith("call-code:c1:"))
+          ).toEqual(["call-code:c1:running", "call-code:c1:" + state]);
+          expect(events.filter(row => row.startsWith("call-code:c1:"))).toEqual(
+            ["call-code:c1:running", "call-code:c1:" + state]
+          );
+        } finally {
+          release();
+          append.mockImplementation(originalAppend);
+        }
+      }
+    );
+
     it("leaves a text-only run on direct storage without booting a sandbox", async () => {
       const sandbox = fakeSandbox();
       enableSandbox(sandbox);
@@ -3531,6 +3644,291 @@ describe("Nova tool-calling workspace agent", () => {
           },
         ])
       );
+    });
+
+    it.each(["completed", "cleanup-error", "cleanup-hang", "stopped", "error", "unavailable", "setup-error"])("shares one recording and retains the first activity on %s exit", async exit => {
+      const sandbox = fakeSandbox();
+      enableSandbox(sandbox);
+      const id = "12345678-1234-4234-8234-123456789abc";
+      startDesktopRecordingMock.mockReset().mockResolvedValue(exit === "unavailable" ? undefined : { id, sandbox });
+      if (exit === "setup-error") startDesktopRecordingMock.mockRejectedValue(new Error("optional recorder setup failed"));
+      stopDesktopRecordingMock.mockReset().mockImplementation(async () => {
+        if (exit === "cleanup-error") throw new Error("cleanup failed");
+        if (exit === "cleanup-hang") await new Promise(() => {});
+      });
+      runDesktopBrowseCommandMock.mockReset().mockImplementation(async input => {
+        await input.onSandboxCreated(sandbox.sandboxId);
+        await input.onDesktopReady(sandbox);
+        if (exit === "stopped") hasAgentStopAfter.mockResolvedValue(true);
+        return { ok: true, result: "Opened page" };
+      });
+      chatWithAiGateway.mockReset().mockImplementation(endTurnEchoOnNudge).mockResolvedValueOnce(
+        chatResult({ toolCalls: [
+          { id: "first-browse", name: "browse", arguments: '{"command":"open example.com"}' },
+          { id: "next-browse", name: "browse", arguments: '{"command":"click 100 100"}' },
+        ] })
+      );
+      if (exit === "error") chatWithAiGateway.mockRejectedValueOnce(new Error("gateway unavailable"));
+      else chatWithAiGateway.mockResolvedValueOnce(endTurnReply({ reply: "Browser work finished." }));
+      const events: any[] = [];
+      const result = await runWorkspaceAgent(1, 3, "open example.com", {
+        onEvent: event => { events.push(event.tool); },
+      });
+      const persisted = append.mock.calls.map(([, row]) => row.content);
+      const replyIndex = persisted.indexOf(result.message!.content);
+      expect(replyIndex).toBeGreaterThan(0);
+      expect(persisted.slice(replyIndex + 1).some(row => row.startsWith(TOOL_ACTIVITY_MESSAGE_PREFIX))).toBe(false);
+      expect(startDesktopRecordingMock).toHaveBeenCalledTimes(1);
+      if (exit === "unavailable" || exit === "setup-error") {
+        expect(stopDesktopRecordingMock).not.toHaveBeenCalled();
+        expect(events.every(row => !row.browserRecordingId)).toBe(true);
+        return;
+      }
+      expect(stopDesktopRecordingMock).toHaveBeenCalledWith({ id, sandbox });
+      expect(events.find(row => row.id === "first-browse" && row.state === "running" && row.browserRecordingId === id)).toBeDefined();
+      const rows = append.mock.calls.map(([, row]) => row.content)
+        .filter(content => content.startsWith(TOOL_ACTIVITY_MESSAGE_PREFIX))
+        .map(content => JSON.parse(content.slice(TOOL_ACTIVITY_MESSAGE_PREFIX.length)));
+      const first = rows.filter(row => row.id === "first-browse");
+      expect(first.filter(row => row.state === "completed")).toHaveLength(1);
+      expect(first.at(-1)).toMatchObject({
+        id: "first-browse", name: "browse", state: "completed",
+        args: { arguments: '{"command":"open example.com"}' },
+        browserRecordingId: id, detail: "Opened page",
+      });
+      expect(rows.filter(row => row.id === "next-browse").every(row => !row.browserRecordingId)).toBe(true);
+      expect(JSON.stringify(rows)).not.toContain("data:video");
+    });
+
+    it.each(["startup", "event"])("finishes while recorder %s is pending without appending late activity", async phase => {
+      vi.useFakeTimers();
+      try {
+        const sandbox = fakeSandbox();
+        enableSandbox(sandbox);
+        const id = "12345678-1234-4234-8234-123456789abc";
+        let resolveStart!: (value: any) => void;
+        let didStart!: () => void;
+        const started = new Promise<void>(resolve => { didStart = resolve; });
+        startDesktopRecordingMock.mockReset().mockImplementation(() => {
+          if (phase === "event") return Promise.resolve({ id, sandbox });
+          didStart();
+          return new Promise(resolve => { resolveStart = resolve; });
+        });
+        stopDesktopRecordingMock.mockReset().mockResolvedValue(undefined);
+        let lateTool!: Promise<unknown>;
+        runDesktopBrowseCommandMock.mockReset().mockImplementation(input => {
+          lateTool = (async () => {
+            await input.onSandboxCreated(sandbox.sandboxId);
+            await input.onDesktopReady(sandbox);
+            return { ok: true, result: "Opened page" };
+          })();
+          return lateTool;
+        });
+        chatWithAiGateway.mockReset().mockImplementation(endTurnEchoOnNudge).mockResolvedValueOnce(
+          chatResult({ toolCalls: [{ id: "pending-browse", name: "browse", arguments: '{"command":"screenshot"}' }] })
+        );
+        completeWithAiGateway.mockResolvedValueOnce({ text: "The browser step is unfinished. Send continue to resume." });
+        const run = runWorkspaceAgent(1, 3, "show browser", {
+          deadlineAtMs: Date.now() + 1000,
+          onEvent: event => {
+            if (phase === "event" && event.type === "tool" && event.tool.state === "running" && event.tool.browserRecordingId) {
+              didStart();
+              return new Promise<void>(resolve => { resolveStart = resolve; });
+            }
+          },
+        });
+        await started;
+        await vi.advanceTimersByTimeAsync(1000);
+        const result = await run;
+        expect(result.message).toBeDefined();
+        expect(stopDesktopRecordingMock).toHaveBeenCalledTimes(phase === "event" ? 1 : 0);
+        const rows = append.mock.calls.map(([, row]) => row.content);
+        const tools = rows.filter(row => row.startsWith(TOOL_ACTIVITY_MESSAGE_PREFIX))
+          .map(row => JSON.parse(row.slice(TOOL_ACTIVITY_MESSAGE_PREFIX.length)));
+        expect(tools.filter(row => row.id === "pending-browse").at(-1)?.state).toBe("failed");
+        const count = append.mock.calls.length;
+        resolveStart({ id, sandbox });
+        await lateTool;
+        expect(stopDesktopRecordingMock).toHaveBeenCalledTimes(1);
+        expect(stopDesktopRecordingMock).toHaveBeenCalledWith({ id, sandbox });
+        expect(append.mock.calls).toHaveLength(count);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(["resolve", "reject"])(
+      "orders a timeout failure and reply behind an already-started recording append (%s)",
+      async outcome => {
+        vi.useFakeTimers();
+        const originalAppend = append.getMockImplementation()!;
+        const deferred = () => {
+          let resolve!: () => void;
+          const promise = new Promise<void>(done => {
+            resolve = done;
+          });
+          return { promise, resolve };
+        };
+        const runningStarted = deferred();
+        const releaseRunning = deferred();
+        const failureEmitted = deferred();
+        const failureStarted = deferred();
+        const releaseFailure = deferred();
+        const persisted: string[] = [];
+        try {
+          const sandbox = fakeSandbox();
+          enableSandbox(sandbox);
+          const id = "12345678-1234-4234-8234-123456789abc";
+          startDesktopRecordingMock
+            .mockReset()
+            .mockResolvedValue({ id, sandbox });
+          stopDesktopRecordingMock.mockReset().mockResolvedValue(undefined);
+          append.mockImplementation(async (owner, input) => {
+            const activity = input.content.startsWith(
+              TOOL_ACTIVITY_MESSAGE_PREFIX
+            )
+              ? JSON.parse(
+                  input.content.slice(TOOL_ACTIVITY_MESSAGE_PREFIX.length)
+                )
+              : undefined;
+            if (
+              activity?.id === "pending-browse" &&
+              activity.state === "running" &&
+              activity.browserRecordingId
+            ) {
+              runningStarted.resolve();
+              await releaseRunning.promise;
+              if (outcome === "reject")
+                throw new Error("database statement timeout");
+            }
+            if (
+              activity?.id === "pending-browse" &&
+              activity.state === "failed"
+            ) {
+              failureStarted.resolve();
+              await releaseFailure.promise;
+            }
+            // Record completion order, not the order the mock was invoked.
+            const row = await originalAppend(owner, input);
+            persisted.push(input.content);
+            return row;
+          });
+          let lateTool!: Promise<unknown>;
+          runDesktopBrowseCommandMock.mockReset().mockImplementation(input => {
+            lateTool = (async () => {
+              await input.onSandboxCreated(sandbox.sandboxId);
+              await input.onDesktopReady(sandbox);
+              return { ok: true, result: "Opened page" };
+            })();
+            return lateTool;
+          });
+          chatWithAiGateway
+            .mockReset()
+            .mockImplementation(endTurnEchoOnNudge)
+            .mockResolvedValueOnce(
+              chatResult({
+                toolCalls: [
+                  {
+                    id: "pending-browse",
+                    name: "browse",
+                    arguments: '{"command":"screenshot"}',
+                  },
+                ],
+              })
+            );
+          completeWithAiGateway.mockResolvedValueOnce({
+            text: "The browser step is unfinished. Send continue to resume.",
+          });
+          let finished = false;
+          const run = runWorkspaceAgent(1, 3, "show browser", {
+            deadlineAtMs: Date.now() + 1000,
+            onEvent: event => {
+              if (
+                event.type === "tool" &&
+                event.tool.id === "pending-browse" &&
+                event.tool.state === "failed"
+              )
+                failureEmitted.resolve();
+            },
+          }).then(result => {
+            finished = true;
+            return result;
+          });
+          await runningStarted.promise;
+          await vi.advanceTimersByTimeAsync(1000);
+          await failureEmitted.promise;
+          expect(finished).toBe(false);
+          expect(
+            append.mock.calls.some(([, row]) =>
+              row.content.includes('"state":"failed"')
+            )
+          ).toBe(false);
+
+          releaseRunning.resolve();
+          await failureStarted.promise;
+          // The final reply also waits for the terminal append itself.
+          expect(finished).toBe(false);
+          expect(
+            persisted.some(row =>
+              row.includes("The browser step is unfinished")
+            )
+          ).toBe(false);
+          releaseFailure.resolve();
+          const result = await run;
+          await lateTool;
+          const tools = persisted
+            .filter(row => row.startsWith(TOOL_ACTIVITY_MESSAGE_PREFIX))
+            .map(row =>
+              JSON.parse(row.slice(TOOL_ACTIVITY_MESSAGE_PREFIX.length))
+            )
+            .filter(row => row.id === "pending-browse");
+          expect(tools.map(row => row.state)).toEqual(
+            outcome === "resolve"
+              ? ["running", "running", "failed"]
+              : ["running", "failed"]
+          );
+          expect(tools.at(-1)).toMatchObject({
+            state: "failed",
+            browserRecordingId: id,
+          });
+          const failedIndex = persisted.findIndex(row =>
+            row.includes('"state":"failed"')
+          );
+          expect(persisted.indexOf(result.message!.content)).toBeGreaterThan(
+            failedIndex
+          );
+          expect(
+            persisted
+              .slice(failedIndex + 1)
+              .some(row => row.startsWith(TOOL_ACTIVITY_MESSAGE_PREFIX))
+          ).toBe(false);
+        } finally {
+          releaseRunning.resolve();
+          releaseFailure.resolve();
+          append.mockImplementation(originalAppend);
+          vi.useRealTimers();
+        }
+      }
+    );
+
+    it("blocks a late desktop-ready callback after the run exits", async () => {
+      const sandbox = fakeSandbox();
+      enableSandbox(sandbox);
+      startDesktopRecordingMock.mockReset();
+      let ready: ((desktop: typeof sandbox) => Promise<void>) | undefined;
+      runDesktopBrowseCommandMock.mockReset().mockImplementation(async input => {
+        await input.onSandboxCreated(sandbox.sandboxId);
+        ready = input.onDesktopReady;
+        return { ok: true, result: "Opened page" };
+      });
+      chatWithAiGateway.mockReset().mockImplementation(endTurnEchoOnNudge).mockResolvedValueOnce(
+        chatResult({ toolCalls: [{ id: "late-browse", name: "browse", arguments: '{"command":"screenshot"}' }] })
+      );
+      chatWithAiGateway.mockResolvedValueOnce(endTurnReply({ reply: "Browser shown." }));
+      await runWorkspaceAgent(1, 3, "show the browser");
+      expect(ready).toBeDefined();
+      await ready!(sandbox);
+      expect(startDesktopRecordingMock).not.toHaveBeenCalled();
     });
 
     it("browse without E2B configured reports the fallback to the model", async () => {
@@ -6118,19 +6516,21 @@ describe("Nova tool-calling workspace agent", () => {
     // exist - the exact loop from the failed project run screenshot.
     // Earlier tests leave persistent mock rejections behind: start clean.
     chatWithAiGateway.mockReset().mockImplementation(endTurnEchoOnNudge);
-    const doomedRead = chatResult({
-      toolCalls: [
-        {
-          id: "call-1",
-          name: "read_file",
-          arguments: JSON.stringify({ file: "ph-meter/index.html" }),
-        },
-      ],
-    });
+    const doomedRead = (id: string) =>
+      chatResult({
+        toolCalls: [
+          {
+            id,
+            name: "read_file",
+            arguments: JSON.stringify({ file: "ph-meter/index.html" }),
+          },
+        ],
+      });
     chatWithAiGateway
-      .mockResolvedValueOnce(doomedRead)
-      .mockResolvedValueOnce(doomedRead)
-      .mockResolvedValueOnce(doomedRead);
+      // Each retry is a distinct activity, even though its arguments match.
+      .mockResolvedValueOnce(doomedRead("call-1"))
+      .mockResolvedValueOnce(doomedRead("call-2"))
+      .mockResolvedValueOnce(doomedRead("call-3"));
     const result = await runWorkspaceAgent(1, 3, "show me the ph meter site");
     // The first two rounds execute the read for real; the third identical
     // attempt is refused without execution and the loop answers with the

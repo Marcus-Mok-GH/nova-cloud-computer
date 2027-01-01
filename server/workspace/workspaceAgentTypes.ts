@@ -71,6 +71,8 @@ export type WorkspaceToolActivity = {
    * the run streams. Absent for every other tool.
    */
   image?: string;
+  /** Opaque sandbox recording ID; video bytes never enter the ledger. */
+  browserRecordingId?: string;
   /** Persisted with the activity row so the connect panel survives reload. */
   connectorsRequest?: { toolkits: ComposioToolkit[]; reason?: string };
   /** Bounded file content shown by preview_file; never sent as model result. */

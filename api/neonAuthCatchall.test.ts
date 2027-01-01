@@ -36,6 +36,12 @@ describe("Neon Auth catch-all dispatch", () => {
     expect(isTrpcPathFromRequestUrl("/api/trpc/auth.me?batch=1")).toBe(true);
   });
 
+  it("keeps authenticated browser recordings co-deployed", () => {
+    expect(isCoDeployedApiPath(["browser", "recording", "id"])).toBe(true);
+    expect(isCoDeployedApiPath("browser/recording/id")).toBe(true);
+    expect(isCoDeployedApiPathFromRequestUrl("/api/browser/recording/id?x=1")).toBe(true);
+  });
+
   it("keeps the authenticated chat namespace co-deployed", () => {
     expect(isCoDeployedApiPath(["trpc", "auth.me"])).toBe(true);
     expect(isCoDeployedApiPath(["chat", "stream"])).toBe(true);

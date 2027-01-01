@@ -210,6 +210,88 @@ describe("workspace provisioning check", () => {
   });
 });
 
+describe("browser read context provisioning policy", () => {
+  let ownerId = 100;
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    // Each case gets a cold owner so the warm-instance cache cannot mask a call.
+    ownerId += 1;
+    mocks.getUserByOpenId.mockResolvedValue(storedUser({ id: ownerId, role: "developer" }));
+    mocks.verifySession.mockResolvedValue({ openId: "open-1", name: "Marcus" });
+    mocks.createSessionToken.mockResolvedValue("refreshed-token");
+    mocks.ensureUserWorkspaceProvisioned.mockResolvedValue(undefined);
+  });
+
+  function options(path?: string) {
+    const opts = sessionOptions() as Parameters<typeof createContext>[0];
+    return { ...opts, req: { ...opts.req, path } as typeof opts.req };
+  }
+
+  it.each([
+    [undefined, true],
+    ["/auth.me", true],
+    ["/workspace.get", true],
+    ["/browser.frame", false],
+    ["/browser.recording", false],
+    ["/browser.frame,browser.recording", false],
+    ["/browser.recording,browser.frame,browser.frame", false],
+    ["/browser%2Eframe", false],
+    ["/browser.frame%2Cbrowser.recording", false],
+    ["/browser.frame%2Cauth.me", true],
+    ["/browser%252Eframe", true],
+    ["/browser.frame%252Cbrowser.recording", true],
+    ["/browser.frame%", true],
+    ["/browser.frame%2Cbrowser.recording%E0%A4%A", true],
+    ["/browser.frame%2Fbrowser.recording", true],
+    ["/prefix%/browser%2Eframe", false],
+    ["/browser.frame,auth.me", true],
+    ["/workspace.get,browser.recording", true],
+    ["/browser.recording,unknown", true],
+    ["/browser.frame,", true],
+    ["/browser.frame/", true],
+    ["/browser.frame/../auth.me", true],
+    ["/prefix/browser.frame", false],
+  ])("keeps cookie auth and refresh for %s (provision=%s)", async (path, provision) => {
+    const opts = options(path as string | undefined);
+    const ctx = await createContext(opts);
+
+    expect(ctx.user?.id).toBe(ownerId);
+    expect(mocks.verifySession).toHaveBeenCalledWith("session-token");
+    expect(mocks.createSessionToken).toHaveBeenCalledWith("open-1", { expiresInMs: SEVEN_DAYS_MS, name: "Marcus" });
+    expect(opts.res.cookie).toHaveBeenCalledWith(COOKIE_NAME, "refreshed-token", expect.objectContaining({ maxAge: SEVEN_DAYS_MS }));
+    expect(mocks.ensureUserWorkspaceProvisioned.mock.calls).toEqual(provision ? [[ownerId]] : []);
+  });
+
+  it("does not mark a skipped owner as provisioned for later normal requests", async () => {
+    await createContext(options("/browser.frame,browser.recording"));
+    expect(mocks.ensureUserWorkspaceProvisioned).not.toHaveBeenCalled();
+    await createContext(options("/auth.me"));
+    expect(mocks.ensureUserWorkspaceProvisioned).toHaveBeenCalledWith(ownerId);
+  });
+
+  it("preserves provisioning for direct identity loads by default", async () => {
+    const { loadOrCreateUserFromIdentity } = await import("./context");
+    await loadOrCreateUserFromIdentity({ openId: "open-1", email: SOLE_DEVELOPER_EMAIL, name: "Marcus" });
+    expect(mocks.ensureUserWorkspaceProvisioned).toHaveBeenCalledWith(ownerId);
+  });
+
+  it.each(["/browser.frame", "/browser.recording", "/browser.frame,browser.recording"])("rejects an invalid cookie on %s", async path => {
+    mocks.verifySession.mockResolvedValue(null);
+    expect((await createContext(options(path))).user).toBeNull();
+    expect(mocks.getUserByOpenId).not.toHaveBeenCalled();
+    expect(mocks.createSessionToken).not.toHaveBeenCalled();
+    expect(mocks.ensureUserWorkspaceProvisioned).not.toHaveBeenCalled();
+  });
+
+  it("still refuses a banned cookie identity on browser reads", async () => {
+    mocks.getUserByOpenId.mockResolvedValue(storedUser({ id: ownerId, bannedAt: new Date() }));
+    expect(await createContext(options("/browser.frame"))).toMatchObject({ user: null, banned: true });
+    expect(mocks.createSessionToken).not.toHaveBeenCalled();
+    expect(mocks.ensureUserWorkspaceProvisioned).not.toHaveBeenCalled();
+  });
+});
+
 describe("test-account session epoch gate", () => {
   beforeEach(() => {
     vi.resetAllMocks();

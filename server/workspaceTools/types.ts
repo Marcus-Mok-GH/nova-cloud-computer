@@ -92,6 +92,7 @@ export const SPECIALIST_DOWN_BLOCK_RESULT =
  * arguments and builds the sandbox mirror once, then routes to the family.
  */
 export type ToolCtx = {
+  onDesktopReady?: (sandbox: E2BSandboxLike) => Promise<void>;
   ownerId: number;
   computer: Computer;
   /** Parsed arguments of the model's tool call. */

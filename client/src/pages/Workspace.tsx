@@ -14,7 +14,9 @@ import {
   type EffortId,
 } from "@shared/publicModels";
 import { MarkdownText } from "@/lib/markdown";
-import { LiveActivityCard, ToolRunGroup } from "@/lib/toolActivityLine";
+import { BROWSE_TOOL_NAME, ToolRunView } from "@/lib/toolActivityLine";
+import { BrowserSessionPanel } from "@/components/BrowserSessionPanel";
+import { BrowserLivestream } from "@/components/BrowserLivestream";
 import { WorkingAnimation } from "@/components/WorkingAnimation";
 import {
   citationsByReplyId,
@@ -85,6 +87,20 @@ import { TrialEndedNotice } from "@/components/TrialEndedNotice";
 
 export { teamPlanKickoff } from "@/hooks/useWorkspaceChat";
 
+function PinnedBrowserSession({ recordingId }: { recordingId?: string }) {
+  // The stream remounts inside the recording panel when its ID arrives.
+  const [lastFrame, setLastFrame] = useState<string>();
+  return recordingId ? (
+    <BrowserSessionPanel
+      recordingId={recordingId}
+      active
+      initialFrame={lastFrame}
+    />
+  ) : (
+    <BrowserLivestream active onFrame={setLastFrame} />
+  );
+}
+
 /**
  * Existing accounts on a throwaway mailbox stay signed in, but Nova-hosted
  * compute and the daily usage limit are off. The only way forward is
@@ -100,9 +116,9 @@ function DisposableAccountNotice() {
         This account uses a temporary email address
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
-        Daily usage and hosted virtual machines are turned off. Connect your
-        own machine over SSH from Settings → Connections, or use another
-        connection there.
+        Daily usage and hosted virtual machines are turned off. Connect your own
+        machine over SSH from Settings → Connections, or use another connection
+        there.
       </p>
       <a
         href="/app/settings?tab=connections"
@@ -582,6 +598,34 @@ export default function Workspace() {
     // "Nova" labels the first thing it says in a turn, exactly once.
     const novaLeadsRow = (index: number) =>
       index === 0 || rows[index - 1].kind === "user";
+    // A reloaded chat has a zero baseline, so the baseline alone cannot
+    // distinguish its current run from earlier turns in the ledger.
+    const currentTurnStartIndex = rows.findLastIndex(
+      row => row.kind === "user"
+    );
+    const isActiveToolRun = (row: TurnRenderItem, index: number) =>
+      row.kind === "toolRun" &&
+      agentIsWorking &&
+      (row.live ||
+        (index > currentTurnStartIndex &&
+          (!pendingUserContent || userCommitted) &&
+          persisted.some(
+            message =>
+              message.id > baselineMessageId &&
+              parsePersistedToolActivity(message.content)?.id ===
+                row.activities[0].id
+          )));
+    // Search the whole active turn, including groups before later text/tools.
+    // The pinned media must not depend on which tool currently owns the stage.
+    const activeBrowserActivities = rows.flatMap((row, index) =>
+      row.kind === "toolRun" && isActiveToolRun(row, index)
+        ? row.activities.filter(activity => activity.name === BROWSE_TOOL_NAME)
+        : []
+    );
+    const pinnedBrowser =
+      activeBrowserActivities.findLast(
+        activity => activity.browserRecordingId
+      ) ?? activeBrowserActivities.at(-1);
     const hasLiveRow = rows.some(row => row.kind !== "user" && row.live);
     const showTyping = agentIsWorking && !hasLiveRow;
     const typingLabel =
@@ -630,11 +674,8 @@ export default function Workspace() {
       !composerBusy;
     const approvalInstruction = approvalInstructionsByChat[chatId] ?? "";
     const submitApproval = async (message: string) => {
-      if (
-        !chatId ||
-        planApprovalState?.status !== "ready" ||
-        !message.trim()
-      ) return;
+      if (!chatId || planApprovalState?.status !== "ready" || !message.trim())
+        return;
       const sent = await sendMessage(
         chatId,
         message.trim(),
@@ -714,432 +755,472 @@ export default function Workspace() {
           </header>
 
           <div className="relative z-10 flex min-h-0 flex-1 flex-col">
-          <div
-            ref={viewportRef}
-            onScroll={handleViewportScroll}
-            onWheel={markViewportGesture}
-            onTouchMove={markViewportGesture}
-            onKeyDown={markViewportGesture}
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-7 sm:px-7 sm:py-10"
-          >
+            {pinnedBrowser && (
+              <aside
+                data-testid="pinned-browser-session"
+                aria-label="Active browser session"
+                className="max-h-[40vh] shrink-0 overflow-y-auto border-b border-foreground/[0.10] bg-background px-4 py-2 sm:px-7"
+              >
+                <div className="mx-auto w-full max-w-md">
+                  <PinnedBrowserSession
+                    key={`${chatId}:${pinnedBrowser.id}`}
+                    recordingId={pinnedBrowser.browserRecordingId}
+                  />
+                </div>
+              </aside>
+            )}
             <div
-              ref={contentRef}
-              className={`mx-auto grid w-full max-w-[1120px] min-w-0 gap-10 lg:grid-cols-[minmax(0,1fr)_200px] lg:gap-10${
-                rows.length > 0 ? " mt-auto" : ""
-              }`}
+              data-testid="chat-transcript-viewport"
+              ref={viewportRef}
+              onScroll={handleViewportScroll}
+              onWheel={markViewportGesture}
+              onTouchMove={markViewportGesture}
+              onKeyDown={markViewportGesture}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-7 sm:px-7 sm:py-10"
             >
-              <div className="min-w-0">
-                <div className="flex min-w-0 flex-col gap-6">
-                  {savedMessages.isLoading && rows.length === 0 ? (
-                    <div
-                      role="status"
-                      className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"
-                    >
-                      <Loader2 className="size-4 animate-spin" aria-hidden />
-                      <span>Opening the thread…</span>
-                    </div>
-                  ) : rows.length === 0 && !agentIsWorking ? (
-                    <div className="chat-blank-state relative isolate overflow-hidden border border-foreground/[0.12] bg-card/75 px-6 py-12 shadow-[0_24px_80px_rgba(36,40,34,0.08)] sm:px-12 sm:py-16 dark:border-white/[0.10] dark:bg-white/[0.045] dark:shadow-[0_24px_80px_rgba(0,0,0,0.22)]">
-                      <div className="pointer-events-none absolute -right-16 -top-16 size-48 rounded-full border border-primary/20" />
-                      <div className="relative max-w-2xl">
-                        <h1 className="max-w-2xl font-serif text-4xl font-medium leading-[0.98] tracking-[-0.045em] text-foreground sm:text-6xl">
-                          How can I help?
-                        </h1>
-                        <p className="mt-6 max-w-lg text-sm leading-7 text-muted-foreground sm:text-base">
-                          Ask about your files, hand off a task, or set
-                          something up. Nova works inside this workspace and can
-                          read, write, and run things for you.
-                        </p>
-                        <div className="mt-9 flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraft("Summarize what's in my workspace files")
-                            }
-                            className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
-                          >
-                            Summarize my files
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraft("Help me organize my files and folders")
-                            }
-                            className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
-                          >
-                            Organize my folders
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraft("What can you do in this workspace?")
-                            }
-                            className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
-                          >
-                            What can you do?
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDraft("/ultraplan ")}
-                            className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
-                          >
-                            Ultraplan a task
-                          </button>
+              <div
+                ref={contentRef}
+                className={`mx-auto grid w-full max-w-[1120px] min-w-0 gap-10 lg:grid-cols-[minmax(0,1fr)_200px] lg:gap-10${
+                  rows.length > 0 ? " mt-auto" : ""
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex min-w-0 flex-col gap-6">
+                    {savedMessages.isLoading && rows.length === 0 ? (
+                      <div
+                        role="status"
+                        className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"
+                      >
+                        <Loader2 className="size-4 animate-spin" aria-hidden />
+                        <span>Opening the thread…</span>
+                      </div>
+                    ) : rows.length === 0 && !agentIsWorking ? (
+                      <div className="chat-blank-state relative isolate overflow-hidden border border-foreground/[0.12] bg-card/75 px-6 py-12 shadow-[0_24px_80px_rgba(36,40,34,0.08)] sm:px-12 sm:py-16 dark:border-white/[0.10] dark:bg-white/[0.045] dark:shadow-[0_24px_80px_rgba(0,0,0,0.22)]">
+                        <div className="pointer-events-none absolute -right-16 -top-16 size-48 rounded-full border border-primary/20" />
+                        <div className="relative max-w-2xl">
+                          <h1 className="max-w-2xl font-serif text-4xl font-medium leading-[0.98] tracking-[-0.045em] text-foreground sm:text-6xl">
+                            How can I help?
+                          </h1>
+                          <p className="mt-6 max-w-lg text-sm leading-7 text-muted-foreground sm:text-base">
+                            Ask about your files, hand off a task, or set
+                            something up. Nova works inside this workspace and
+                            can read, write, and run things for you.
+                          </p>
+                          <div className="mt-9 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft(
+                                  "Summarize what's in my workspace files"
+                                )
+                              }
+                              className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
+                            >
+                              Summarize my files
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft(
+                                  "Help me organize my files and folders"
+                                )
+                              }
+                              className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
+                            >
+                              Organize my folders
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft("What can you do in this workspace?")
+                              }
+                              className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
+                            >
+                              What can you do?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDraft("/ultraplan ")}
+                              className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary dark:border-white/[0.12]"
+                            >
+                              Ultraplan a task
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ) : (
-                    rows.map((row, index) => {
-                      if (row.kind === "toolRun") {
-                        // The turn's start (its user row's timestamp) dates
-                        // a ledger-only run for its "Worked for …" label.
-                        let turnStartedAtMs: number | null = null;
-                        for (let back = index - 1; back >= 0; back -= 1) {
-                          if (rows[back].kind === "user") {
-                            turnStartedAtMs = toEpochMs(rows[back].createdAt);
-                            break;
+                    ) : (
+                      rows.map((row, index) => {
+                        if (row.kind === "toolRun") {
+                          // The turn's start (its user row's timestamp) dates
+                          // a ledger-only run for its "Worked for …" label.
+                          let turnStartedAtMs: number | null = null;
+                          for (let back = index - 1; back >= 0; back -= 1) {
+                            if (rows[back].kind === "user") {
+                              turnStartedAtMs = toEpochMs(rows[back].createdAt);
+                              break;
+                            }
                           }
+                          const durationSec = rowDurationSec(
+                            row,
+                            turnStartedAtMs,
+                            runStartedAt,
+                            runDurationSec,
+                            // Span of every tool group on screen: the frozen
+                            // duration applies only when this group contains
+                            // them all (it is the whole watched run).
+                            rows.reduce<{ first: number; last: number } | null>(
+                              (span, candidate) => {
+                                if (candidate.kind !== "toolRun") return span;
+                                const candidateSpan = toolRunSpan(candidate);
+                                if (!candidateSpan) return span;
+                                return span === null
+                                  ? candidateSpan
+                                  : {
+                                      first: Math.min(
+                                        span.first,
+                                        candidateSpan.first
+                                      ),
+                                      last: Math.max(
+                                        span.last,
+                                        candidateSpan.last
+                                      ),
+                                    };
+                              },
+                              null
+                            )
+                          );
+                          return (
+                            <div
+                              key={"tools-" + row.activities[0].id}
+                              className="chat-in flex w-full shrink-0"
+                            >
+                              <div className="ml-auto w-full min-w-0 max-w-[68ch]">
+                                {row.live && novaLeadsRow(index) && (
+                                  <p className="mb-1 ml-auto w-fit font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                                    Nova
+                                  </p>
+                                )}
+                                <ToolRunView
+                                  activities={row.activities}
+                                  live={row.live}
+                                  activeTurn={isActiveToolRun(row, index)}
+                                  showBrowser={!isActiveToolRun(row, index)}
+                                  durationSec={durationSec}
+                                />
+                              </div>
+                            </div>
+                          );
                         }
-                        const durationSec = rowDurationSec(
-                          row,
-                          turnStartedAtMs,
-                          runStartedAt,
-                          runDurationSec,
-                          // Span of every tool group on screen: the frozen
-                          // duration applies only when this group contains
-                          // them all (it is the whole watched run).
-                          rows.reduce<{ first: number; last: number } | null>(
-                            (span, candidate) => {
-                              if (candidate.kind !== "toolRun") return span;
-                              const candidateSpan = toolRunSpan(candidate);
-                              if (!candidateSpan) return span;
-                              return span === null
-                                ? candidateSpan
-                                : {
-                                    first: Math.min(span.first, candidateSpan.first),
-                                    last: Math.max(span.last, candidateSpan.last),
-                                  };
-                            },
-                            null
-                          )
-                        );
-                        return row.live ? (
-                          <div
-                            key={row.key}
-                            className="chat-in flex w-full shrink-0"
-                          >
-                            <div className="ml-auto w-full min-w-0 max-w-[68ch]">
-                              {novaLeadsRow(index) && (
-                                <p className="mb-1 ml-auto w-fit font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                                  Nova
-                                </p>
-                              )}
-                              <LiveActivityCard
-                                activities={row.activities}
-                                working={agentIsWorking}
-                                durationSec={durationSec}
-                              />
-                            </div>
-                          </div>
-                        ) : (
-                          <div
-                            key={row.key}
-                            className="chat-in flex w-full shrink-0"
-                          >
-                            <div className="ml-auto w-full min-w-0 max-w-[68ch]">
-                              <ToolRunGroup
-                                activities={row.activities}
-                                durationSec={durationSec}
-                              />
-                            </div>
-                          </div>
-                        );
-                      }
-                      if (row.kind === "user") {
-                        // The automatic-continuation turn the server
-                        // persists when a segment ran out of time: the
-                        // user never typed it, so it renders as a quiet
-                        // resume divider - not as their orange bubble
-                        // with copy/speak actions on system instructions.
-                        if (isContinuationPrompt(row.content))
+                        if (row.kind === "user") {
+                          // The automatic-continuation turn the server
+                          // persists when a segment ran out of time: the
+                          // user never typed it, so it renders as a quiet
+                          // resume divider - not as their orange bubble
+                          // with copy/speak actions on system instructions.
+                          if (isContinuationPrompt(row.content))
+                            return (
+                              <div
+                                key={row.key}
+                                data-testid="continuation-divider"
+                                role="status"
+                                className="chat-in flex w-full shrink-0 items-center gap-3 px-1"
+                              >
+                                <span className="h-px flex-1 bg-foreground/[0.10] dark:bg-white/[0.12]" />
+                                <span className="flex shrink-0 items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+                                  <History className="size-3.5 text-primary" />
+                                  Resuming automatically
+                                </span>
+                                <span className="h-px flex-1 bg-foreground/[0.10] dark:bg-white/[0.12]" />
+                              </div>
+                            );
                           return (
                             <div
                               key={row.key}
-                              data-testid="continuation-divider"
-                              role="status"
-                              className="chat-in flex w-full shrink-0 items-center gap-3 px-1"
+                              className="chat-in flex w-full shrink-0"
                             >
-                              <span className="h-px flex-1 bg-foreground/[0.10] dark:bg-white/[0.12]" />
-                              <span className="flex shrink-0 items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
-                                <History className="size-3.5 text-primary" />
-                                Resuming automatically
-                              </span>
-                              <span className="h-px flex-1 bg-foreground/[0.10] dark:bg-white/[0.12]" />
+                              <div className="mr-auto flex min-w-0 max-w-[68ch] flex-col gap-1">
+                                <div className="min-w-0 break-words text-[15px] leading-6 text-foreground">
+                                  {row.content}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <TurnTimestamp
+                                    createdAt={row.createdAt ?? null}
+                                  />
+                                  <div className="flex items-center gap-1.5">
+                                    <SpeakMessageButton text={row.content} />
+                                    <CopyMessageButton text={row.content} />
+                                  </div>
+                                </div>
+                              </div>
                             </div>
                           );
+                        }
+                        const isLast = rows.indexOf(row) === rows.length - 1;
+                        const streaming = row.live && agentIsWorking && isLast;
+                        const unavailable = isUnavailableReply(row.content);
                         return (
                           <div
                             key={row.key}
                             className="chat-in flex w-full shrink-0"
                           >
-                            <div className="mr-auto flex min-w-0 max-w-[68ch] flex-col gap-1">
-                              <div className="min-w-0 break-words text-[15px] leading-6 text-foreground">
-                                {row.content}
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <TurnTimestamp createdAt={row.createdAt ?? null} />
-                                <div className="flex items-center gap-1.5">
-                                  <SpeakMessageButton text={row.content} />
-                                  <CopyMessageButton text={row.content} />
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      }
-                      const isLast = rows.indexOf(row) === rows.length - 1;
-                      const streaming = row.live && agentIsWorking && isLast;
-                      const unavailable = isUnavailableReply(row.content);
-                      return (
-                        <div
-                          key={row.key}
-                          className="chat-in flex w-full shrink-0"
-                        >
-                          <div className="ml-auto min-w-0 max-w-[68ch]">
-                            <div className="mb-2 ml-auto flex w-fit items-center gap-2">
-                              {novaLeadsRow(index) && (
-                                <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                                  Nova
-                                </p>
-                              )}
-                              {streaming && (
-                                <span className="size-1 animate-pulse rounded-full bg-primary" />
-                              )}
-                            </div>
-                            {unavailable ? (
-                              <div
-                                data-testid="assistant-error"
-                                className="flex items-start gap-2 break-words border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700 shadow-sm sm:px-5 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-300"
-                              >
-                                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                                <div>
-                                  <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
-                                    Nova is offline
+                            <div className="ml-auto min-w-0 max-w-[68ch]">
+                              <div className="mb-2 ml-auto flex w-fit items-center gap-2">
+                                {novaLeadsRow(index) && (
+                                  <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                                    Nova
                                   </p>
-                                  <span>
-                                    Nova hit an unexpected error and could not
-                                    finish this reply. Everything so far is
-                                    saved - please try again shortly.
-                                  </span>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="text-[15.5px] leading-[1.72]">
-                                <div className="break-words text-foreground">
-                                  <MarkdownText text={row.content} />
-                                  {streaming && (
-                                    <span className="stream-caret" />
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                            {/* The web sources this reply gathered, folded
-                                into a collapsible so the answer still reads
-                                as an answer. */}
-                            <MessageCitations citations={row.citations} />
-                            {/* The sanitized error block never offers a copy:
-                                its raw detail stays out of the DOM. */}
-                            {!unavailable && (
-                              <div className="mt-1.5 ml-auto flex w-fit gap-1.5">
-                                <SpeakMessageButton
-                                  text={row.content}
-                                  disabled={streaming}
-                                />
-                                <CopyMessageButton text={row.content} />
-                                {!row.live && row.messageId > 0 && (
-                                  <RegenerateMessageButton
-                                    disabled={agentIsWorking || streaming}
-                                    pending={revertChat.isPending}
-                                    onConfirm={() =>
-                                      handleRegenerate(
-                                        row.messageId,
-                                        "assistant",
-                                        row.content
-                                      )
-                                    }
-                                  />
+                                )}
+                                {streaming && (
+                                  <span className="size-1 animate-pulse rounded-full bg-primary" />
                                 )}
                               </div>
-                            )}
-                            {approvalReady && index === lastReplyIndex && (
-                              <div data-testid="plan-approval-controls" className="mt-4 flex max-w-[68ch] flex-col gap-3 rounded-xl border border-primary/25 bg-primary/[0.04] p-4">
-                                <p className="text-sm font-medium text-foreground">Plan ready for your approval</p>
-                                <button
-                                  type="button"
-                                  disabled={!accessActive}
-                                  onClick={() => void submitApproval("I approve the plan. Please implement it now.")}
-                                  className="inline-flex w-fit items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+                              {unavailable ? (
+                                <div
+                                  data-testid="assistant-error"
+                                  className="flex items-start gap-2 break-words border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700 shadow-sm sm:px-5 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-300"
                                 >
-                                  <Check className="size-4" /> Approve plan
-                                </button>
-                                <form
-                                  onSubmit={event => {
-                                    event.preventDefault();
-                                    const instruction = approvalInstruction.trim();
-                                    if (instruction)
-                                      void submitApproval(`I approve the plan. Please implement it with these additional instructions: ${instruction}`);
-                                  }}
-                                  className="flex flex-col gap-2 sm:flex-row"
-                                >
-                                  <Textarea
-                                    value={approvalInstruction}
-                                    onChange={event =>
-                                      setApprovalInstructionsByChat(previous => ({
-                                        ...previous,
-                                        [chatId]: event.target.value,
-                                      }))
-                                    }
-                                    placeholder="Add instructions before approving…"
-                                    aria-label="Additional plan instructions"
-                                    className="min-h-16 flex-1"
+                                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                                  <div>
+                                    <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                                      Nova is offline
+                                    </p>
+                                    <span>
+                                      Nova hit an unexpected error and could not
+                                      finish this reply. Everything so far is
+                                      saved - please try again shortly.
+                                    </span>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="text-[15.5px] leading-[1.72]">
+                                  <div className="break-words text-foreground">
+                                    <MarkdownText text={row.content} />
+                                    {streaming && (
+                                      <span className="stream-caret" />
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                              {/* The web sources this reply gathered, folded
+                                into a collapsible so the answer still reads
+                                as an answer. */}
+                              <MessageCitations citations={row.citations} />
+                              {/* The sanitized error block never offers a copy:
+                                its raw detail stays out of the DOM. */}
+                              {!unavailable && (
+                                <div className="mt-1.5 ml-auto flex w-fit gap-1.5">
+                                  <SpeakMessageButton
+                                    text={row.content}
+                                    disabled={streaming}
                                   />
-                                  <Button type="submit" disabled={!accessActive || !approvalInstruction.trim()} className="self-end sm:self-stretch">
-                                    Submit & approve
-                                  </Button>
-                                </form>
-                              </div>
-                            )}
-                            {/* Tappable next actions the newest reply offered:
+                                  <CopyMessageButton text={row.content} />
+                                  {!row.live && row.messageId > 0 && (
+                                    <RegenerateMessageButton
+                                      disabled={agentIsWorking || streaming}
+                                      pending={revertChat.isPending}
+                                      onConfirm={() =>
+                                        handleRegenerate(
+                                          row.messageId,
+                                          "assistant",
+                                          row.content
+                                        )
+                                      }
+                                    />
+                                  )}
+                                </div>
+                              )}
+                              {approvalReady && index === lastReplyIndex && (
+                                <div
+                                  data-testid="plan-approval-controls"
+                                  className="mt-4 flex max-w-[68ch] flex-col gap-3 rounded-xl border border-primary/25 bg-primary/[0.04] p-4"
+                                >
+                                  <p className="text-sm font-medium text-foreground">
+                                    Plan ready for your approval
+                                  </p>
+                                  <button
+                                    type="button"
+                                    disabled={!accessActive}
+                                    onClick={() =>
+                                      void submitApproval(
+                                        "I approve the plan. Please implement it now."
+                                      )
+                                    }
+                                    className="inline-flex w-fit items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+                                  >
+                                    <Check className="size-4" /> Approve plan
+                                  </button>
+                                  <form
+                                    onSubmit={event => {
+                                      event.preventDefault();
+                                      const instruction =
+                                        approvalInstruction.trim();
+                                      if (instruction)
+                                        void submitApproval(
+                                          `I approve the plan. Please implement it with these additional instructions: ${instruction}`
+                                        );
+                                    }}
+                                    className="flex flex-col gap-2 sm:flex-row"
+                                  >
+                                    <Textarea
+                                      value={approvalInstruction}
+                                      onChange={event =>
+                                        setApprovalInstructionsByChat(
+                                          previous => ({
+                                            ...previous,
+                                            [chatId]: event.target.value,
+                                          })
+                                        )
+                                      }
+                                      placeholder="Add instructions before approving…"
+                                      aria-label="Additional plan instructions"
+                                      className="min-h-16 flex-1"
+                                    />
+                                    <Button
+                                      type="submit"
+                                      disabled={
+                                        !accessActive ||
+                                        !approvalInstruction.trim()
+                                      }
+                                      className="self-end sm:self-stretch"
+                                    >
+                                      Submit & approve
+                                    </Button>
+                                  </form>
+                                </div>
+                              )}
+                              {/* Tappable next actions the newest reply offered:
                                 one tap sends the suggestion as the user's
                                 next message. Only the newest reply carries
                                 them, and a settled one at that. */}
-                            {index === lastReplyIndex &&
-                              !row.live &&
-                              followUpSuggestions.length > 0 && (
-                                <div
-                                  data-testid="follow-up-suggestions"
-                                  className="mt-3 flex flex-wrap gap-2"
-                                >
-                                  {followUpSuggestions.map(suggestion => (
-                                    <button
-                                      key={suggestion}
-                                      type="button"
-                                      disabled={!accessActive}
-                                      onClick={() =>
-                                        void sendMessage(chatId, suggestion)
-                                      }
-                                      className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-start text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary disabled:opacity-50 disabled:hover:border-foreground/[0.13] disabled:hover:text-foreground dark:border-white/[0.15]"
-                                    >
-                                      {suggestion}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
+                              {index === lastReplyIndex &&
+                                !row.live &&
+                                followUpSuggestions.length > 0 && (
+                                  <div
+                                    data-testid="follow-up-suggestions"
+                                    className="mt-3 flex flex-wrap gap-2"
+                                  >
+                                    {followUpSuggestions.map(suggestion => (
+                                      <button
+                                        key={suggestion}
+                                        type="button"
+                                        disabled={!accessActive}
+                                        onClick={() =>
+                                          void sendMessage(chatId, suggestion)
+                                        }
+                                        className="rounded-full border border-foreground/[0.13] bg-card px-4 py-2 text-start text-[13px] font-medium text-foreground transition hover:border-primary hover:text-primary disabled:opacity-50 disabled:hover:border-foreground/[0.13] disabled:hover:text-foreground dark:border-white/[0.15]"
+                                      >
+                                        {suggestion}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })
-                  )}
-                  {showTyping && (
-                    <div className="chat-in flex w-full shrink-0">
-                      <div className="ml-auto flex min-w-0 max-w-[68ch] items-center gap-2.5 px-1">
-                        <WorkingAnimation size={24} />
-                        {typingLabel && (
-                          <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                            Nova
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  {streamError && !agentIsWorking && (
-                    <div
-                      data-testid="stream-error"
-                      role="alert"
-                      className="chat-in flex w-full shrink-0"
-                    >
-                      <div className="ml-auto min-w-0 max-w-[68ch]">
-                        <div className="mb-2 ml-auto flex w-fit items-center gap-2">
-                          <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                            Nova
-                          </p>
-                        </div>
-                        <div className="flex items-start gap-2 break-words border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700 shadow-sm sm:px-5 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-300">
-                          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                          <div>
-                            <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
-                              {streamError.kind === "reload"
-                                ? "Reply is still loading"
-                                : "Could not send"}
+                        );
+                      })
+                    )}
+                    {showTyping && (
+                      <div className="chat-in flex w-full shrink-0">
+                        <div className="ml-auto flex min-w-0 max-w-[68ch] items-center gap-2.5 px-1">
+                          <WorkingAnimation size={24} />
+                          {typingLabel && (
+                            <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                              Nova
                             </p>
-                            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5">
-                              {streamError.message}
-                            </pre>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {streamError && !agentIsWorking && (
+                      <div
+                        data-testid="stream-error"
+                        role="alert"
+                        className="chat-in flex w-full shrink-0"
+                      >
+                        <div className="ml-auto min-w-0 max-w-[68ch]">
+                          <div className="mb-2 ml-auto flex w-fit items-center gap-2">
+                            <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                              Nova
+                            </p>
+                          </div>
+                          <div className="flex items-start gap-2 break-words border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700 shadow-sm sm:px-5 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-300">
+                            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                            <div>
+                              <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                                {streamError.kind === "reload"
+                                  ? "Reply is still loading"
+                                  : "Could not send"}
+                              </p>
+                              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5">
+                                {streamError.message}
+                              </pre>
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <aside className="hidden lg:block">
-                <div className="sticky top-5 border-s border-foreground/[0.12] ps-5 dark:border-white/[0.14]">
-                  <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                    In this thread
-                  </p>
-                  <div className="mt-1 divide-y divide-foreground/[0.08] text-xs dark:divide-white/[0.08]">
-                    <div className="flex items-center justify-between py-3">
-                      <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                        Messages
-                      </span>
-                      <span className="text-[13px] font-semibold text-foreground">
-                        {visibleMessages.length}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between py-3">
-                      <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                        Tool runs
-                      </span>
-                      <span className="text-[13px] font-semibold text-foreground">
-                        {persistedToolRuns + liveActivities.length}
-                      </span>
-                    </div>
+                    )}
                   </div>
                 </div>
-              </aside>
+
+                <aside className="hidden lg:block">
+                  <div className="sticky top-5 border-s border-foreground/[0.12] ps-5 dark:border-white/[0.14]">
+                    <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                      In this thread
+                    </p>
+                    <div className="mt-1 divide-y divide-foreground/[0.08] text-xs dark:divide-white/[0.08]">
+                      <div className="flex items-center justify-between py-3">
+                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                          Messages
+                        </span>
+                        <span className="text-[13px] font-semibold text-foreground">
+                          {visibleMessages.length}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between py-3">
+                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                          Tool runs
+                        </span>
+                        <span className="text-[13px] font-semibold text-foreground">
+                          {persistedToolRuns + liveActivities.length}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </aside>
+              </div>
             </div>
-          </div>
-          {showScrollToBottom && (
-            <button
-              type="button"
-              data-testid="scroll-to-bottom"
-              aria-label="Scroll to bottom"
-              title="Scroll to bottom"
-              onClick={scrollToBottom}
-              className="absolute bottom-4 end-4 z-20 grid size-10 place-items-center rounded-full border border-foreground/15 bg-card/95 text-foreground shadow-lg backdrop-blur transition hover:border-primary/50 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <ArrowDown className="size-4" aria-hidden="true" />
-            </button>
-          )}
-          {debugMode && (
-            <div
-              data-testid="scroll-debug"
-              className="absolute bottom-16 start-4 z-30 max-w-[min(92vw,540px)] rounded-lg border border-foreground/20 bg-background/95 p-2 font-mono text-[9px] leading-4 text-foreground shadow-xl"
-            >
-              <p className="mb-1 font-bold">SCROLL DEBUG — remove ?scrollDebug=1 to hide</p>
-              {debugEntries.length === 0 ? (
-                <p>waiting for scroll activity…</p>
-              ) : (
-                debugEntries.map((entry, index) => (
-                  <p key={index}>
-                    <span className="opacity-60">{entry.time}</span>{" "}
-                    {entry.kind} {entry.detail}
-                  </p>
-                ))
-              )}
-            </div>
-          )}
+            {showScrollToBottom && (
+              <button
+                type="button"
+                data-testid="scroll-to-bottom"
+                aria-label="Scroll to bottom"
+                title="Scroll to bottom"
+                onClick={scrollToBottom}
+                className="absolute bottom-4 end-4 z-20 grid size-10 place-items-center rounded-full border border-foreground/15 bg-card/95 text-foreground shadow-lg backdrop-blur transition hover:border-primary/50 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ArrowDown className="size-4" aria-hidden="true" />
+              </button>
+            )}
+            {debugMode && (
+              <div
+                data-testid="scroll-debug"
+                className="absolute bottom-16 start-4 z-30 max-w-[min(92vw,540px)] rounded-lg border border-foreground/20 bg-background/95 p-2 font-mono text-[9px] leading-4 text-foreground shadow-xl"
+              >
+                <p className="mb-1 font-bold">
+                  SCROLL DEBUG — remove ?scrollDebug=1 to hide
+                </p>
+                {debugEntries.length === 0 ? (
+                  <p>waiting for scroll activity…</p>
+                ) : (
+                  debugEntries.map((entry, index) => (
+                    <p key={index}>
+                      <span className="opacity-60">{entry.time}</span>{" "}
+                      {entry.kind} {entry.detail}
+                    </p>
+                  ))
+                )}
+              </div>
+            )}
           </div>
 
           {!accessActive && (
@@ -1285,8 +1366,14 @@ export default function Workspace() {
                       {composerBusy ? (
                         <button
                           type="submit"
-                          aria-label={canStopRun ? "Stop Nova" : "Nova is starting"}
-                          title={canStopRun ? undefined : "Stop is available once Nova starts working"}
+                          aria-label={
+                            canStopRun ? "Stop Nova" : "Nova is starting"
+                          }
+                          title={
+                            canStopRun
+                              ? undefined
+                              : "Stop is available once Nova starts working"
+                          }
                           disabled={!canStopRun}
                           className="grid size-9 shrink-0 place-items-center rounded-full bg-red-600 text-white transition hover:-translate-y-0.5 hover:bg-red-500"
                         >
@@ -1349,8 +1436,12 @@ export default function Workspace() {
     // Re-clamp against the catalogue in use, so a level the newly selected
     // model does not offer (e.g. medium on Nova Plus) falls
     // back to auto instead of travelling into the new chat.
-    const offered = effortOptionsForModel(chatModels.find(model => model.id === modelId));
-    setSelectedEffortId(previous => (offered.includes(previous) ? previous : "auto"));
+    const offered = effortOptionsForModel(
+      chatModels.find(model => model.id === modelId)
+    );
+    setSelectedEffortId(previous =>
+      offered.includes(previous) ? previous : "auto"
+    );
   };
   const taskText = draft.trim();
   const canStartSession =

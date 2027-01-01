@@ -21,6 +21,8 @@
  * xdotool for input), driven through Nova's existing E2B client so the project
  * keeps one E2B client and one pinned `e2b` version.
  */
+import { randomUUID } from "node:crypto";
+import { isBrowserRecordingId, MAX_RECORDING_CHUNK_BYTES } from "@shared/browserRecording";
 import {
   DESKTOP_DISPLAY,
   desktopSandboxConfig,
@@ -73,6 +75,24 @@ export type DesktopBrowseOutcome = {
   /** The capture taken after the action, for the workspace and the model. */
   screenshot?: DesktopCapture;
 };
+
+export type DesktopStreamFrame =
+  | { ok: true; dataUri: string }
+  | { ok: false; reason: "unreachable" | "not-ready" | "capture-failed" };
+
+const DESKTOP_STREAM_CACHE_MS = 800;
+const desktopStreamCache = new Map<
+  string,
+  { capturedAt: number; frame: DesktopStreamFrame }
+>();
+
+const desktopStreamInFlight = new Map<string, Promise<DesktopStreamFrame>>();
+
+/** Clears process-local captures so isolated tests start with a fresh screen. */
+export function resetDesktopStreamCache() {
+  desktopStreamCache.clear();
+  desktopStreamInFlight.clear();
+}
 
 export type DesktopAction =
   | { kind: "capture"; name?: string; summary: string }
@@ -351,6 +371,246 @@ async function runCommand(
 
 type MaybeCommandHandle = { disconnect?: () => Promise<void> };
 
+function recordingPaths(id: string) {
+  if (!isBrowserRecordingId(id)) throw new Error("Invalid recording ID");
+  const base = `/tmp/nova-recording-${id}`;
+  return {
+    partial: `${base}.partial.mp4`,
+    completed: `${base}.mp4`,
+    pid: `${base}.pid`,
+    closed: `${base}.closed`,
+    pending: `${base}.pending`,
+  };
+}
+
+export type DesktopRecording = { id: string; sandbox: E2BSandboxLike };
+
+function recordingProcessProbe(id: string) {
+  const paths = recordingPaths(id);
+  return `pid=$(cat ${paths.pid}) && case "$pid" in ''|*[!0-9]*) exit 1;; esac; test "$pid" -gt 1 && kill -0 "$pid" && tr '\\0' ' ' < /proc/"$pid"/cmdline | grep -F -- '${paths.partial}' >/dev/null`;
+}
+
+/** Bound SDK transport waits as well as remote command execution. */
+async function recordingDeadline<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Recording operation timed out")), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function recordingCommand(sandbox: E2BSandboxLike, command: string, timeoutMs = 500) {
+  return recordingDeadline(runCommand(sandbox, command, timeoutMs), timeoutMs);
+}
+
+/** Optional capture: the detached supervisor publishes only a finalized MP4. */
+export async function startDesktopRecording(sandbox: E2BSandboxLike): Promise<DesktopRecording | undefined> {
+  const id = randomUUID();
+  const paths = recordingPaths(id);
+  try {
+    return await recordingDeadline((async () => {
+      if ((await recordingCommand(sandbox, "command -v ffmpeg >/dev/null 2>&1")).exitCode !== 0)
+        return;
+      await recordingDeadline(runDetached(sandbox, [
+        // Respect cleanup even when the launch RPC arrives after its timeout.
+        `test ! -e ${paths.closed} || exit 0`,
+        `touch ${paths.pending}`,
+        `trap 'rm -f ${paths.pending}' EXIT`,
+        `ffmpeg -nostdin -y -f x11grab -video_size ${SCREEN_WIDTH}x${SCREEN_HEIGHT} -framerate 10 -i ${DESKTOP_DISPLAY} -an -c:v libx264 -preset ultrafast -pix_fmt yuv420p -movflags +faststart ${paths.partial} >/dev/null 2>&1 &`,
+        `pid=$!; echo "$pid" > ${paths.pid}`,
+        `if test -e ${paths.closed}; then kill -INT "$pid"; fi`,
+        'wait "$pid"; status=$?',
+        `touch ${paths.pending}`,
+        'if [ "$status" = 0 ] || [ "$status" = 255 ]; then',
+        `  timeout 15s ffmpeg -v error -xerror -i ${paths.partial} -map 0:v:0 -c copy -f null - >/dev/null 2>&1 && mv ${paths.partial} ${paths.completed}`,
+        "fi",
+      ].join("\n")), 1000);
+      await sleep(POLL_INTERVAL_MS);
+      if ((await recordingCommand(sandbox, recordingProcessProbe(id))).exitCode === 0)
+        return { id, sandbox };
+      throw new Error("Recording process did not start");
+    })(), 2000);
+  } catch {
+    // Launch may have succeeded before the transport failed.
+  }
+  await stopDesktopRecording({ id, sandbox });
+}
+
+/** Signal this capture, then reserve time for a final kill within two seconds. */
+export async function stopDesktopRecording(recording: DesktopRecording): Promise<void> {
+  try {
+    const paths = recordingPaths(recording.id);
+    const deadline = Date.now() + 1500;
+    try {
+      await recordingCommand(recording.sandbox,
+        `touch ${paths.closed}; if ${recordingProcessProbe(recording.id)}; then kill -INT "$pid"; fi`);
+      while (Date.now() < deadline) {
+        const remaining = deadline - Date.now();
+        if ((await recordingCommand(recording.sandbox, `test -s ${paths.completed}`, Math.min(500, remaining))).exitCode === 0)
+          return;
+        await sleep(Math.min(POLL_INTERVAL_MS, Math.max(0, deadline - Date.now())));
+      }
+    } finally {
+      await recordingCommand(recording.sandbox,
+        `if ${recordingProcessProbe(recording.id)}; then kill -KILL "$pid"; fi`);
+    }
+  } catch {
+    // Cleanup must not replace the run's result/error.
+  }
+}
+
+/** Keep each media response well below the serverless response body limit. */
+export { MAX_RECORDING_CHUNK_BYTES } from "@shared/browserRecording";
+
+type RecordingInput = { client: E2BClientLike; sandboxId: string; id: string };
+
+// Optional media must not hold an HTTP poll open on a stalled SDK transport.
+// Allow 1s to connect, 500ms for metadata, 5s for a full ffmpeg scan and 2s
+// to transfer at most 1 MiB. Including the publication retry and pending probe,
+// readiness takes at most 14.5s; opening media takes 6.5s before range reads.
+const RECORDING_CONNECT_TIMEOUT_MS = 1000;
+const RECORDING_INSPECT_TIMEOUT_MS = 500;
+const RECORDING_VALIDATION_TIMEOUT_MS = 5000;
+const RECORDING_RANGE_TIMEOUT_MS = 2000;
+
+function connectRecordingSandbox(input: RecordingInput) {
+  return recordingDeadline(input.client.connect(input.sandboxId, {
+    timeoutMs: desktopSandboxTimeoutMs(),
+    requestTimeoutMs: RECORDING_CONNECT_TIMEOUT_MS,
+  }), RECORDING_CONNECT_TIMEOUT_MS);
+}
+
+// Completed files are immutable. Revalidate after any stat change; bound this
+// process-local cache so seeking does not rescan a full session for every MiB.
+const validatedRecordings = new Map<string, string>();
+export function resetDesktopRecordingValidationCache() {
+  validatedRecordings.clear();
+}
+
+/**
+ * Only the supervisor's validated, atomically published .mp4 is addressable.
+ * Inspect its header and size without downloading the recording. Reject
+ * symlinks and special files, including when reopening for a byte range.
+ */
+export async function openDesktopRecording(input: RecordingInput): Promise<
+  | {
+      size: number;
+      read: (start: number, end: number) => Promise<Buffer>;
+    }
+  | undefined
+> {
+  if (!isBrowserRecordingId(input.id)) return;
+  try {
+    const paths = recordingPaths(input.id);
+    const sandbox = await connectRecordingSandbox(input);
+    const open = [
+      "import os, stat, base64",
+      'fd = os.open("' +
+        paths.completed +
+        '", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)',
+      "with os.fdopen(fd, 'rb') as f:",
+      "    st = os.fstat(f.fileno())",
+      "    assert stat.S_ISREG(st.st_mode) and st.st_size >= 12",
+      "    assert f.read(12)[4:8] == b'ftyp'",
+      "    stamp = ':'.join(str(v) for v in (st.st_size, st.st_ino, st.st_mtime_ns, st.st_ctime_ns))",
+    ];
+    const command = (lines: string[]) =>
+      "python3 - <<'PY'\n" + lines.join("\n") + "\nPY";
+    const inspect = await recordingCommand(
+      sandbox,
+      command([...open, "    print(stamp)"]),
+      RECORDING_INSPECT_TIMEOUT_MS
+    );
+    const stamp = inspect.stdout.trim();
+    if (inspect.exitCode !== 0 || !/^[0-9]+:[0-9]+:[0-9]+:[0-9]+$/.test(stamp))
+      return;
+    const size = Number(stamp.split(":")[0]);
+    if (!Number.isSafeInteger(size) || size < 12) return;
+    const cacheKey = input.sandboxId + "/" + input.id;
+    if (validatedRecordings.get(cacheKey) !== stamp) {
+      const validation = await recordingCommand(
+        sandbox,
+        "ffmpeg -v error -xerror -i " +
+          paths.completed +
+          " -map 0:v:0 -c copy -f null - >/dev/null 2>&1",
+        RECORDING_VALIDATION_TIMEOUT_MS
+      );
+      if (validation.exitCode !== 0) return;
+      if (validatedRecordings.size >= 128)
+        validatedRecordings.delete(validatedRecordings.keys().next().value!);
+      validatedRecordings.set(cacheKey, stamp);
+    }
+    return {
+      size,
+      read: async (start, end) => {
+        if (
+          !Number.isSafeInteger(start) ||
+          !Number.isSafeInteger(end) ||
+          start < 0 ||
+          end < start ||
+          end >= size ||
+          end - start + 1 > MAX_RECORDING_CHUNK_BYTES
+        )
+          throw new Error("Invalid recording byte range");
+        const length = end - start + 1;
+        const result = await recordingCommand(
+          sandbox,
+          command([
+            ...open,
+            "    assert stamp == '" + stamp + "'",
+            "    f.seek(" + start + ")",
+            "    data = f.read(" + length + ")",
+            "    assert len(data) == " + length,
+            "    print(base64.b64encode(data).decode('ascii'))",
+          ]),
+          RECORDING_RANGE_TIMEOUT_MS
+        );
+        // Base64 is only the bounded sandbox transport, never an API result.
+        const encoded = result.stdout.trim();
+        if (
+          result.exitCode !== 0 ||
+          encoded.length !== 4 * Math.ceil(length / 3) ||
+          !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)
+        )
+          throw new Error("Could not read recording byte range");
+        const bytes = Buffer.from(encoded, "base64");
+        if (bytes.length !== length)
+          throw new Error("Incomplete recording byte range");
+        return bytes;
+      },
+    };
+  } catch {
+    return;
+  }
+}
+
+export async function readDesktopRecording(
+  input: RecordingInput
+): Promise<{ status: "ready" | "pending" | "unavailable" }> {
+  if (!isBrowserRecordingId(input.id)) return { status: "unavailable" };
+  if (await openDesktopRecording(input)) return { status: "ready" };
+  try {
+    const sandbox = await connectRecordingSandbox(input);
+    const paths = recordingPaths(input.id);
+    // The fresh marker covers bounded validation/rename after capture exits.
+    // A crashed supervisor's stale marker must not keep old groups polling.
+    const probe = await recordingCommand(sandbox,
+      `if ${recordingProcessProbe(input.id)}; then exit 0; fi; test -f ${paths.pending} && test "$(($(date +%s) - $(stat -c %Y ${paths.pending})))" -lt 30`);
+    if (probe.exitCode === 0) return { status: "pending" };
+    // Publication can race the first open and the pending probe.
+    if (await openDesktopRecording(input)) return { status: "ready" };
+  } catch {
+    // Missing sandbox or optional capture is unavailable.
+  }
+  return { status: "unavailable" };
+}
+
 /**
  * Starts a long-lived process (the X server, the window manager, Chrome) and
  * returns immediately. The background command keeps running after the SDK
@@ -544,6 +804,67 @@ async function captureScreen(sandbox: E2BSandboxLike): Promise<string> {
   }
 }
 
+/**
+ * Looks at an existing desktop without starting a sandbox or its session.
+ * Nearby polls share a recent capture; a missing desktop or a capture hiccup
+ * comes back as a quiet failure so the live view can try again next time.
+ */
+export async function peekDesktopScreen(input: {
+  client: E2BClientLike;
+  sandboxId: string;
+}): Promise<DesktopStreamFrame> {
+  // A frame younger than the cache window answers a poll before any
+  // connection is made, so several open tabs and a fast interval cost one
+  // capture, not one sandbox connection each.
+  const cached = desktopStreamCache.get(input.sandboxId);
+  if (cached && Date.now() - cached.capturedAt < DESKTOP_STREAM_CACHE_MS)
+    return cached.frame;
+
+  const inFlight = desktopStreamInFlight.get(input.sandboxId);
+  if (inFlight) return inFlight;
+
+  const pending = (async (): Promise<DesktopStreamFrame> => {
+    let sandbox: E2BSandboxLike;
+    try {
+      sandbox = await input.client.connect(input.sandboxId, {
+        timeoutMs: desktopSandboxTimeoutMs(),
+      });
+    } catch {
+      return { ok: false, reason: "unreachable" };
+    }
+    if (!(await isDesktopReady(sandbox)))
+      return { ok: false, reason: "not-ready" };
+
+    try {
+      return { ok: true, dataUri: await captureScreen(sandbox) };
+    } catch {
+      return { ok: false, reason: "capture-failed" };
+    }
+  })();
+  desktopStreamInFlight.set(input.sandboxId, pending);
+
+  try {
+    const frame = await pending;
+    // A reset invalidates older work, including captures still settling.
+    if (frame.ok && desktopStreamInFlight.get(input.sandboxId) === pending) {
+      desktopStreamCache.delete(input.sandboxId);
+      desktopStreamCache.set(input.sandboxId, {
+        capturedAt: Date.now(),
+        frame,
+      });
+      while (desktopStreamCache.size > 8) {
+        const oldest = desktopStreamCache.keys().next().value;
+        if (oldest === undefined) break;
+        desktopStreamCache.delete(oldest);
+      }
+    }
+    return frame;
+  } finally {
+    if (desktopStreamInFlight.get(input.sandboxId) === pending)
+      desktopStreamInFlight.delete(input.sandboxId);
+  }
+}
+
 /** The capture an action returns, or the note explaining its absence. */
 async function captureDesktop(
   sandbox: E2BSandboxLike,
@@ -723,6 +1044,8 @@ export async function runDesktopBrowseCommand(input: {
   sandboxId?: string | null;
   /** Records a freshly provisioned desktop sandbox id for later calls. */
   onSandboxCreated?: (sandboxId: string) => Promise<void> | void;
+  /** Display is ready; navigation and desktop input have not started. */
+  onDesktopReady?: (sandbox: E2BSandboxLike) => Promise<void>;
 }): Promise<DesktopBrowseOutcome> {
   const action = parseDesktopCommand(input.command);
   if ("error" in action) return { ok: false, result: action.error };
@@ -733,6 +1056,7 @@ export async function runDesktopBrowseCommand(input: {
     if (action.kind === "close") return closeBrowserSession(input);
     const session = await openDesktopSession(input);
     const sandbox = session.sandbox;
+    await input.onDesktopReady?.(sandbox).catch(() => undefined);
     // Chrome first: the Chrome app on screen is what makes the capture a
     // browser screenshot rather than a picture of an empty desktop. Its
     // failure only fails an explicit `open` - the other commands still

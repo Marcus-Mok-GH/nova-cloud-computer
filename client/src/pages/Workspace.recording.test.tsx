@@ -3,6 +3,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Workspace from "./Workspace";
+import type { ToolActivity } from "@/lib/chatMessages";
 
 const fixture = vi.hoisted(() => ({
   messages: [] as Array<{
@@ -13,6 +14,7 @@ const fixture = vi.hoisted(() => ({
   liveEvents: [] as Array<Record<string, unknown>>,
   working: true,
   recording: vi.fn(),
+  frame: vi.fn(),
   refetchRecording: vi.fn(),
   scrolledUp: { current: false },
   emptyQuery: () => ({
@@ -38,7 +40,7 @@ vi.mock("@/lib/trpc", () => ({
   trpc: {
     browser: {
       recording: { useQuery: fixture.recording },
-      frame: { useQuery: () => ({ data: { ready: false } }) },
+      frame: { useQuery: fixture.frame },
     },
     workspace: { computer: { useQuery: fixture.emptyQuery } },
     chats: {
@@ -124,14 +126,14 @@ vi.mock("@/hooks/useThreadScroll", () => ({
   }),
 }));
 const recordingId = "12345678-1234-4234-8234-123456789abc";
-const browse = {
+const browse: ToolActivity = {
   id: "browse-1",
   name: "browse",
   state: "completed",
   args: {},
   browserRecordingId: recordingId,
 };
-const toolMessage = (id: number, activity = browse) => ({
+const toolMessage = (id: number, activity: ToolActivity = browse) => ({
   id,
   role: "assistant" as const,
   content: "__nova_tool_activity__:" + JSON.stringify(activity),
@@ -143,6 +145,8 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/app?chatId=1");
   fixture.recording.mockReset();
   fixture.refetchRecording.mockReset();
+  fixture.frame.mockReset();
+  fixture.frame.mockReturnValue({ data: { ready: false } });
   fixture.recording.mockReturnValue({
     data: { status: "pending" },
     refetch: fixture.refetchRecording,
@@ -160,7 +164,7 @@ afterEach(() => {
 const render = () => act(() => root.render(<Workspace />));
 
 it.each(["pending", "ready"])(
-  "preserves the same %s recording panel and media from live row to ledger row, then refreshes on settling",
+  "preserves the same pinned %s media from live row to ledger row and leaves playback in history on settling",
   status => {
     fixture.recording.mockReturnValue({
       data: { status },
@@ -193,13 +197,123 @@ it.each(["pending", "ready"])(
     expect(fixture.refetchRecording).not.toHaveBeenCalled();
     fixture.working = false;
     fixture.liveEvents = [];
+    fixture.recording.mockReturnValue({
+      data: { status: "ready" },
+      refetch: fixture.refetchRecording,
+    });
     render();
     expect(
-      container.querySelector('[data-testid="browser-session-panel"]')
-    ).toBe(panel);
-    expect(fixture.refetchRecording).toHaveBeenCalledOnce();
+      container.querySelector('[data-testid="pinned-browser-session"]')
+    ).toBeNull();
+    const viewport = container.querySelector(
+      '[data-testid="chat-transcript-viewport"]'
+    )!;
+    expect(viewport.querySelector("video")?.getAttribute("src")).toBe(
+      "/api/browser/recording/" + recordingId
+    );
+    expect(container.querySelectorAll("video")).toHaveLength(1);
   }
 );
+
+it.each(["pending", "ready", "without recording ID"])(
+  "keeps the %s browser pinned when later non-browser tools become current across tool groups",
+  status => {
+    fixture.recording.mockReturnValue({
+      data: { status },
+      refetch: fixture.refetchRecording,
+    });
+    const browser = {
+      ...browse,
+      browserRecordingId:
+        status === "without recording ID" ? undefined : recordingId,
+    };
+    fixture.liveEvents = [{ kind: "tool", activity: browser }];
+    render();
+    const pinned = container.querySelector(
+      '[data-testid="pinned-browser-session"]'
+    )!;
+    const viewport = container.querySelector(
+      '[data-testid="chat-transcript-viewport"]'
+    )!;
+    const mediaSelector =
+      status === "ready" ? "video" : '[data-testid="browser-livestream"]';
+    const media = pinned?.querySelector(mediaSelector);
+    expect(pinned).not.toBeNull();
+    expect(media).not.toBeNull();
+    // A sibling of the scrolling transcript cannot scroll away with its rows.
+    expect(pinned.parentElement).toBe(viewport.parentElement);
+    expect(viewport.contains(pinned)).toBe(false);
+
+    const read = {
+      id: "read-1",
+      name: "read_file",
+      state: "running",
+      args: {},
+    };
+    fixture.liveEvents.push({ kind: "tool", activity: read });
+    render();
+    expect(
+      container.querySelector('[data-testid="single-tool-current"]')
+        ?.textContent
+    ).toContain("Read File");
+    expect(pinned.querySelector(mediaSelector)).toBe(media);
+
+    // Persist the first group and split it from a new live group with text.
+    fixture.messages.push(
+      toolMessage(2, browser),
+      toolMessage(3, { ...read, state: "completed" }),
+      { id: 4, role: "assistant", content: "Continuing with the next step." }
+    );
+    fixture.liveEvents = [
+      {
+        kind: "tool",
+        activity: {
+          id: "bash-1",
+          name: "run_bash",
+          state: "running",
+          args: {},
+        },
+      },
+    ];
+    render();
+    expect(
+      container.querySelector('[data-testid="single-tool-current"]')
+        ?.textContent
+    ).toContain("Run Command");
+    expect(
+      container.querySelector('[data-testid="pinned-browser-session"]')
+    ).toBe(pinned);
+    expect(pinned.querySelector(mediaSelector)).toBe(media);
+    expect(container.querySelectorAll(mediaSelector)).toHaveLength(1);
+    expect(
+      viewport.querySelector('[data-testid="browser-session-panel"]')
+    ).toBeNull();
+    if (status !== "ready") {
+      expect(fixture.frame.mock.calls.at(-1)?.[1].enabled).toBe(true);
+    }
+  }
+);
+
+it("does not pin the previous turn's browser during a new turn", () => {
+  fixture.messages.push(toolMessage(2), {
+    id: 3,
+    role: "user",
+    content: "Now read a file",
+  });
+  fixture.liveEvents = [
+    {
+      kind: "tool",
+      activity: { id: "read-1", name: "read_file", state: "running", args: {} },
+    },
+  ];
+  render();
+  expect(
+    container.querySelector('[data-testid="pinned-browser-session"]')
+  ).toBeNull();
+  expect(
+    container.querySelector('[data-testid="browser-session-panel"]')
+  ).not.toBeNull();
+});
 
 it("passes active-turn polling only to the current run, even if old history still says running", () => {
   fixture.recording.mockReturnValue({

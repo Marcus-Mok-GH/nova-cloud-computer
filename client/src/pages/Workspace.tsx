@@ -14,7 +14,9 @@ import {
   type EffortId,
 } from "@shared/publicModels";
 import { MarkdownText } from "@/lib/markdown";
-import { ToolRunView } from "@/lib/toolActivityLine";
+import { BROWSE_TOOL_NAME, ToolRunView } from "@/lib/toolActivityLine";
+import { BrowserSessionPanel } from "@/components/BrowserSessionPanel";
+import { BrowserLivestream } from "@/components/BrowserLivestream";
 import { WorkingAnimation } from "@/components/WorkingAnimation";
 import {
   citationsByReplyId,
@@ -587,6 +589,29 @@ export default function Workspace() {
     const currentTurnStartIndex = rows.findLastIndex(
       row => row.kind === "user"
     );
+    const isActiveToolRun = (row: TurnRenderItem, index: number) =>
+      row.kind === "toolRun" &&
+      agentIsWorking &&
+      (row.live ||
+        (index > currentTurnStartIndex &&
+          (!pendingUserContent || userCommitted) &&
+          persisted.some(
+            message =>
+              message.id > baselineMessageId &&
+              parsePersistedToolActivity(message.content)?.id ===
+                row.activities[0].id
+          )));
+    // Search the whole active turn, including groups before later text/tools.
+    // The pinned media must not depend on which tool currently owns the stage.
+    const activeBrowserActivities = rows.flatMap((row, index) =>
+      row.kind === "toolRun" && isActiveToolRun(row, index)
+        ? row.activities.filter(activity => activity.name === BROWSE_TOOL_NAME)
+        : []
+    );
+    const pinnedBrowser =
+      activeBrowserActivities.findLast(
+        activity => activity.browserRecordingId
+      ) ?? activeBrowserActivities.at(-1);
     const hasLiveRow = rows.some(row => row.kind !== "user" && row.live);
     const showTyping = agentIsWorking && !hasLiveRow;
     const typingLabel =
@@ -716,7 +741,26 @@ export default function Workspace() {
           </header>
 
           <div className="relative z-10 flex min-h-0 flex-1 flex-col">
+            {pinnedBrowser && (
+              <aside
+                data-testid="pinned-browser-session"
+                aria-label="Active browser session"
+                className="max-h-[40vh] shrink-0 overflow-y-auto border-b border-foreground/[0.10] bg-background px-4 py-2 sm:px-7"
+              >
+                <div className="mx-auto w-full max-w-md">
+                  {pinnedBrowser.browserRecordingId ? (
+                    <BrowserSessionPanel
+                      recordingId={pinnedBrowser.browserRecordingId}
+                      active
+                    />
+                  ) : (
+                    <BrowserLivestream active />
+                  )}
+                </div>
+              </aside>
+            )}
             <div
+              data-testid="chat-transcript-viewport"
               ref={viewportRef}
               onScroll={handleViewportScroll}
               onWheel={markViewportGesture}
@@ -849,20 +893,8 @@ export default function Workspace() {
                                 <ToolRunView
                                   activities={row.activities}
                                   live={row.live}
-                                  activeTurn={
-                                    agentIsWorking &&
-                                    (row.live ||
-                                      (index > currentTurnStartIndex &&
-                                        (!pendingUserContent ||
-                                          userCommitted) &&
-                                        persisted.some(
-                                          message =>
-                                            message.id > baselineMessageId &&
-                                            parsePersistedToolActivity(
-                                              message.content
-                                            )?.id === row.activities[0].id
-                                        )))
-                                  }
+                                  activeTurn={isActiveToolRun(row, index)}
+                                  showBrowser={!isActiveToolRun(row, index)}
                                   durationSec={durationSec}
                                 />
                               </div>

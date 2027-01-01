@@ -35,6 +35,9 @@ function RecordingPanel({
   const recording = trpc.browser.recording.useQuery(
     { id: recordingId },
     {
+      // Refresh on the pinned-to-history remount even inside the app's
+      // default stale window, so final publication is not missed.
+      staleTime: 0,
       refetchInterval: query => {
         const status = query.state.data?.status;
         if (status === "pending" || status === "ready") {

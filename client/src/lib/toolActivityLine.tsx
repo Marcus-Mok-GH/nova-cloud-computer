@@ -2459,16 +2459,21 @@ export function ToolRunView({
   activeTurn = false,
   durationSec,
   ownerBadge,
+  showBrowser = true,
 }: {
   activities: ToolActivity[];
   live: boolean;
   activeTurn?: boolean;
   durationSec?: number;
   ownerBadge?: React.ReactNode;
+  /** Workspace owns the pinned browser while this turn is active. */
+  showBrowser?: boolean;
 }) {
   const browseIndex = activities.findIndex(
     activity =>
-      activity.name === BROWSE_TOOL_NAME && activity.browserRecordingId
+      showBrowser &&
+      activity.name === BROWSE_TOOL_NAME &&
+      activity.browserRecordingId
   );
   const browse = activities[browseIndex];
   const recordingId = browse?.browserRecordingId;
@@ -2494,7 +2499,7 @@ export function ToolRunView({
               recordingId ? activities.slice(browseIndex + 1) : activities
             }
             working={activeTurn}
-            showLivestream={!recordingId}
+            showLivestream={showBrowser && !recordingId}
             durationSec={durationSec}
           />
         ) : null

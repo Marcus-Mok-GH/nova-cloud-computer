@@ -167,6 +167,13 @@ let _chainSyncRun: Promise<void> | null = null;
 /** Backends whose journal schema is installed in this process (per-hop: a
  * hop that was down at first tick must still get its schema later). */
 const _chainSyncSchemaReadyFor = new Set<string>();
+const _chainSyncSchemaGeneration = new Map<string, number>();
+
+/** A committed migration can add tables after capture was installed. */
+export function invalidateChainSyncCapture(backend: string): void {
+  _chainSyncSchemaReadyFor.delete(backend);
+  _chainSyncSchemaGeneration.set(backend, (_chainSyncSchemaGeneration.get(backend) ?? 0) + 1);
+}
 let _chainSyncEpochBackend: string | null = null;
 let _chainSyncLastTickAt = 0;
 /**
@@ -254,8 +261,12 @@ async function ensureChainSyncSchemas(hops: ChainSyncHop[]): Promise<void> {
   for (const hop of hops) {
     if (_chainSyncSchemaReadyFor.has(hop.backend)) continue;
     try {
+      const generation = _chainSyncSchemaGeneration.get(hop.backend) ?? 0;
       await ensureChainSyncSchema(hop.client);
-      _chainSyncSchemaReadyFor.add(hop.backend);
+      // An install begun before a schema change cannot certify the new tables.
+      if (generation === (_chainSyncSchemaGeneration.get(hop.backend) ?? 0)) {
+        _chainSyncSchemaReadyFor.add(hop.backend);
+      }
     } catch (error) {
       // A hop that cannot take the journal schema (unreachable, quota-dead)
       // must not block syncing the reachable ones.
@@ -629,6 +640,7 @@ export async function closeDatabase(): Promise<void> {
   _reconciliationRun = null;
   _reconciliationReady = false;
   _chainSyncSchemaReadyFor.clear();
+  _chainSyncSchemaGeneration.clear();
   _chainSyncEpochBackend = null;
   _chainSyncLastTickAt = 0;
   stopChainSync();

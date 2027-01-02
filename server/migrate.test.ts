@@ -1,6 +1,19 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  mkdtempSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("node:fs", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
+});
 
 const { querySpy, clientConfigSpy, clientStatements } = vi.hoisted(() => ({
   querySpy: vi.fn(async (_statement: string, _params?: unknown[]) => ({
@@ -44,10 +57,18 @@ vi.mock("pg", () => {
 
 const {
   ensureDatabaseSchema,
+  ensureServingDatabaseSchema,
   migrationTargetUrls,
   resetSchemaBootstrapForTests,
   resolveMigrationsFolder,
 } = await import("./migrate");
+
+const runtime = vi.hoisted(() => ({ active: "primary", invalidate: vi.fn() }));
+vi.mock("./db/core", async importOriginal => ({
+  ...(await importOriginal<typeof import("./db/core")>()),
+  getActiveBackend: () => runtime.active,
+  invalidateChainSyncCapture: runtime.invalidate,
+}));
 
 function journalEntryCount(): number {
   const folder = resolveMigrationsFolder();
@@ -122,6 +143,8 @@ describe("automatic database schema bootstrap", () => {
   );
 
   beforeEach(() => {
+    runtime.active = "primary";
+    runtime.invalidate.mockClear();
     querySpy.mockClear();
     clientConfigSpy.mockClear();
     clientStatements.length = 0;
@@ -603,12 +626,14 @@ describe("automatic database schema bootstrap", () => {
 
     primaryUnavailable = false;
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    await expect(ensureDatabaseSchema()).resolves.toBe(true);
     expect(
       statementsFor("nova-primary").filter(statement =>
         statement.startsWith('INSERT INTO "drizzle"."__drizzle_migrations"')
       )
     ).toHaveLength(journalEntryCount());
+    const countAfterTimer = clientStatements.length;
+    await expect(ensureDatabaseSchema()).resolves.toBe(true);
+    expect(clientStatements).toHaveLength(countAfterTimer);
     expect(
       ["nova-backup-direct", "nova-backup2-direct"].map(
         backup =>
@@ -660,7 +685,271 @@ describe("automatic database schema bootstrap", () => {
 
     // The process-level timer retries without a new user request.
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    await expect(ensureDatabaseSchema()).resolves.toBe(true);
     expect(clientStatements.length).toBeGreaterThan(firstAttemptCount);
+    expect(statements()).toContain("COMMIT");
+    const countAfterTimer = clientStatements.length;
+    await expect(ensureDatabaseSchema()).resolves.toBe(true);
+    expect(clientStatements).toHaveLength(countAfterTimer);
+  });
+
+  it("isolates permission errors on idle standbys and tries later hops", async () => {
+    process.env.DATABASE_URL = "postgres://localhost/primary";
+    process.env.BACKUP_DATABASE_URL = "postgres://localhost/backup";
+    process.env.BACKUP2_DATABASE_URL = "postgres://localhost/backup2";
+    querySpy.mockImplementation(async () => {
+      if (clientStatements.at(-1)?.connectionString.endsWith("/backup")) {
+        throw Object.assign(new Error("permission denied"), { code: "42501" });
+      }
+      return { rows: [] };
+    });
+    await expect(ensureServingDatabaseSchema()).resolves.toBe(true);
+    await expect(ensureDatabaseSchema()).resolves.toBe(false);
+    expect(statementsFor("/backup2")).toContain("COMMIT");
+  });
+
+  it("waits for fallback migrations when the initial serving primary is quota-unavailable", async () => {
+    process.env.DATABASE_URL = "postgres://localhost/primary";
+    process.env.BACKUP_DATABASE_URL = "postgres://localhost/backup";
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    querySpy.mockImplementation(async () => {
+      if (clientStatements.at(-1)?.connectionString.endsWith("/primary")) {
+        throw new Error(
+          "Your account or project has exceeded the quota. Upgrade your plan to increase limits."
+        );
+      }
+      await blocked;
+      return { rows: [] };
+    });
+    let settled = false;
+    const serving = ensureServingDatabaseSchema().then(ready => {
+      settled = true;
+      return ready;
+    });
+    const work = ensureDatabaseSchema();
+    try {
+      // Drain the primary failure and start the delayed backup attempt.
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(statementsFor("/backup")).toContain(
+        'CREATE SCHEMA IF NOT EXISTS "drizzle"'
+      );
+      expect(statementsFor("/backup")).not.toContain("COMMIT");
+      expect(settled).toBe(false);
+      release();
+      await expect(serving).resolves.toBe(false);
+      expect(statementsFor("/backup")).toContain("COMMIT");
+    } finally {
+      release();
+      await work;
+      await serving;
+    }
+  });
+
+  it("releases serving waiters for an unattempted standby after a fatal primary failure", async () => {
+    runtime.active = "backup";
+    process.env.DATABASE_URL = "postgres://localhost/primary";
+    process.env.BACKUP_DATABASE_URL = "postgres://localhost/backup";
+    querySpy.mockRejectedValue(
+      Object.assign(new Error("permission denied"), { code: "42501" })
+    );
+
+    await expect(ensureServingDatabaseSchema()).resolves.toBe(false);
+    await expect(ensureServingDatabaseSchema()).resolves.toBe(false);
+    expect(statementsFor("/backup")).toEqual([]);
+  });
+
+  it("blocks later hops on a permission error on the active standby", async () => {
+    runtime.active = "backup";
+    process.env.DATABASE_URL = "postgres://localhost/primary";
+    process.env.BACKUP_DATABASE_URL = "postgres://localhost/backup";
+    process.env.BACKUP2_DATABASE_URL = "postgres://localhost/backup2";
+    querySpy.mockImplementation(async () => {
+      if (clientStatements.at(-1)?.connectionString.endsWith("/backup")) {
+        throw Object.assign(new Error("permission denied"), { code: "42501" });
+      }
+      return { rows: [] };
+    });
+    await expect(ensureServingDatabaseSchema()).resolves.toBe(false);
+    await expect(ensureDatabaseSchema()).resolves.toBe(false);
+    expect(statementsFor("/backup2")).toEqual([]);
+  });
+
+  it.each(["primary", "backup"])(
+    "serves from %s while retaining slow idle work for each invocation",
+    async active => {
+      runtime.active = active;
+      process.env.DATABASE_URL = "postgres://localhost/primary";
+      process.env.BACKUP_DATABASE_URL = "postgres://localhost/backup";
+      process.env.BACKUP2_DATABASE_URL = "postgres://localhost/backup2";
+      let release!: () => void;
+      const blocked = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      querySpy.mockImplementation(async () => {
+        if (clientStatements.at(-1)?.connectionString.endsWith("/backup2"))
+          await blocked;
+        return { rows: [] };
+      });
+      const waitUntil = vi.fn();
+      const symbol = Symbol.for("@vercel/request-context");
+      const previous = Reflect.get(globalThis, symbol);
+      Reflect.set(globalThis, symbol, { get: () => ({ waitUntil }) });
+      try {
+        await expect(ensureServingDatabaseSchema()).resolves.toBe(true);
+        let complete = false;
+        const work = ensureDatabaseSchema().then(() => {
+          complete = true;
+        });
+        await expect(ensureServingDatabaseSchema()).resolves.toBe(true);
+        expect(complete).toBe(false);
+        expect(waitUntil).toHaveBeenCalledTimes(2);
+        expect(waitUntil.mock.calls[0][0]).toBe(waitUntil.mock.calls[1][0]);
+        release();
+        await work;
+        expect(statementsFor("/backup2")).toContain("COMMIT");
+      } finally {
+        release();
+        if (previous === undefined) Reflect.deleteProperty(globalThis, symbol);
+        else Reflect.set(globalThis, symbol, previous);
+        await ensureDatabaseSchema();
+      }
+    }
+  );
+
+  it.each([false, true])(
+    "rolls back SQL and journal together, then retries (journal failure: %s)",
+    async journalFailure => {
+      vi.useFakeTimers();
+      const folder = mkdtempSync(path.join(tmpdir(), "nova-migration-"));
+      mkdirSync(path.join(folder, "meta"));
+      writeFileSync(
+        path.join(folder, "meta/_journal.json"),
+        JSON.stringify({
+          entries: [
+            { tag: "one", when: 1 },
+            { tag: "two", when: 2 },
+          ],
+        })
+      );
+      writeFileSync(
+        path.join(folder, "one.sql"),
+        "first; --> statement-breakpoint second;"
+      );
+      writeFileSync(path.join(folder, "two.sql"), "third;");
+      vi.stubEnv("NOVA_MIGRATIONS_DIR", folder);
+      process.env.DATABASE_URL = "postgres://localhost/primary";
+      const committed: string[] = [];
+      let staged: string[] = [];
+      let fail = true;
+      querySpy.mockImplementation(async statement => {
+        if (statement === "BEGIN") staged = [];
+        if (statement === "ROLLBACK") staged = [];
+        if (statement === "COMMIT") committed.push(...staged);
+        if (
+          ["first;", "second;", "third;"].includes(statement) ||
+          statement.startsWith("INSERT INTO")
+        ) {
+          if (
+            fail &&
+            (journalFailure
+              ? statement.startsWith("INSERT INTO")
+              : statement === "second;")
+          ) {
+            fail = false;
+            throw Object.assign(new Error("connection lost"), {
+              code: "ECONNRESET",
+            });
+          }
+          staged.push(statement);
+        }
+        return { rows: [] };
+      });
+      try {
+        await expect(ensureDatabaseSchema()).resolves.toBe(false);
+        expect(committed).toEqual([]);
+        expect(statements()).toContain("ROLLBACK");
+        expect(runtime.invalidate).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(
+          committed.filter(sql => sql.startsWith("INSERT INTO"))
+        ).toHaveLength(2);
+        expect(committed.filter(sql => !sql.startsWith("INSERT INTO"))).toEqual(
+          ["first;", "second;", "third;"]
+        );
+        expect(statements().filter(sql => sql === "COMMIT")).toHaveLength(2);
+        expect(runtime.invalidate).toHaveBeenCalledTimes(2);
+        expect(runtime.invalidate).toHaveBeenCalledWith("primary");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+  );
+
+  it("backs off filesystem reads on repeated requests during a database outage", async () => {
+    vi.useFakeTimers();
+    process.env.DATABASE_URL = "postgres://localhost/primary";
+    const read = vi.mocked(readFileSync);
+    read.mockClear();
+    querySpy.mockRejectedValue(
+      Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" })
+    );
+    try {
+      await ensureDatabaseSchema();
+      const reads = read.mock.calls.length;
+      expect(reads).toBeGreaterThan(0);
+      await ensureDatabaseSchema();
+      await ensureDatabaseSchema();
+      expect(read.mock.calls).toHaveLength(reads);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(read.mock.calls.length).toBeGreaterThan(reads);
+    } finally {
+      read.mockClear();
+    }
+  });
+
+  it("backs off malformed migration files and retries disk reads on the timer", async () => {
+    vi.useFakeTimers();
+    const folder = mkdtempSync(path.join(tmpdir(), "nova-bad-migration-"));
+    mkdirSync(path.join(folder, "meta"));
+    writeFileSync(path.join(folder, "meta/_journal.json"), "{");
+    vi.stubEnv("NOVA_MIGRATIONS_DIR", folder);
+    process.env.DATABASE_URL = "postgres://localhost/primary";
+    const read = vi.mocked(readFileSync);
+    read.mockClear();
+    try {
+      await expect(ensureDatabaseSchema()).resolves.toBe(false);
+      expect(read).toHaveBeenCalledOnce();
+      writeFileSync(
+        path.join(folder, "meta/_journal.json"),
+        JSON.stringify({ entries: [] })
+      );
+      await expect(ensureDatabaseSchema()).resolves.toBe(false);
+      expect(read).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(statements()).toContain('CREATE SCHEMA IF NOT EXISTS "drizzle"');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("invalidates capture for committed schema changes even if a later migration fails", async () => {
+    process.env.DATABASE_URL = "postgres://localhost/primary";
+    let committed = false;
+    querySpy.mockImplementation(async statement => {
+      if (statement === "BEGIN" && committed) {
+        throw Object.assign(new Error("connection lost"), {
+          code: "ECONNRESET",
+        });
+      }
+      if (statement === "COMMIT") committed = true;
+      return { rows: [] };
+    });
+    await expect(ensureDatabaseSchema()).resolves.toBe(false);
+    expect(runtime.invalidate).toHaveBeenCalledTimes(1);
+    expect(runtime.invalidate).toHaveBeenCalledWith("primary");
+    expect(statements().filter(sql => sql === "COMMIT")).toHaveLength(1);
   });
 });

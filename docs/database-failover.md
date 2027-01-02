@@ -6,8 +6,8 @@ project's monthly data-transfer allowance is exhausted and its compute is
 suspended — the app can fail over to a warm standby kept current by runtime
 chain sync. The chain holds up to twenty standbys, each in its own Neon project
 with its own quota: set `BACKUP_DATABASE_URL` (first standby),
-`BACKUP2_DATABASE_URL`, …, `BACKUP20_DATABASE_URL` (each with an optional
-`_UNPOOLED` twin for DDL), and the pool routes around the outage
+`BACKUP2_DATABASE_URL`, …, `BACKUP20_DATABASE_URL` (each requiring an
+`_UNPOOLED` twin for DDL when its application URL is pooled), and the pool routes around the outage
 automatically. `/api/health` and the admin console name the hop that answered:
 `primary`, `backup`, `backup2`, … `backup20`.
 
@@ -150,8 +150,10 @@ apply the same writes twice.
 1. Create or choose each standby database. Keep the numbering consistent with
    its `BACKUPn_DATABASE_URL` variable; gaps are allowed.
 2. In the Vercel Production environment, set the pooled
-   `BACKUPn_DATABASE_URL` and preferably its direct `_UNPOOLED` twin for every
-   hop that should participate. Configure the matching `NEON_AUTH_BACKUPn_BASE_URL`
+   `BACKUPn_DATABASE_URL` and its direct `_UNPOOLED` twin for every
+   hop that should participate. The twin is required when the application URL
+   is pooled; a direct application URL needs no twin.
+   Configure the matching `NEON_AUTH_BACKUPn_BASE_URL`
    too when Neon Auth is used.
 3. Redeploy. On server startup (or the first database-backed serverless
    request), the runtime migrator applies committed schema migrations to the
@@ -159,8 +161,9 @@ apply the same writes twice.
    automatically after a five-minute backoff; it is not necessary to run SQL
    manually for each backup.
 4. Runtime chain sync installs its journal/triggers and catches up reachable
-   hops. Check `/api/health` and the admin Database status for the serving hop
-   and per-hop sync lag.
+   hops. Check `/api/health` or the admin Database card for the serving hop
+   and read per-hop sync lag from the `chainSync` field of the admin-only
+   `admin.databaseStatus` API; neither health nor the card displays lag.
 
 Only databases whose URLs are configured in the running app can be reached;
 adding a Neon project by itself does not add it to the chain.
@@ -215,8 +218,8 @@ again (new billing cycle / upgraded plan):
 Further hops handle an outage that takes several Neon projects down at once.
 The pool walks `primary -> backup -> backup2 -> ... -> backupN`; the runtime
 migrator applies schema changes to every configured hop, and chain sync copies
-row changes to every reachable hop. Each standby can have an optional direct
-`_UNPOOLED` URL for DDL and its own `NEON_AUTH_BACKUPn_BASE_URL` when Neon Auth
+row changes to every reachable hop. Each standby requires a direct
+`_UNPOOLED` URL for DDL when its application URL is pooled, and its own `NEON_AUTH_BACKUPn_BASE_URL` when Neon Auth
 is enabled. A database not configured in the running app is not reachable by
 either automatic process.
 
@@ -266,11 +269,11 @@ only `ok` plus the active backend name.
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Primary connection string (pooled). Required. |
-| `DATABASE_URL_UNPOOLED` | Primary direct URL (migrations). Optional. |
+| `DATABASE_URL_UNPOOLED` | Primary direct URL (migrations). Required when `DATABASE_URL` is pooled. |
 | `BACKUP_DATABASE_URL` | Standby connection string. When set, failover is enabled. |
 | `BACKUP2_DATABASE_URL` | Second standby (pooled). Optional third hop. |
-| `BACKUP2_DATABASE_URL_UNPOOLED` | Second standby direct URL (schema/DDL). Optional. |
-| `BACKUP3_DATABASE_URL` … `BACKUP20_DATABASE_URL` | Further standbys (pooled), each with an optional `_UNPOOLED` direct URL for DDL. Each one appends a hop. |
+| `BACKUP2_DATABASE_URL_UNPOOLED` | Second standby direct URL (schema/DDL). Required when its application URL is pooled. |
+| `BACKUP3_DATABASE_URL` … `BACKUP20_DATABASE_URL` | Further standbys (pooled), each requiring an `_UNPOOLED` direct URL for DDL when its application URL is pooled. Each one appends a hop. |
 | `NEON_AUTH_BACKUP_BASE_URL`, `NEON_AUTH_BACKUP2_BASE_URL` … `NEON_AUTH_BACKUP20_BASE_URL` | Each standby's own Neon Auth endpoint, in chain order. |
 | `NOVA_DB_FAILOVER_COOLDOWN_MS` | How long to stay on the standby before re-probing the primary (default 60000). |
 | `NOVA_DB_CHAIN_SYNC` | `off` disables runtime chain sync (and re-enables the legacy reconciler). Anything else leaves it on. |

@@ -90,20 +90,33 @@ export async function adoptUserByEmail(
   openId: string
 ): Promise<number | null> {
   const db = await requireDb();
-  const [existing] = await db
-    .select({ id: users.id, openId: users.openId })
-    .from(users)
-    .where(eq(users.email, email))
-    .orderBy(desc(users.lastSignedIn))
-    .limit(1);
-  if (!existing) return null;
-  if (existing.openId !== openId) {
-    await db
-      .update(users)
-      .set({ openId, updatedAt: new Date() })
-      .where(eq(users.id, existing.id));
-  }
-  return existing.id;
+  return db.transaction(async tx => {
+    const [existing] = await tx
+      .select({ id: users.id, openId: users.openId })
+      .from(users)
+      .where(eq(users.email, email))
+      .orderBy(desc(users.lastSignedIn))
+      .limit(1)
+      .for("update");
+    if (!existing) return null;
+    if (existing.openId !== openId) {
+      const [alias] = await tx.insert(userIdentityAliases)
+        .values({ openId: existing.openId, userId: existing.id })
+        .onConflictDoUpdate({
+          target: userIdentityAliases.openId,
+          set: { userId: existing.id },
+          // Idempotent for this user; never steal another user's alias.
+          setWhere: eq(userIdentityAliases.userId, existing.id),
+        })
+        .returning({ userId: userIdentityAliases.userId });
+      if (!alias) throw new Error("Identity alias belongs to another user");
+      await tx
+        .update(users)
+        .set({ openId, updatedAt: new Date() })
+        .where(eq(users.id, existing.id));
+    }
+    return existing.id;
+  });
 }
 
 export async function deleteUserAccount(userId: number): Promise<boolean> {

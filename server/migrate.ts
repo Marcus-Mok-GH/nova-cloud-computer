@@ -4,12 +4,14 @@ import path from "node:path";
 import pg from "pg";
 import {
   getActiveBackend,
+  invalidateChainSyncCapture,
   getDatabaseTimeoutSettings,
   isTransientDatabaseError,
   resolveSsl,
 } from "./db/core";
 import type { ChainHop } from "./db/chain";
 import { configuredChainUrls } from "./db/chain";
+import { trackBackgroundWork } from "./backgroundWork";
 
 /**
  * Automatic schema bootstrap.
@@ -40,8 +42,8 @@ import { configuredChainUrls } from "./db/chain";
  * same idempotent migration set to every remaining configured hop (serving
  * standby first). A transient (connection/quota) failure is isolated to
  * that hop and retried automatically after a backoff. A non-transient
- * failure (bad SQL, permission denied) blocks later hops rather than being
- * masked by trying another database.
+ * failure (bad SQL, permission denied) on the primary or serving hop blocks
+ * later hops. Idle standby failures are isolated from one another.
  */
 
 const MIGRATIONS_SCHEMA = "drizzle";
@@ -156,7 +158,8 @@ export function migrationTargetUrls(
 
 async function applyMigrations(
   query: MigrationQuery,
-  migrations: MigrationFile[]
+  migrations: MigrationFile[],
+  onSchemaChanged: () => void
 ): Promise<void> {
   await query(`CREATE SCHEMA IF NOT EXISTS "${MIGRATIONS_SCHEMA}"`);
   await query(
@@ -181,14 +184,46 @@ async function applyMigrations(
     ) {
       continue;
     }
-    for (const statement of migration.sql) await query(statement);
-    await query(
-      `INSERT INTO "${MIGRATIONS_SCHEMA}"."${MIGRATIONS_TABLE}" ("hash", "created_at") VALUES ($1, $2)`,
-      [migration.hash, migration.folderMillis]
-    );
+    await query("BEGIN");
+    try {
+      for (const statement of migration.sql) await query(statement);
+      await query(
+        `INSERT INTO "${MIGRATIONS_SCHEMA}"."${MIGRATIONS_TABLE}" ("hash", "created_at") VALUES ($1, $2)`,
+        [migration.hash, migration.folderMillis]
+      );
+      await query("COMMIT");
+      onSchemaChanged();
+    } catch (error) {
+      await query("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
   }
 }
 
+// Disk reads, including read failures, share the DDL retry window.
+let migrationFilesCache:
+  | {
+      until: number;
+      migrations?: MigrationFile[];
+      error?: unknown;
+    }
+  | undefined;
+
+function cachedMigrationFiles(): MigrationFile[] | undefined {
+  if (!migrationFilesCache || Date.now() >= migrationFilesCache.until) {
+    migrationFilesCache = { until: Date.now() + MIGRATION_RETRY_BACKOFF_MS };
+    try {
+      const folder = resolveMigrationsFolder();
+      if (folder) migrationFilesCache.migrations = readMigrationFiles(folder);
+    } catch (error) {
+      migrationFilesCache.error = error;
+    }
+  }
+  if (migrationFilesCache.error) throw migrationFilesCache.error;
+  return migrationFilesCache.migrations;
+}
+
+const targetReadiness = new Map<string, Promise<boolean>>();
 let schemaBootstrap: Promise<boolean> | undefined;
 let schemaRetryTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -214,6 +249,7 @@ function scheduleSchemaRetry(): void {
  */
 export function ensureDatabaseSchema(): Promise<boolean> {
   if (!schemaBootstrap) {
+    targetReadiness.clear();
     schemaBootstrap = runMigrations()
       .then(result => {
         if (result.complete) clearSchemaRetryTimer();
@@ -236,6 +272,23 @@ export function ensureDatabaseSchema(): Promise<boolean> {
   return schemaBootstrap;
 }
 
+/** Return early for a ready serving schema; otherwise await fallback attempts. */
+export function ensureServingDatabaseSchema(): Promise<boolean> {
+  const work = ensureDatabaseSchema();
+  trackBackgroundWork(work);
+  const active = getActiveBackend();
+  const target = migrationTargetUrls(configuredChainUrls(), active).find(
+    target => target.backend === active
+  );
+  const ready = target && targetReadiness.get(target.url);
+  // A critical failure must also release waiters for unattempted hops.
+  return ready
+    ? Promise.race([ready, work.then(() => false)]).then(ready =>
+        ready ? true : work
+      )
+    : work;
+}
+
 async function applyMigrationsToUrl(
   databaseUrl: string,
   migrations: MigrationFile[]
@@ -249,7 +302,13 @@ async function applyMigrationsToUrl(
     await client.connect();
     await applyMigrations(
       (query, params) => client.query(query, params),
-      migrations
+      migrations,
+      () => {
+        for (const hop of configuredChainUrls()) {
+          if (hop.directUrl === databaseUrl)
+            invalidateChainSyncCapture(hop.backend);
+        }
+      }
     );
   } finally {
     await client.end().catch(() => undefined);
@@ -264,21 +323,30 @@ async function runMigrations(): Promise<MigrationRunResult> {
     return { complete: false, retry: false };
   }
   const chain = configuredChainUrls();
-  const targets = migrationTargetUrls(chain, getActiveBackend());
+  const activeBackend = getActiveBackend();
+  const targets = migrationTargetUrls(chain, activeBackend);
   if (targets.length === 0) {
     console.log(
       "[Database] Skipping automatic migrations: no database URL configured."
     );
     return { complete: false, retry: false };
   }
-  const migrationsFolder = resolveMigrationsFolder();
-  if (!migrationsFolder) {
+  const migrations = cachedMigrationFiles();
+  if (!migrations) {
     console.log(
       "[Database] Skipping automatic migrations: no migration files found."
     );
     return { complete: false, retry: false };
   }
-  const migrations = readMigrationFiles(migrationsFolder);
+  const readinessResolvers = new Map<string, (ready: boolean) => void>();
+  for (const target of targets) {
+    targetReadiness.set(
+      target.url,
+      new Promise(resolve => {
+        readinessResolvers.set(target.url, resolve);
+      })
+    );
+  }
   const fingerprint = createHash("sha256")
     .update(
       migrations
@@ -302,7 +370,7 @@ async function runMigrations(): Promise<MigrationRunResult> {
 
   const pending: string[] = [];
   const migrated = new Set<string>();
-  const attemptTarget = async (
+  const migrateTarget = async (
     target: MigrationTarget,
     blockOnNonTransientFailure: boolean
   ): Promise<{ fatal: false } | { fatal: true; error: unknown }> => {
@@ -343,14 +411,22 @@ async function runMigrations(): Promise<MigrationRunResult> {
   // Keep the primary and active serving hop first, but do not make every
   // unreachable standby add a full connection timeout to startup. Once the
   // critical hops have been tried, attempt the remaining URLs together.
-  const criticalTargetCount = Math.min(2, targets.length);
-  for (const target of targets.slice(0, criticalTargetCount)) {
+  const attemptTarget = async (target: MigrationTarget, critical: boolean) => {
+    const result = await migrateTarget(target, critical);
+    readinessResolvers.get(target.url)?.(
+      completedMigrationTargets.has(targetKey(target.url))
+    );
+    return result;
+  };
+  const critical = (target: MigrationTarget) =>
+    target.backend === "primary" || target.backend === activeBackend;
+  for (const target of targets.filter(critical)) {
     const result = await attemptTarget(target, true);
     if (result.fatal) throw result.error;
   }
   await Promise.all(
     targets
-      .slice(criticalTargetCount)
+      .filter(target => !critical(target))
       .map(target => attemptTarget(target, false))
   );
 
@@ -376,4 +452,6 @@ export function resetSchemaBootstrapForTests(): void {
   completedMigrationTargets.clear();
   migrationRetryAt.clear();
   fatalMigrationBlock = undefined;
+  migrationFilesCache = undefined;
+  targetReadiness.clear();
 }

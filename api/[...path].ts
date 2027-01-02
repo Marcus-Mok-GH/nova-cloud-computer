@@ -41,7 +41,7 @@ function getCoDeployedApp(): typeof import("../server/app")["app"] {
  * and caches its result for the life of the process.
  */
 async function ensureSchemaReady() {
-  await getCoDeployedModule().ensureDatabaseSchema();
+  await getCoDeployedModule().ensureServingDatabaseSchema();
 }
 
 /**

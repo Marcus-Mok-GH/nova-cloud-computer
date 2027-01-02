@@ -8,7 +8,7 @@ import { ensureReconciliationState, reconcileDatabases, verifyReconciliation } f
 import {
   chainSyncEnabled,
   chainSyncIntervalMsFromEnv,
-  ensureChainSyncSchema,
+  ensureChainSyncSchemas,
   getChainSyncStatus,
   isPrimaryCaughtUp,
   pruneServingJournal,
@@ -250,21 +250,19 @@ async function withChainSyncClients<T>(
   }
 }
 
-async function ensureChainSyncSchemas(hops: ChainSyncHop[]): Promise<void> {
-  for (const hop of hops) {
-    if (_chainSyncSchemaReadyFor.has(hop.backend)) continue;
-    try {
-      await ensureChainSyncSchema(hop.client);
-      _chainSyncSchemaReadyFor.add(hop.backend);
-    } catch (error) {
+async function ensureChainSyncSchemasOnHops(hops: ChainSyncHop[]): Promise<void> {
+  await ensureChainSyncSchemas(
+    hops,
+    _chainSyncSchemaReadyFor,
+    (backend, error) => {
       // A hop that cannot take the journal schema (unreachable, quota-dead)
       // must not block syncing the reachable ones.
       console.warn(
-        `[Database] Chain sync schema not installed on ${hop.backend}:`,
+        `[Database] Chain sync schema not installed on ${backend}:`,
         error instanceof Error ? error.message : error
       );
     }
-  }
+  );
 }
 
 /** Runs one sync tick now (shared by the timer and request-path kicks). */
@@ -283,7 +281,7 @@ export async function tickChainSync(): Promise<void> {
         // deletes made in that window are invisible to a later sweep
         // (which needs journal/tombstone proof) and the row resurrects
         // when a standby rejoins.
-        await ensureChainSyncSchemas(hops);
+        await ensureChainSyncSchemasOnHops(hops);
         if (hops.length < 2) return;
         const serving = getActiveBackend();
         const servingHop = hops.find(h => h.backend === serving);
@@ -391,7 +389,7 @@ async function primaryCaughtUpGate(servingBackend?: FailoverBackend): Promise<bo
     // Cannot prove catch-up when either side will not answer: keep serving
     // from the standby. The pool re-asks after its cooldown window.
     if (!primary || !serving) return false;
-    await ensureChainSyncSchemas(hops);
+    await ensureChainSyncSchemasOnHops(hops);
     return isPrimaryCaughtUp(primary.client, serving.client, serving.backend);
   });
 }
@@ -409,7 +407,7 @@ export async function ensureChainSyncCaptureReady(): Promise<void> {
   if (!chainSyncEnabled()) return;
   if (configuredChainUrls().length < 2) return;
   await withChainSyncClients(async hops => {
-    await ensureChainSyncSchemas(hops);
+    await ensureChainSyncSchemasOnHops(hops);
   }).catch(() => undefined);
 }
 

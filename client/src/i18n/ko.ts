@@ -62,6 +62,7 @@ export const ko: Translations = {
   "layout.plan.plus": "플러스",
   "layout.plan.pro": "프로",
   "layout.plan.admin": "관리자",
+  "layout.plan.developer": "Developer",
   "layout.plan.current": "현재",
   "layout.plan.locked": "잠김",
   "layout.plan.manage": "계획 관리",

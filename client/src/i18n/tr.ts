@@ -62,6 +62,7 @@ export const tr: Translations = {
   "layout.plan.plus": "Plus",
   "layout.plan.pro": "Pro",
   "layout.plan.admin": "Yönetici",
+  "layout.plan.developer": "Developer",
   "layout.plan.current": "Geçerli",
   "layout.plan.locked": "Kilitli",
   "layout.plan.manage": "Planınızı yönetin",

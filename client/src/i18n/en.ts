@@ -66,6 +66,7 @@ export const en = {
   "layout.plan.plus": "Plus",
   "layout.plan.pro": "Pro",
   "layout.plan.admin": "Admin",
+  "layout.plan.developer": "Developer",
   "layout.plan.current": "Current",
   "layout.plan.locked": "Locked",
   "layout.plan.manage": "Manage your plan",

@@ -62,6 +62,7 @@ export const es: Translations = {
   "layout.plan.plus": "Plus",
   "layout.plan.pro": "Pro",
   "layout.plan.admin": "Administrador",
+  "layout.plan.developer": "Developer",
   "layout.plan.current": "Actual",
   "layout.plan.locked": "Bloqueado",
   "layout.plan.manage": "Gestiona tu plan",

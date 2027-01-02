@@ -62,6 +62,7 @@ export const ru: Translations = {
   "layout.plan.plus": "Плюс",
   "layout.plan.pro": "Профи",
   "layout.plan.admin": "Админ",
+  "layout.plan.developer": "Developer",
   "layout.plan.current": "Текущий",
   "layout.plan.locked": "Заблокировано",
   "layout.plan.manage": "Управляйте своим планом",

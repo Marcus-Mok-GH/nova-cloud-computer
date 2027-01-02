@@ -45,14 +45,14 @@ export type PlanRow = { id: "free" | "plus" | "pro" | "admin"; labelKey: Transla
  * so an operator on a free subscription reads Pro unlocked. `plan` is the
  * account's raw subscription tier (free / plus / paid).
  */
-export function planRows(proAccess: boolean, isAdmin: boolean, plan: "free" | "plus" | "paid"): PlanRow[] {
+export function planRows(proAccess: boolean, isAdmin: boolean, plan: "free" | "plus" | "paid", isDeveloper = false): PlanRow[] {
   // The highest tier the account holds is its current one: the admin tier for
   // an operator, Pro for an account with Pro access, Plus for a Plus
   // subscriber, and every account is at least Free.
   const currentId = isAdmin ? "admin" : proAccess ? "pro" : plan === "plus" ? "plus" : "free";
   return ACCOUNT_PLANS.map(row => ({
     id: row.id,
-    labelKey: row.labelKey,
+    labelKey: row.id === "admin" && isDeveloper ? "layout.plan.developer" as const : row.labelKey,
     current: row.id === currentId,
     locked: row.id === "admin" ? false : row.id === "pro" ? !proAccess : row.id === "plus" ? plan === "free" : false,
   })).filter(row => row.id !== "admin" || isAdmin);
@@ -258,7 +258,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const proAccess = subscription.data?.proAccess ?? false;
   // The admin tier is role-based, not subscription-based: console operators
   // (the same gate that owns the Admin and Notifications entries) hold it.
-  const rows = subscription.data ? planRows(proAccess, isConsoleOperator, subscription.data.plan) : undefined;
+  const rows = subscription.data ? planRows(proAccess, isConsoleOperator, subscription.data.plan, user?.role === "developer") : undefined;
   const topPlan = rows?.find(row => row.current);
   const devRow = planMenuDevRow(user?.role);
 

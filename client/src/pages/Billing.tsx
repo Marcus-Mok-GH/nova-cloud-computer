@@ -11,6 +11,7 @@
  * webhook confirms the payment.
  */
 import React, { useState } from "react";
+import { useAuth } from "@/_core/hooks/useAuth";
 import DashboardLayout from "@/components/DashboardLayout";
 import SupportCard from "@/components/SupportCard";
 import { Button } from "@/components/ui/button";
@@ -90,7 +91,10 @@ function PlanCard({
       <p className="mt-2 text-xs leading-5 text-muted-foreground">{body}</p>
       <ul className="mt-4 flex-1 space-y-2">
         {features.map(feature => (
-          <li key={feature} className="flex items-start gap-2 text-xs leading-5">
+          <li
+            key={feature}
+            className="flex items-start gap-2 text-xs leading-5"
+          >
             <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />
             <span>{feature}</span>
           </li>
@@ -126,7 +130,8 @@ function UsagePanel() {
   const usage = trpc.usage.status.useQuery(undefined, { retry: false });
   const data = usage.data;
   const percent = data?.usagePercent;
-  const isDisabled = data != null && data.usageLimitUnits === 0 && !data.unlimited;
+  const isDisabled =
+    data != null && data.usageLimitUnits === 0 && !data.unlimited;
   const resetTime = data?.resetsAt
     ? new Date(data.resetsAt).toLocaleTimeString(locale, {
         timeZone: "UTC",
@@ -197,7 +202,9 @@ function UsagePanel() {
                       ? "bg-amber-500"
                       : "bg-primary"
                 }`}
-                style={{ width: `${Math.min(100, Math.max(0, percent ?? 0))}%` }}
+                style={{
+                  width: `${Math.min(100, Math.max(0, percent ?? 0))}%`,
+                }}
               />
             </div>
             <span className="shrink-0 text-xs font-bold tabular-nums">
@@ -226,16 +233,21 @@ function UsagePanel() {
             <div className="mt-4 rounded-xl border border-primary/25 bg-primary/10 p-3">
               <p className="text-xs font-semibold text-card-foreground">
                 {t("billing.usage.referralBonus", {
-                  units: (data.referralBonus?.remainingUnits ?? 0).toLocaleString(locale),
+                  units: (
+                    data.referralBonus?.remainingUnits ?? 0
+                  ).toLocaleString(locale),
                 })}
                 {data.dailyCredits && data.dailyCredits > 0 ? (
                   <span className="text-muted-foreground">
                     {" "}
                     {t("billing.usage.referralBonusDays", {
-                      days: ((data.referralBonus?.remainingUnits ?? 0) / data.dailyCredits).toLocaleString(
-                        locale,
-                        { minimumFractionDigits: 1, maximumFractionDigits: 1 }
-                      ),
+                      days: (
+                        (data.referralBonus?.remainingUnits ?? 0) /
+                        data.dailyCredits
+                      ).toLocaleString(locale, {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      }),
                     })}
                   </span>
                 ) : null}
@@ -257,6 +269,8 @@ function UsagePanel() {
 
 export default function Billing() {
   const { t, locale } = useTranslation();
+  const { user } = useAuth();
+  const isDeveloper = user?.role === "developer";
   const [, setLocation] = useLocation();
   const subscription = trpc.billing.subscription.useQuery(undefined, {
     retry: false,
@@ -266,7 +280,9 @@ export default function Billing() {
   // added after them is skipped on the first render and React throws
   // "Rendered more hooks than during the previous render" once data arrives.
   const usage = trpc.usage.status.useQuery(undefined, { retry: false });
-  const [pending, setPending] = useState<"priority" | "portal" | "boost" | null>(null);
+  const [pending, setPending] = useState<
+    "priority" | "portal" | "boost" | null
+  >(null);
   const [pendingBoost, setPendingBoost] = useState<number | null>(null);
 
   const buyPriority = trpc.billing.purchasePriority.useMutation({
@@ -279,7 +295,9 @@ export default function Billing() {
     },
   });
 
-  const boostStatus = trpc.billing.boostStatus.useQuery(undefined, { retry: false });
+  const boostStatus = trpc.billing.boostStatus.useQuery(undefined, {
+    retry: false,
+  });
   const buyBoost = trpc.billing.purchaseBoost.useMutation({
     onSuccess: ({ url }) => {
       window.location.href = url;
@@ -353,13 +371,15 @@ export default function Billing() {
   const proPrice = formatPrice(data?.priceCents ?? 998);
   // The current-plan card's headline and sub-line, resolved once so the JSX
   // below stays readable.
-  const planName = accessFromRole
-    ? t("layout.plan.admin")
-    : isPaid
-      ? t("billing.current.paid")
-      : plan === "plus"
-        ? t("billing.current.plus")
-        : t("billing.current.free");
+  const planName = isDeveloper
+    ? t("layout.plan.developer")
+    : accessFromRole
+      ? t("layout.plan.admin")
+      : isPaid
+        ? t("billing.current.paid")
+        : plan === "plus"
+          ? t("billing.current.plus")
+          : t("billing.current.free");
   const planDetail = hasSubscription
     ? periodEnd
       ? data?.cancelAtPeriodEnd
@@ -418,12 +438,19 @@ export default function Billing() {
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">
                   {planDetail}
                 </p>
-                {currentMultiplier != null && (
+                {isDeveloper ? (
                   <p className="mt-2 text-[11px] font-semibold text-primary">
-                    {t("billing.current.usageTier", {
-                      multiplier: currentMultiplier,
-                    })}
+                    {t("billing.usage.unlimited")} ·{" "}
+                    {t("billing.plan.pro.name")}
                   </p>
+                ) : (
+                  currentMultiplier != null && (
+                    <p className="mt-2 text-[11px] font-semibold text-primary">
+                      {t("billing.current.usageTier", {
+                        multiplier: currentMultiplier,
+                      })}
+                    </p>
+                  )
                 )}
               </div>
               <div className="grid size-11 shrink-0 place-items-center rounded-full bg-primary/10 text-primary ring-1 ring-primary/15">
@@ -451,158 +478,170 @@ export default function Billing() {
           <UsagePanel />
         </div>
 
-        {/* Buyable usage tiers */}
-        <div className="relative">
-          <h2 className="mb-4 text-lg font-bold tracking-tight">
-            {t("billing.plans.title")}
-          </h2>
-          <div className="grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <PlanCard
-              name={t("billing.plan.free.name")}
-              price={t("billing.plan.free.price")}
-              period={t("billing.plan.free.period")}
-              body={t("billing.plan.free.body")}
-              features={[
-                t("billing.plan.free.feature.1"),
-                t("billing.plan.free.feature.2"),
-                t("billing.plan.free.feature.3"),
-              ]}
-              cta={t("billing.plan.free.cta")}
-              currentLabel={
-                !hasPaidAccess
-                  ? t("billing.plan.free.cta")
-                  : t("billing.plan.free.included")
-              }
-              onSelect={() => setLocation("/app")}
-              busy={false}
-              disabled
-            />
+        {!isDeveloper && (
+          <>
+            {/* Buyable usage tiers */}
+            <div className="relative">
+              <h2 className="mb-4 text-lg font-bold tracking-tight">
+                {t("billing.plans.title")}
+              </h2>
+              <div className="grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-4">
+                <PlanCard
+                  name={t("billing.plan.free.name")}
+                  price={t("billing.plan.free.price")}
+                  period={t("billing.plan.free.period")}
+                  body={t("billing.plan.free.body")}
+                  features={[
+                    t("billing.plan.free.feature.1"),
+                    t("billing.plan.free.feature.2"),
+                    t("billing.plan.free.feature.3"),
+                  ]}
+                  cta={t("billing.plan.free.cta")}
+                  currentLabel={
+                    !hasPaidAccess
+                      ? t("billing.plan.free.cta")
+                      : t("billing.plan.free.included")
+                  }
+                  onSelect={() => setLocation("/app")}
+                  busy={false}
+                  disabled
+                />
 
-            <PlanCard
-              name={t("billing.plan.plus.name")}
-              price={plusPrice}
-              period={t("billing.plan.plus.period")}
-              body={t("billing.plan.plus.body")}
-              features={[
-                t("billing.plan.plus.feature.1"),
-                t("billing.plan.plus.feature.2"),
-                t("billing.plan.plus.feature.3"),
-              ]}
-              cta={t("billing.plan.plus.cta")}
-              currentLabel={plan === "plus" ? t("billing.plan.plus.active") : undefined}
-              onSelect={() => setLocation("/checkout?product=plus")}
-              busy={false}
-              disabled={!data?.configured}
-            />
+                <PlanCard
+                  name={t("billing.plan.plus.name")}
+                  price={plusPrice}
+                  period={t("billing.plan.plus.period")}
+                  body={t("billing.plan.plus.body")}
+                  features={[
+                    t("billing.plan.plus.feature.1"),
+                    t("billing.plan.plus.feature.2"),
+                    t("billing.plan.plus.feature.3"),
+                  ]}
+                  cta={t("billing.plan.plus.cta")}
+                  currentLabel={
+                    plan === "plus" ? t("billing.plan.plus.active") : undefined
+                  }
+                  onSelect={() => setLocation("/checkout?product=plus")}
+                  busy={false}
+                  disabled={!data?.configured}
+                />
 
-            <PlanCard
-              name={t("billing.plan.pro.name")}
-              price={proPrice}
-              period={t("billing.plan.pro.period")}
-              body={t("billing.plan.pro.body")}
-              features={[
-                t("billing.plan.pro.feature.1"),
-                t("billing.plan.pro.feature.2"),
-                t("billing.plan.pro.feature.3"),
-              ]}
-              badge={t("billing.plan.popular")}
-              highlighted
-              cta={t("billing.plan.pro.cta")}
-              currentLabel={
-                proAccess ? t("billing.plan.pro.active") : undefined
-              }
-              onSelect={() => setLocation("/checkout?product=pro")}
-              busy={false}
-              disabled={!data?.configured}
-            />
+                <PlanCard
+                  name={t("billing.plan.pro.name")}
+                  price={proPrice}
+                  period={t("billing.plan.pro.period")}
+                  body={t("billing.plan.pro.body")}
+                  features={[
+                    t("billing.plan.pro.feature.1"),
+                    t("billing.plan.pro.feature.2"),
+                    t("billing.plan.pro.feature.3"),
+                  ]}
+                  badge={t("billing.plan.popular")}
+                  highlighted
+                  cta={t("billing.plan.pro.cta")}
+                  currentLabel={
+                    proAccess ? t("billing.plan.pro.active") : undefined
+                  }
+                  onSelect={() => setLocation("/checkout?product=pro")}
+                  busy={false}
+                  disabled={!data?.configured}
+                />
 
-            <PlanCard
-              name={t("billing.plan.priority.name")}
-              price="$4.99"
-              period={t("billing.plan.priority.period")}
-              body={t("billing.plan.priority.body")}
-              features={[
-                t("billing.plan.priority.feature.1"),
-                t("billing.plan.priority.feature.2"),
-                t("billing.plan.priority.feature.3"),
-              ]}
-              cta={t("billing.plan.priority.cta")}
-              currentLabel={
-                priorityActive || priorityArmed
-                  ? t("billing.plan.priority.active")
-                  : undefined
-              }
-              onSelect={() => {
-                setPending("priority");
-                buyPriority.mutate();
-              }}
-              busy={pending === "priority" && buyPriority.isPending}
-              disabled={!data?.configured}
-            />
-          </div>
-        </div>
+                <PlanCard
+                  name={t("billing.plan.priority.name")}
+                  price="$4.99"
+                  period={t("billing.plan.priority.period")}
+                  body={t("billing.plan.priority.body")}
+                  features={[
+                    t("billing.plan.priority.feature.1"),
+                    t("billing.plan.priority.feature.2"),
+                    t("billing.plan.priority.feature.3"),
+                  ]}
+                  cta={t("billing.plan.priority.cta")}
+                  currentLabel={
+                    priorityActive || priorityArmed
+                      ? t("billing.plan.priority.active")
+                      : undefined
+                  }
+                  onSelect={() => {
+                    setPending("priority");
+                    buyPriority.mutate();
+                  }}
+                  busy={pending === "priority" && buyPriority.isPending}
+                  disabled={!data?.configured}
+                />
+              </div>
+            </div>
 
-        {/* Usage boosts (top-ups) */}
-        <div className="relative">
-          <h2 className="mb-2 text-lg font-bold tracking-tight">
-            {t("billing.boosts.title")}
-          </h2>
-          <p className="mb-4 text-xs leading-5 text-muted-foreground">
-            {t("billing.boosts.subtitle")}
-          </p>
-          {boostStatus.data?.multiplier != null && boostStatus.data?.expiresAt && (
-            <p className="mb-4 text-xs font-semibold text-primary">
-              {t("billing.boosts.active", {
-                multiplier: boostStatus.data.multiplier,
-                date: new Date(boostStatus.data.expiresAt).toLocaleDateString(locale, {
-                  year: "numeric",
-                  month: "long",
-                  day: "numeric",
-                }),
-              })}
-            </p>
-          )}
-          <div className="grid items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {[1.5, 2, 3, 5].map(mult => {
-              const priceCents = Math.round(499 * mult);
-              const busy = pending === "boost" && pendingBoost === mult && buyBoost.isPending;
-              return (
-                <section
-                  key={mult}
-                  className="rise-in flex flex-col rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-6"
-                >
-                  <p className="text-sm font-bold">
-                    {t("billing.boost.name", { multiplier: mult })}
+            {/* Usage boosts (top-ups) */}
+            <div className="relative">
+              <h2 className="mb-2 text-lg font-bold tracking-tight">
+                {t("billing.boosts.title")}
+              </h2>
+              <p className="mb-4 text-xs leading-5 text-muted-foreground">
+                {t("billing.boosts.subtitle")}
+              </p>
+              {boostStatus.data?.multiplier != null &&
+                boostStatus.data?.expiresAt && (
+                  <p className="mb-4 text-xs font-semibold text-primary">
+                    {t("billing.boosts.active", {
+                      multiplier: boostStatus.data.multiplier,
+                      date: new Date(
+                        boostStatus.data.expiresAt
+                      ).toLocaleDateString(locale, {
+                        year: "numeric",
+                        month: "long",
+                        day: "numeric",
+                      }),
+                    })}
                   </p>
-                  <div className="mt-3 flex items-end gap-1.5">
-                    <span className="text-3xl font-extrabold tracking-tight">
-                      {formatPrice(priceCents)}
-                    </span>
-                    <span className="pb-1 text-xs text-muted-foreground">
-                      {t("billing.boost.period")}
-                    </span>
-                  </div>
-                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                    {t("billing.boost.body", { multiplier: mult })}
-                  </p>
-                  <Button
-                    className="mt-5 w-full"
-                    variant="outline"
-                    onClick={() => {
-                      setPending("boost");
-                      setPendingBoost(mult);
-                      buyBoost.mutate({ multiplier: mult });
-                    }}
-                    disabled={!data?.configured || buyBoost.isPending}
-                  >
-                    {busy && <Loader2 size={15} className="animate-spin" />} {" "}
-                    {t("billing.boost.cta")}
-                  </Button>
-                </section>
-              );
-            })}
-          </div>
-        </div>
+                )}
+              <div className="grid items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {[1.5, 2, 3, 5].map(mult => {
+                  const priceCents = Math.round(499 * mult);
+                  const busy =
+                    pending === "boost" &&
+                    pendingBoost === mult &&
+                    buyBoost.isPending;
+                  return (
+                    <section
+                      key={mult}
+                      className="rise-in flex flex-col rounded-2xl border bg-card p-5 text-card-foreground shadow-[0_4px_14px_rgba(10,10,10,0.05)] sm:p-6"
+                    >
+                      <p className="text-sm font-bold">
+                        {t("billing.boost.name", { multiplier: mult })}
+                      </p>
+                      <div className="mt-3 flex items-end gap-1.5">
+                        <span className="text-3xl font-extrabold tracking-tight">
+                          {formatPrice(priceCents)}
+                        </span>
+                        <span className="pb-1 text-xs text-muted-foreground">
+                          {t("billing.boost.period")}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                        {t("billing.boost.body", { multiplier: mult })}
+                      </p>
+                      <Button
+                        className="mt-5 w-full"
+                        variant="outline"
+                        onClick={() => {
+                          setPending("boost");
+                          setPendingBoost(mult);
+                          buyBoost.mutate({ multiplier: mult });
+                        }}
+                        disabled={!data?.configured || buyBoost.isPending}
+                      >
+                        {busy && <Loader2 size={15} className="animate-spin" />}{" "}
+                        {t("billing.boost.cta")}
+                      </Button>
+                    </section>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
 
         <section className="rise-in relative flex items-start gap-3 rounded-2xl border bg-muted/20 p-5">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />

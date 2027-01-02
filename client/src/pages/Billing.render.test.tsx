@@ -8,6 +8,7 @@ const mutation = { mutate: vi.fn(), isPending: false };
 
 /** Swapped per test so every tier's view can be rendered. */
 const state = vi.hoisted(() => ({
+  role: "user" as "user" | "admin" | "developer",
   subscription: {
     data: {
       plan: "free" as "free" | "plus" | "paid",
@@ -24,8 +25,18 @@ const state = vi.hoisted(() => ({
       usage: { tier: "free", multiplier: 1, dailyLimitUnits: 5_000 },
       plans: [
         { plan: "free", multiplier: 1, priceCents: 0, dailyLimitUnits: 5_000 },
-        { plan: "plus", multiplier: 1.5, priceCents: 749, dailyLimitUnits: 7_500 },
-        { plan: "paid", multiplier: 2, priceCents: 998, dailyLimitUnits: 10_000 },
+        {
+          plan: "plus",
+          multiplier: 1.5,
+          priceCents: 749,
+          dailyLimitUnits: 7_500,
+        },
+        {
+          plan: "paid",
+          multiplier: 2,
+          priceCents: 998,
+          dailyLimitUnits: 10_000,
+        },
       ],
     },
     isLoading: false,
@@ -69,8 +80,14 @@ const state = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/_core/hooks/useAuth", () => ({
+  useAuth: () => ({ user: { role: state.role } }),
+}));
+
 vi.mock("@/components/DashboardLayout", () => ({
-  default: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
+  default: ({ children }: { children: React.ReactNode }) => (
+    <main>{children}</main>
+  ),
 }));
 
 vi.mock("@/lib/trpc", () => ({
@@ -78,7 +95,14 @@ vi.mock("@/lib/trpc", () => ({
     billing: {
       subscription: { useQuery: () => state.subscription },
       status: { useQuery: () => state.priority },
-      boostStatus: { useQuery: () => ({ data: { multiplier: null, expiresAt: null }, isLoading: false, isError: false, refetch: vi.fn() }) },
+      boostStatus: {
+        useQuery: () => ({
+          data: { multiplier: null, expiresAt: null },
+          isLoading: false,
+          isError: false,
+          refetch: vi.fn(),
+        }),
+      },
       purchasePriority: { useMutation: () => mutation },
       purchaseBoost: { useMutation: () => mutation },
       portal: { useMutation: () => mutation },
@@ -157,7 +181,12 @@ describe("Billing hook order", () => {
     const firstReturn = body.search(/\breturn\b/);
     expect(firstReturn).toBeGreaterThan(-1);
     const afterFirstReturn = body.slice(firstReturn);
-    for (const hook of ["useQuery(", "useMutation(", "useState(", "useEffect("]) {
+    for (const hook of [
+      "useQuery(",
+      "useMutation(",
+      "useState(",
+      "useEffect(",
+    ]) {
       expect(
         afterFirstReturn.includes(hook),
         `${hook} is called after an early return in Billing.tsx`
@@ -169,6 +198,7 @@ describe("Billing hook order", () => {
 describe("Billing page", () => {
   beforeEach(() => {
     freeAccount();
+    state.role = "user";
     state.priority.data.priority = false;
     state.priority.data.armed = false;
     state.subscription.isLoading = false;
@@ -177,6 +207,8 @@ describe("Billing page", () => {
   it("lists every usage tier for a free account", () => {
     const markup = renderToStaticMarkup(<Billing />);
     expect(markup).toContain("Plans &amp; usage");
+    expect(markup).toContain("You are on the 1x usage trial.");
+    expect(markup).not.toContain(">Developer<");
     expect(markup).toContain("Nova Plus");
     expect(markup).toContain("Nova Pro");
     expect(markup).toContain("Priority");
@@ -188,6 +220,22 @@ describe("Billing page", () => {
     expect(markup).not.toContain("Manage subscription");
   });
 
+  it("shows Developer with unlimited Pro access on a raw free subscription", () => {
+    operatorAccount();
+    state.role = "developer";
+    const markup = renderToStaticMarkup(<Billing />);
+    expect(markup).toContain(">Developer<");
+    expect(markup).toContain("Unlimited usage");
+    expect(markup).toContain("Nova Pro");
+    expect(markup).toContain("Included with your operator access.");
+    expect(markup).not.toContain("Upgrade to");
+    expect(markup).not.toContain("1x usage");
+    expect(markup).not.toContain("trial");
+    expect(markup).not.toContain("Manage subscription");
+    expect(state.subscription.data.plan).toBe("free");
+    expect(state.subscription.data.currentPeriodEnd).toBeNull();
+  });
+
   it("shows today's usage as a percentage, never a credit balance", () => {
     freeAccount();
     const markup = renderToStaticMarkup(<Billing />);
@@ -195,7 +243,7 @@ describe("Billing page", () => {
     expect(markup).toContain("25% used");
     expect(markup).toContain("10,000 input");
     expect(markup).toContain("2,000 output");
-    expect(markup).toContain("role=\"progressbar\"");
+    expect(markup).toContain('role="progressbar"');
     // No balance language survives anywhere on the page.
     expect(markup).not.toContain("available");
     expect(markup).not.toContain("Set aside");
@@ -222,7 +270,9 @@ describe("Billing page", () => {
     expect(markup).toContain("Admin");
     expect(markup).toContain("Included with your operator access.");
     expect(markup).toContain("Unlimited");
-    expect(markup).toContain("No daily limit - every premium model is unlocked.");
+    expect(markup).toContain(
+      "No daily limit - every premium model is unlocked."
+    );
     expect(markup).not.toContain("You are on the 1x usage trial.");
     expect(markup).not.toContain("available");
     // There is no Whop membership to manage, and Pro is already held.

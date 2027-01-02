@@ -62,6 +62,7 @@ export const zh: Translations = {
   "layout.plan.plus": "Plus",
   "layout.plan.pro": "专业",
   "layout.plan.admin": "管理员",
+  "layout.plan.developer": "Developer",
   "layout.plan.current": "当前",
   "layout.plan.locked": "已锁定",
   "layout.plan.manage": "管理您的套餐",

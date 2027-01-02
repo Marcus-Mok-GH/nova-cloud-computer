@@ -62,6 +62,7 @@ export const hi: Translations = {
   "layout.plan.plus": "प्लस",
   "layout.plan.pro": "प्रो",
   "layout.plan.admin": "प्रशासक",
+  "layout.plan.developer": "Developer",
   "layout.plan.current": "वर्तमान",
   "layout.plan.locked": "लॉक्ड",
   "layout.plan.manage": "अपना प्लान प्रबंधित करें",

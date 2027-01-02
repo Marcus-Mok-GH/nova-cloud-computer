@@ -316,18 +316,26 @@ export function useWorkspaceChat({
       // 30-second window's stale cadence instead of noticing the run.
       staleTime: 0,
       refetchOnWindowFocus: true,
-      refetchInterval: query =>
-        Boolean(chatId)
-          ? runStatusIntervalMs({
-              active: Boolean(query.state.data?.active),
-              // A queued turn has no live run row yet; keep polling fast while
-              // its notice is up, or the worker can finish between slow polls
-              // and the reply waits for a manual refresh.
-              queued: Boolean(queueNotice),
-              streaming: isStreaming,
-            })
-          : false,
-      refetchIntervalInBackground: false,
+      refetchInterval: query => {
+        if (!chatId) return false;
+        // A turn can finish while this tab is in the background. Keep a slow
+        // background poll so the tab badge can settle; foreground cadence is
+        // unchanged.
+        if (
+          typeof document !== "undefined" &&
+          document.visibilityState === "hidden"
+        )
+          return 10_000;
+        return runStatusIntervalMs({
+          active: Boolean(query.state.data?.active),
+          // A queued turn has no live run row yet; keep polling fast while
+          // its notice is up, or the worker can finish between slow polls
+          // and the reply waits for a manual refresh.
+          queued: Boolean(queueNotice),
+          streaming: isStreaming,
+        });
+      },
+      refetchIntervalInBackground: true,
     }
   );
   // The ledger poll is a fallback, not the delivery path: text, tool lines and

@@ -72,6 +72,7 @@ import {
 import { exchangeNeonVerifierAndGetJwt, neonAuth } from "@/lib/neonAuth";
 import { toast } from "sonner";
 import { useWorkspaceChat } from "@/hooks/useWorkspaceChat";
+import { useAgentDoneTabBadge } from "@/hooks/useAgentDoneTabBadge";
 import { dragCarriesFiles, isDesktopDragDrop } from "@/lib/fileAttachments";
 import {
   AttachmentTray,
@@ -251,6 +252,14 @@ export default function Workspace() {
     dismissEnvVarRequest,
     fulfillingEnvVarRequest,
   } = useWorkspaceChat({ chatId, utils, computer });
+
+  // A finished run that landed while the reader was in another tab gets a red
+  // dot on the tab icon. Queue admission counts as busy so a queued turn's
+  // early [DONE] cannot badge before the worker actually starts.
+  useAgentDoneTabBadge({
+    chatId,
+    isWorking: agentIsWorking || Boolean(queueNotice),
+  });
 
   // Keep these hooks above route-dependent returns: switching between the
   // overview and a chat must not change the number of hooks in this component.

@@ -7,6 +7,7 @@
 const BADGE_MARKER = "data-nova-agent-done-favicon";
 const originalHrefs = new WeakMap<HTMLLinkElement, string>();
 const pendingLinks = new WeakSet<HTMLLinkElement>();
+const generations = new WeakMap<HTMLLinkElement, number>();
 
 export type AgentDoneBadgeState = {
   /** A run was working and has since settled. */
@@ -37,6 +38,12 @@ export function shouldShowAgentDoneBadge({
   return runSettled && (tabHidden || !hasFocus);
 }
 
+function bumpGeneration(link: HTMLLinkElement): number {
+  const next = (generations.get(link) ?? 0) + 1;
+  generations.set(link, next);
+  return next;
+}
+
 /**
  * Remember the current icon and mark it as badge-ready. The image itself is
  * still loaded by {@link setAgentDoneFavicon}; separating the two keeps the
@@ -48,6 +55,8 @@ export function prepareAgentDoneFavicon(
   if (!link || isAgentDoneFavicon(link)) return null;
   const originalHref = link.href;
   if (!originalHref) return null;
+  // Invalidate any older swap for this icon before starting a new one.
+  bumpGeneration(link);
   originalHrefs.set(link, originalHref);
   pendingLinks.add(link);
   link.setAttribute(BADGE_MARKER, "1");
@@ -56,9 +65,11 @@ export function prepareAgentDoneFavicon(
 
 export function applyAgentDoneFavicon(
   link: HTMLLinkElement | null | undefined,
-  dataUrl: string
+  dataUrl: string,
+  generation?: number
 ): void {
   if (!link || !isAgentDoneFavicon(link) || !pendingLinks.has(link)) return;
+  if (generation !== undefined && generations.get(link) !== generation) return;
   link.href = dataUrl;
   pendingLinks.delete(link);
 }
@@ -66,7 +77,10 @@ export function applyAgentDoneFavicon(
 export function restoreAgentDoneFavicon(
   link: HTMLLinkElement | null | undefined
 ): void {
-  if (!link || !isAgentDoneFavicon(link)) return;
+  if (!link) return;
+  // Any in-flight image callback must not apply after a restore/clear.
+  bumpGeneration(link);
+  if (!isAgentDoneFavicon(link)) return;
   const originalHref = originalHrefs.get(link);
   pendingLinks.delete(link);
   link.removeAttribute(BADGE_MARKER);
@@ -135,11 +149,12 @@ export function setAgentDoneFavicon(
       resolve();
       return;
     }
+    const generation = generations.get(link) ?? 0;
 
     const image = new Image();
     image.onload = () => {
       try {
-        applyAgentDoneFavicon(link, badgeImageDataUrl(image));
+        applyAgentDoneFavicon(link, badgeImageDataUrl(image), generation);
         resolve();
       } catch (error) {
         restoreAgentDoneFavicon(link);

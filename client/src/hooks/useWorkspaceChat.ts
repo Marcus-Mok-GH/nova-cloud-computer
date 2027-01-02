@@ -325,7 +325,7 @@ export function useWorkspaceChat({
           typeof document !== "undefined" &&
           document.visibilityState === "hidden"
         )
-          return 20_000;
+          return 10_000;
         return runStatusIntervalMs({
           active: Boolean(query.state.data?.active),
           // A queued turn has no live run row yet; keep polling fast while

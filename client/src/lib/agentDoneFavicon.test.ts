@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyAgentDoneFavicon,
   clearAgentDoneFavicon,
@@ -8,6 +8,7 @@ import {
   prepareAgentDoneFavicon,
   rebaseAgentDoneFavicon,
   restoreAgentDoneFavicon,
+  setAgentDoneFavicon,
   shouldShowAgentDoneBadge,
 } from "./agentDoneFavicon";
 
@@ -17,6 +18,11 @@ function favicon(href = "/favicon-32.png") {
   link.href = href;
   return link;
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("agent done tab favicon", () => {
   it("marks the icon, applies the badge, and restores the original", () => {
@@ -54,6 +60,45 @@ describe("agent done tab favicon", () => {
     rebaseAgentDoneFavicon(link);
     clearAgentDoneFavicon(link);
     expect(new URL(link.href).pathname).toBe("/favicon-dark-32.png");
+  });
+
+  it("ignores an in-flight icon swap after a restore", async () => {
+    const link = favicon();
+    const original = link.href;
+
+    class FakeImage {
+      onload: (() => void) | null = null;
+      naturalWidth = 32;
+      naturalHeight = 32;
+      constructor() {
+        image = this;
+      }
+      set src(_value: string) {}
+    }
+
+    let image: FakeImage | undefined;
+    vi.stubGlobal("Image", FakeImage);
+    const context = {
+      drawImage: vi.fn(),
+      beginPath: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      context as unknown as CanvasRenderingContext2D
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(
+      "data:image/png;base64,NEW"
+    );
+
+    const pending = setAgentDoneFavicon(link);
+    restoreAgentDoneFavicon(link);
+    image?.onload?.();
+    await pending;
+
+    expect(isAgentDoneFavicon(link)).toBe(false);
+    expect(link.href).toBe(original);
   });
 
   it("only shows while settled and the reader is away", () => {

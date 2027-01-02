@@ -117,7 +117,7 @@ export async function loadOrCreateUserFromIdentity(
     return { disposableRejected: true };
   }
   if (!user || needsSignInRefresh(user.lastSignedIn)) {
-    await upsertUser({ ...identity, loginMethod: "neon_email_otp", lastSignedIn: new Date(), signupIp: clientIp ?? null });
+    await upsertUser({ ...identity, openId: user?.openId ?? identity.openId, loginMethod: "neon_email_otp", lastSignedIn: new Date(), signupIp: clientIp ?? null });
     user = await getUserByOpenId(identity.openId);
     if (user?.bannedAt) return { banned: true };
   }

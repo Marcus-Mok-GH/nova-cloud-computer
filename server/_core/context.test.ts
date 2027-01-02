@@ -143,6 +143,24 @@ describe("loadOrCreateUserFromIdentity", () => {
     mocks.ensureUserWorkspaceProvisioned.mockResolvedValue(undefined);
   });
 
+  it("keeps the canonical user when a legacy subject needs a sign-in refresh", async () => {
+    const canonical = storedUser({
+      id: 42, openId: "canonical-subject", name: "Member",
+      email: "member@example.com", role: "user", lastSignedIn: new Date(0),
+    });
+    mocks.getUserByOpenId.mockResolvedValue(canonical);
+    const { loadOrCreateUserFromIdentity } = await import("./context");
+    const result = await loadOrCreateUserFromIdentity({
+      openId: "legacy-subject", name: "Member", email: "member@example.com",
+    }, undefined, { provisionWorkspace: false });
+
+    expect(result && "user" in result && result.user).toBe(canonical);
+    expect(mocks.adoptUserByEmail).not.toHaveBeenCalled();
+    expect(mocks.upsertUser).toHaveBeenCalledTimes(1);
+    expect(mocks.upsertUser).toHaveBeenCalledWith(expect.objectContaining({ openId: "canonical-subject" }));
+    expect(mocks.getUserByOpenId.mock.calls).toEqual([["legacy-subject"], ["legacy-subject"]]);
+  });
+
   it("refuses a first-time throwaway mailbox instead of creating a row", async () => {
     mocks.getUserByOpenId.mockResolvedValue(null);
     const { loadOrCreateUserFromIdentity } = await import("./context");

@@ -603,6 +603,13 @@
       "when": 1799018460000,
       "tag": "0085_test_account_session_epoch",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1799018520000,
+      "tag": "0086_user_identity_aliases",
+      "breakpoints": true
     }
   ]
 }

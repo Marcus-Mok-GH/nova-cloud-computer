@@ -3,11 +3,11 @@
 Nova normally serves every query from the primary Postgres (Neon) behind
 `DATABASE_URL`. When the primary goes away — most commonly when the Neon
 project's monthly data-transfer allowance is exhausted and its compute is
-suspended — the app can fail over to a warm standby kept current with logical
-replication. The chain holds up to twenty standbys, each in its own Neon project
+suspended — the app can fail over to a warm standby kept current by runtime
+chain sync. The chain holds up to twenty standbys, each in its own Neon project
 with its own quota: set `BACKUP_DATABASE_URL` (first standby),
-`BACKUP2_DATABASE_URL`, …, `BACKUP20_DATABASE_URL` (each with an optional
-`_UNPOOLED` twin for DDL), and the pool routes around the outage
+`BACKUP2_DATABASE_URL`, …, `BACKUP20_DATABASE_URL` (each requiring an
+`_UNPOOLED` twin for DDL when its application URL is pooled), and the pool routes around the outage
 automatically. `/api/health` and the admin console name the hop that answered:
 `primary`, `backup`, `backup2`, … `backup20`.
 
@@ -136,74 +136,48 @@ but do not close them:
   (bootstrap does this) and treat any pre-existing divergence as manual
   reconciliation work.
 
-## Why the standby does not double the egress usage
+## Quotas and sync traffic
 
-The 5 GB transfer allowance is **per Neon project**, not per account. Keep the
-standby in a **separate Neon project** (a second free project in another
-organization, or any other Postgres host) and it has its own allowance.
-
-While the primary is up, the standby consumes only the replication stream —
-the logical changes your workload writes (WAL), typically tens to low hundreds
-of MB/month for a chat workload versus the ~5 GB of query result egress. When
-the primary is suspended, replication stops (nothing left to send) and the app
-serves from the standby's own untouched quota.
+Each standby should be a separate Neon project (or another independent Postgres
+host), so it has its own quota. Runtime chain sync uses ordinary database
+connections and queries to read the serving journal and write other hops; do
+not assume that it is a free logical-replication stream. Keep chain sync as the
+single row-data movement mechanism: logical replication alongside it can
+apply the same writes twice.
 
 ## One-time setup
 
-Requires `psql`, `pg_dump`, and `pg_isready` on PATH (Postgres 16 client tools).
+1. Create or choose each standby database. Keep the numbering consistent with
+   its `BACKUPn_DATABASE_URL` variable; gaps are allowed.
+2. In the Vercel Production environment, set the pooled
+   `BACKUPn_DATABASE_URL` and its direct `_UNPOOLED` twin for every
+   hop that should participate. The twin is required when the application URL
+   is pooled; a direct application URL needs no twin.
+   Configure the matching `NEON_AUTH_BACKUPn_BASE_URL`
+   too when Neon Auth is used.
+3. Redeploy. On server startup (or the first database-backed serverless
+   request), the runtime migrator applies committed schema migrations to the
+   primary and every configured hop. An unavailable hop is retried
+   automatically after a five-minute backoff; it is not necessary to run SQL
+   manually for each backup.
+4. Runtime chain sync installs its journal/triggers and catches up reachable
+   hops. Check `/api/health` or the admin Database card for the serving hop
+   and read per-hop sync lag from the `chainSync` field of the admin-only
+   `admin.databaseStatus` API; neither health nor the card displays lag.
 
-```bash
-# Primary (the project Vercel already points at) and a fresh standby project:
-export DATABASE_URL="postgresql://…primary…"        # direct, un-pooled URL
-export BACKUP_DATABASE_URL="postgresql://…standby…"
-export BACKUP3_DATABASE_URL="postgresql://…standby-3…"
-export BACKUP4_DATABASE_URL="postgresql://…standby-4…"
-export BACKUP5_DATABASE_URL="postgresql://…standby-5…"
-export BACKUP6_DATABASE_URL="postgresql://…standby-6…"
-./scripts/setup-db-replication.sh            # every configured BACKUP*_DATABASE_URL
-# ./scripts/setup-db-replication.sh 3 4 5 6  # or only the named standbys
-```
-
-The script:
-
-1. Enables logical replication on the primary (requires the project-owner
-   connection string) and creates the `nova_backup_pub` publication plus the
-   per-standby replication slots (`nova_backup_slot`, `nova_backup2_slot`,
-   … `nova_backup6_slot`).
-2. Applies the schema to each standby (schema-only `pg_dump` — DDL does not
-   replicate).
-3. Creates the per-standby subscriptions (`nova_backup_sub`,
-   `nova_backup2_sub`, …). The initial table copy is a one-time full read of
-   the primary (~the size of your data) counted against the primary's
-   allowance; after that only the change stream flows. Re-running the script
-   is safe: it skips objects that exist and re-enables disabled
-   subscriptions.
-4. Waits for the initial copy to finish and prints `pg_stat_replication`.
-
-Run `scripts/verify-db-sync.sh` afterwards (and any time) to compare every
-standby's row counts and migration ledger with the primary and report the
-replication lag; it exits non-zero when anything differs.
-
-Then set the matching variables in the Vercel project (Production) and
-redeploy:
-
-```bash
-npx vercel env add BACKUP3_DATABASE_URL production          # pooled URL
-npx vercel env add BACKUP3_DATABASE_URL_UNPOOLED production # direct URL
-# ... BACKUP4, BACKUP5, BACKUP6, and so on, up to BACKUP20
-# Neon Auth for the same hop (each standby has its own Neon Auth instance):
-npx vercel env add NEON_AUTH_BACKUP3_BASE_URL production
-```
+Only databases whose URLs are configured in the running app can be reached;
+adding a Neon project by itself does not add it to the chain.
 
 ## Caveats
 
-- **DDL does not replicate.** After any schema migration, apply it to every
-  standby too: `DATABASE_URL=$BACKUP3_DATABASE_URL_UNPOOLED pnpm exec tsx scripts/apply-schema.ts`
-  (repeat per hop; `pnpm run db:migrate:deploy` only migrates the primary).
-  Drifted schema makes a standby fail in confusing ways mid-outage.
-- **Sequences do not replicate.** Logical replication carries row data, not
-  sequence positions. After a failback, re-sync sequences on the primary (see
-  the failback procedure) or inserts will collide.
+- **Schema migrations are automatic for configured hops.** The runtime
+  migrator applies each committed migration to the primary, serving standby,
+  and all other configured URLs. Unavailable hops are retried after a
+  five-minute backoff. `pnpm run db:migrate:deploy` remains primary-only; a
+  database with no configured URL cannot be discovered or migrated.
+- **Sequences.** Runtime chain-sync catch-up sweeps reset sequence positions.
+  If data is copied outside that mechanism, reset the affected sequences before
+  allowing inserts.
 - **Neon Auth.** If the deployment uses Neon Auth, the auth tables live in the
   primary's managed schema and are not replicated. Every standby in the chain
   is its own Neon project with its own Neon Auth instance: point
@@ -212,11 +186,9 @@ npx vercel env add NEON_AUTH_BACKUP3_BASE_URL production
   database chain. A standby's identity directory starts empty (see
   "Login verification" below). Session cookies are HMAC-verified locally, so
   existing sessions keep working on a cold hop.
-- **Cooling off writes.** The standby is read-mostly: while failed over, the
-  app writes to it. Those writes do **not** flow back to the primary
-  automatically *by logical replication* — chain sync (above) is what flows
-  them back, by replaying the serving hop's journal to the primary before
-  failback.
+- **Cooling off writes.** While failed over, the app writes to the serving
+  standby. Chain sync replays those writes to the other configured hops,
+  including the primary, before the failback gate allows traffic to return.
 
 ## Failback procedure
 
@@ -238,58 +210,29 @@ again (new billing cycle / upgraded plan):
 3. Re-sync sequence positions on the primary, e.g.
    `SELECT setval(pg_get_serial_sequence('<table>','id'), (SELECT max(id) FROM <table>));`
    for every serial/identity column.
-4. Re-run the setup script's subscription step if the standby fell far behind
-   or the slot was dropped.
+4. If chain sync remains disabled, reconcile any additional backup data
+   separately before returning traffic; runtime catch-up is off in this mode.
 
 ## Second and further standbys (`BACKUP2_DATABASE_URL` … `BACKUP20_DATABASE_URL`)
 
-Further hops for the outage that takes **several** Neon databases down at
-once - the quota refusal is per project, but nova-neon and nova-backup have
-been known to exhaust theirs together. With `BACKUP_DATABASE_URL` set, the
-pool walks `primary -> backup -> backup2 -> ... -> backupN`, giving each hop
-its own cooldown (the earlier hops are re-probed after it expires; the last
-hop keeps answering even while cooling, so a chain never black-holes
-availability). `BACKUP3_DATABASE_URL` through `BACKUP20_DATABASE_URL` follow
-the same pattern, each with an optional `_UNPOOLED` twin and a
-`NEON_AUTH_BACKUPn_BASE_URL` for its own Neon Auth instance. The reconciler
-still only compares the primary with the first standby.
+Further hops handle an outage that takes several Neon projects down at once.
+The pool walks `primary -> backup -> backup2 -> ... -> backupN`; the runtime
+migrator applies schema changes to every configured hop, and chain sync copies
+row changes to every reachable hop. Each standby requires a direct
+`_UNPOOLED` URL for DDL when its application URL is pooled, and its own `NEON_AUTH_BACKUPn_BASE_URL` when Neon Auth
+is enabled. A database not configured in the running app is not reachable by
+either automatic process.
 
-Provisioning: the Neon API refuses `POST /projects` when the
-organization is managed by Vercel, so create it through Vercel instead:
+When an organisation is managed by Vercel, provision the Neon project through
+the Vercel integration, then add its pooled and direct URLs to the Production
+environment and redeploy. There is no per-backup `apply-schema` or manual row
+copy step with the default runtime chain sync.
 
-```bash
-npx vercel integration add neon --name nova-backup-2 --prefix BACKUP2 \
-  --no-env-pull
-DATABASE_URL=$BACKUP2_DATABASE_URL_UNPOOLED pnpm exec tsx scripts/apply-schema.ts
-npx vercel env add BACKUP2_DATABASE_URL production          # pooled URL
-npx vercel env add BACKUP2_DATABASE_URL_UNPOOLED production # direct URL
-```
-
-Caveats for the second standby:
-
-- **It is cold.** The replication subscription needs the primary
-  reachable, so it starts schema-only and only picks up writes made
-  while it is actively serving. Those writes do not flow back
-  automatically (same failback discipline as the first standby).
-- **Reconciliation stays primary <-> backup.** The reconciler compares
-  the primary pair; bring the second standby back in line with the
-  failback dump/reload procedure if it served traffic.
-- **Login verification.** Session cookies are HMAC-verified locally,
-  and a verified cookie re-provisions its missing identity row on a
-  cold standby (openId + name only; the next real sign-in refills the
-  email, same openId so failback cannot fork an account), so existing
-  sessions keep working. New sign-ins, OTP, and bearer/JWKS checks
-  need the Neon Auth service - on the primary project - and the proxy
-  and JWKS config now walk `NEON_AUTH_BASE_URL` ->
-  `NEON_AUTH_BACKUP_BASE_URL` -> `NEON_AUTH_BACKUP2_BASE_URL`: the
-  second backup's own Neon Auth instance (provisioned on
-  `nova-backup-2`), which answered JWKS 200 while both original
-  instances returned quota-402, so the network side of login
-  verification redirects to the backup backup database too. Its
-  identity directory starts empty; a subject minted there is adopted
-  into the existing row by email on the next real sign-in (#372), and
-  the standby sync must still include the `users` table (login
-  identity), not just workspace data.
+Each standby's Neon Auth identity directory is separate. Existing sessions
+can be verified locally and re-provision their database identity row on a
+cold hop; new sign-ins and JWKS verification require the matching
+`NEON_AUTH_BACKUPn_BASE_URL`. The row-sync chain includes the `users` table,
+so adopted identities can later sync back before failback.
 
 ## Inspecting the chain (`/app/admin/database`)
 
@@ -326,11 +269,11 @@ only `ok` plus the active backend name.
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Primary connection string (pooled). Required. |
-| `DATABASE_URL_UNPOOLED` | Primary direct URL (migrations). Optional. |
+| `DATABASE_URL_UNPOOLED` | Primary direct URL (migrations). Required when `DATABASE_URL` is pooled. |
 | `BACKUP_DATABASE_URL` | Standby connection string. When set, failover is enabled. |
 | `BACKUP2_DATABASE_URL` | Second standby (pooled). Optional third hop. |
-| `BACKUP2_DATABASE_URL_UNPOOLED` | Second standby direct URL (schema/DDL). Optional. |
-| `BACKUP3_DATABASE_URL` … `BACKUP20_DATABASE_URL` | Further standbys (pooled), each with an optional `_UNPOOLED` direct URL for DDL. Each one appends a hop. |
+| `BACKUP2_DATABASE_URL_UNPOOLED` | Second standby direct URL (schema/DDL). Required when its application URL is pooled. |
+| `BACKUP3_DATABASE_URL` … `BACKUP20_DATABASE_URL` | Further standbys (pooled), each requiring an `_UNPOOLED` direct URL for DDL when its application URL is pooled. Each one appends a hop. |
 | `NEON_AUTH_BACKUP_BASE_URL`, `NEON_AUTH_BACKUP2_BASE_URL` … `NEON_AUTH_BACKUP20_BASE_URL` | Each standby's own Neon Auth endpoint, in chain order. |
 | `NOVA_DB_FAILOVER_COOLDOWN_MS` | How long to stay on the standby before re-probing the primary (default 60000). |
 | `NOVA_DB_CHAIN_SYNC` | `off` disables runtime chain sync (and re-enables the legacy reconciler). Anything else leaves it on. |

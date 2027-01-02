@@ -69,7 +69,7 @@ function fullChatErrorLog(error: unknown): string {
  * the same prebuilt bundle that already ships and runs in production, instead
  * of pulling the migrator into the function's own module graph.
  */
-export { ensureDatabaseSchema } from "./migrate";
+export { ensureDatabaseSchema, ensureServingDatabaseSchema } from "./migrate";
 // Re-exported so the co-deployed Vercel function can kick the recovery sweep on any API traffic, so processes the platform killed earlier are resumed from the database.
 export { kickRunningProcessRecovery } from "./runningProcesses";
 // Re-exported so the co-deployed Vercel function can kick the automation

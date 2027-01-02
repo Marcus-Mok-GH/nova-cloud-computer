@@ -572,21 +572,21 @@ export async function ensureChainSyncSchema(
   const existingTriggers = new Set(
     existing.rows.map(row => `${String(row.table_name)}\u0000${String(row.trigger_name)}`)
   );
-  const triggerDdl: string[] = [];
   for (const table of tables) {
     const trigger = TRIGGER_PREFIX + table.name;
     if (existingTriggers.has(`${table.name}\u0000${trigger}`)) continue;
     const pkArg = quoteLiteral(table.pkColumns.join(","));
-    triggerDdl.push(
-      `DROP TRIGGER IF EXISTS ${quoteIdent(trigger)} ON public.${quoteIdent(table.name)}`,
-      `CREATE TRIGGER ${quoteIdent(trigger)}
-       AFTER INSERT OR UPDATE OR DELETE ON public.${quoteIdent(table.name)}
-       FOR EACH ROW EXECUTE FUNCTION public.${quoteIdent(JOURNAL_FUNCTION)}(${pkArg})`
+    // Replace one table's trigger atomically; do not let a failure or lock on
+    // one table roll back installs or hold locks for all the other tables.
+    await client.query(
+      [
+        `DROP TRIGGER IF EXISTS ${quoteIdent(trigger)} ON public.${quoteIdent(table.name)}`,
+        `CREATE TRIGGER ${quoteIdent(trigger)}
+         AFTER INSERT OR UPDATE OR DELETE ON public.${quoteIdent(table.name)}
+         FOR EACH ROW EXECUTE FUNCTION public.${quoteIdent(JOURNAL_FUNCTION)}(${pkArg})`,
+      ].join(";\n")
     );
   }
-  // With no parameter array, node-postgres uses simple-query mode, allowing
-  // the independent idempotent trigger statements to share one round trip.
-  if (triggerDdl.length > 0) await client.query(triggerDdl.join(";\n"));
 }
 
 /** Installs capture across independent connected hops without serial RTTs. */

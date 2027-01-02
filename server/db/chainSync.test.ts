@@ -321,7 +321,7 @@ describe("ensureChainSyncSchema", () => {
     }
   });
 
-  it("checks and installs all table triggers with a bounded number of database round trips", async () => {
+  it("batches catalog reads but installs each table trigger atomically", async () => {
     const db = new FakeDb();
     await ensureChainSyncSchema(db.client());
 
@@ -347,10 +347,13 @@ describe("ensureChainSyncSchema", () => {
     const triggerChecks = db.queries.filter(sql => /FROM pg_trigger/i.test(sql));
     expect(triggerChecks).toHaveLength(1);
 
-    const triggerInstall = db.queries.filter(sql => /CREATE TRIGGER/i.test(sql));
-    expect(triggerInstall).toHaveLength(1);
+    const triggerInstalls = db.queries.filter(sql => /CREATE TRIGGER/i.test(sql));
+    expect(triggerInstalls).toHaveLength(Object.keys(TABLE_DEFS).length);
     for (const table of Object.keys(TABLE_DEFS)) {
-      expect(triggerInstall[0]).toContain(`"nova_sync_journal_${table}"`);
+      const trigger = `"nova_sync_journal_${table}"`;
+      const install = triggerInstalls.find(sql => sql.includes(`CREATE TRIGGER ${trigger}`));
+      expect(install).toContain(`DROP TRIGGER IF EXISTS ${trigger}`);
+      expect(install).toContain(`CREATE TRIGGER ${trigger}`);
     }
   });
 
@@ -369,11 +372,25 @@ describe("ensureChainSyncSchema", () => {
 
     await ensureChainSyncSchema(client);
 
-    const triggerInstall = db.queries.find(sql => /CREATE TRIGGER/i.test(sql));
-    expect(triggerInstall).toBeDefined();
-    expect(triggerInstall).not.toContain('"nova_sync_journal_users"');
-    expect(triggerInstall).toContain('"nova_sync_journal_chats"');
-    expect(triggerInstall).toContain('"nova_sync_journal_chat_messages"');
+    const triggerInstalls = db.queries.filter(sql => /CREATE TRIGGER/i.test(sql));
+    expect(triggerInstalls).toHaveLength(2);
+    expect(
+      triggerInstalls.some(
+        sql =>
+          sql.includes('DROP TRIGGER IF EXISTS "nova_sync_journal_chats"') &&
+          sql.includes('CREATE TRIGGER "nova_sync_journal_chats"')
+      )
+    ).toBe(true);
+    expect(
+      triggerInstalls.some(
+        sql =>
+          sql.includes('DROP TRIGGER IF EXISTS "nova_sync_journal_chat_messages"') &&
+          sql.includes('CREATE TRIGGER "nova_sync_journal_chat_messages"')
+      )
+    ).toBe(true);
+    expect(
+      triggerInstalls.some(sql => sql.includes('nova_sync_journal_users'))
+    ).toBe(false);
   });
 });
 
@@ -432,6 +449,41 @@ describe("ensureChainSyncSchemas", () => {
 
     expect(readyFor).toEqual(new Set(["primary"]));
     expect(errors).toEqual([["backup", failed]]);
+  });
+
+  it("does not mark a hop ready when an individual trigger install fails", async () => {
+    const db = new FakeDb();
+    const inner = db.client();
+    const failed = new Error("chat trigger install failed");
+    const client = {
+      async query(text: string, params?: unknown[]) {
+        const result = await inner.query(text, params);
+        if (text.includes('CREATE TRIGGER "nova_sync_journal_chats"')) {
+          throw failed;
+        }
+        return result;
+      },
+    };
+    const readyFor = new Set<string>();
+    const errors: Array<[string, unknown]> = [];
+
+    await ensureChainSyncSchemas(
+      [{ backend: "backup", client }],
+      readyFor,
+      (backend, error) => errors.push([backend, error])
+    );
+
+    expect(readyFor.has("backup")).toBe(false);
+    expect(errors).toEqual([["backup", failed]]);
+    expect(
+      db.queries.some(sql => sql.includes('CREATE TRIGGER "nova_sync_journal_chat_messages"'))
+    ).toBe(true);
+    expect(
+      db.queries.some(sql => sql.includes('CREATE TRIGGER "nova_sync_journal_chats"'))
+    ).toBe(true);
+    expect(
+      db.queries.some(sql => sql.includes('CREATE TRIGGER "nova_sync_journal_users"'))
+    ).toBe(false);
   });
 });
 

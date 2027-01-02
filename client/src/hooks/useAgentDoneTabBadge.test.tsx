@@ -65,7 +65,11 @@ describe("useAgentDoneTabBadge", () => {
 
   beforeEach(() => {
     setAgentDoneFavicon.mockReset();
-    setAgentDoneFavicon.mockResolvedValue(undefined);
+    setAgentDoneFavicon.mockImplementation(async link => {
+      if (!link) return;
+      link.setAttribute("data-nova-agent-done-favicon", "1");
+      link.href = "data:image/png;base64,BADGE";
+    });
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     setVisibility("visible");
 

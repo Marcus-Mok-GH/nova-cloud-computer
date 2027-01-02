@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildTableMetadata,
   chainSyncEnabled,
   ensureChainSyncSchema,
+  ensureChainSyncSchemas,
   isPrimaryCaughtUp,
   runChainSyncTick,
   syncTarget,
@@ -88,18 +90,34 @@ class FakeDb {
         })),
       };
     }
-    if (/ccu\.table_name = /.test(sql) && /referenced_column/i.test(sql)) {
-      // Self-reference probe: no self-referencing tables in the fake schema.
-      return { rows: [] };
-    }
-    if (/constraint_column_usage/i.test(sql)) {
-      const table = String(params[0] ?? "");
-      const refs = (TABLE_DEFS[table] as { refs?: string[] } | undefined)?.refs ?? [];
-      return { rows: refs.map(ref_table => ({ ref_table })) };
+    if (/FROM pg_constraint/i.test(sql)) {
+      const names = Array.isArray(params[0])
+        ? params[0].map(String)
+        : [String(params[0] ?? "")];
+      return {
+        rows: names.flatMap(name => {
+          const refs = TABLE_DEFS[name]?.refs ?? [];
+          return refs.map(ref_table => ({
+            table_name: name,
+            ref_table,
+            column_name: "userId",
+            referenced_column: "id",
+          }));
+        }),
+      };
     }
     if (/FROM information_schema\.columns/i.test(sql)) {
-      const table = String(params[0] ?? /table_name = '([^']+)'/.exec(sql)?.[1] ?? "");
-      return { rows: (TABLE_DEFS[table]?.columns ?? []).map(c => ({ column_name: c })) };
+      const names = Array.isArray(params[0])
+        ? params[0].map(String)
+        : [String(params[0] ?? /table_name = '([^']+)'/.exec(sql)?.[1] ?? "")];
+      return {
+        rows: names.flatMap(name =>
+          (TABLE_DEFS[name]?.columns ?? []).map(column_name => ({
+            table_name: name,
+            column_name,
+          }))
+        ),
+      };
     }
     if (/CREATE TABLE IF NOT EXISTS "db_sync_journal"/i.test(sql)) return { rows: [] };
     if (/CREATE INDEX IF NOT EXISTS "db_sync_journal_seq_idx"/i.test(sql)) return { rows: [] };
@@ -239,6 +257,49 @@ function hop(backend: string, db: FakeDb): ChainSyncHop {
 const T0 = new Date("2026-12-27T00:00:00Z");
 const T1 = new Date("2026-12-28T00:00:00Z");
 
+describe("buildTableMetadata", () => {
+  it("associates composite and self-referencing foreign keys with the right table", () => {
+    const metadata = buildTableMetadata(
+      [
+        { name: "folders", pkColumns: ["tenantId", "id"] },
+        { name: "users", pkColumns: ["tenantId", "id"] },
+        { name: "profiles", pkColumns: ["id"] },
+      ],
+      [
+        { table_name: "folders", column_name: "tenantId" },
+        { table_name: "folders", column_name: "id" },
+        { table_name: "users", column_name: "tenantId" },
+        { table_name: "users", column_name: "id" },
+        { table_name: "profiles", column_name: "id" },
+      ],
+      [
+        { table_name: "folders", ref_table: "users", column_name: "ownerTenantId", referenced_column: "tenantId" },
+        { table_name: "folders", ref_table: "users", column_name: "ownerId", referenced_column: "id" },
+        { table_name: "folders", ref_table: "folders", column_name: "parentTenantId", referenced_column: "tenantId" },
+        { table_name: "folders", ref_table: "folders", column_name: "parentId", referenced_column: "id" },
+        { table_name: "profiles", ref_table: "users", column_name: "userId", referenced_column: "id" },
+      ]
+    );
+
+    expect(metadata).toEqual([
+      expect.objectContaining({
+        name: "folders",
+        references: ["users"],
+        selfReferences: [
+          { column: "parentTenantId", referencedColumn: "tenantId" },
+          { column: "parentId", referencedColumn: "id" },
+        ],
+      }),
+      expect.objectContaining({
+        name: "profiles",
+        references: ["users"],
+        selfReferences: [],
+      }),
+      expect.objectContaining({ name: "users", references: [], selfReferences: [] }),
+    ]);
+  });
+});
+
 describe("chainSyncEnabled", () => {
   it("is on unless explicitly off", () => {
     expect(chainSyncEnabled({} as NodeJS.ProcessEnv)).toBe(true);
@@ -258,6 +319,119 @@ describe("ensureChainSyncSchema", () => {
     for (const table of Object.keys(TABLE_DEFS)) {
       expect(joined).toContain(`"nova_sync_journal_${table}"`);
     }
+  });
+
+  it("checks and installs all table triggers with a bounded number of database round trips", async () => {
+    const db = new FakeDb();
+    await ensureChainSyncSchema(db.client());
+
+    const columnMetadataReads = db.queries.filter(sql =>
+      /FROM information_schema\.columns/i.test(sql)
+    );
+    expect(columnMetadataReads).toHaveLength(1);
+
+    const foreignKeyMetadataReads = db.queries.filter(sql =>
+      /FROM pg_constraint/i.test(sql)
+    );
+    expect(foreignKeyMetadataReads).toHaveLength(1);
+    expect(foreignKeyMetadataReads[0]).toContain(
+      "generate_subscripts(fk.conkey, 1)"
+    );
+    expect(foreignKeyMetadataReads[0]).toContain(
+      "fk.conkey[key_positions.idx]"
+    );
+    expect(foreignKeyMetadataReads[0]).toContain(
+      "fk.confkey[key_positions.idx]"
+    );
+
+    const triggerChecks = db.queries.filter(sql => /FROM pg_trigger/i.test(sql));
+    expect(triggerChecks).toHaveLength(1);
+
+    const triggerInstall = db.queries.filter(sql => /CREATE TRIGGER/i.test(sql));
+    expect(triggerInstall).toHaveLength(1);
+    for (const table of Object.keys(TABLE_DEFS)) {
+      expect(triggerInstall[0]).toContain(`"nova_sync_journal_${table}"`);
+    }
+  });
+
+  it("does not recreate a trigger already present on its table", async () => {
+    const db = new FakeDb();
+    const inner = db.client();
+    const client = {
+      async query(text: string, params?: unknown[]) {
+        const result = await inner.query(text, params);
+        if (/FROM pg_trigger/i.test(text)) {
+          return { rows: [{ table_name: "users", trigger_name: "nova_sync_journal_users" }] };
+        }
+        return result;
+      },
+    };
+
+    await ensureChainSyncSchema(client);
+
+    const triggerInstall = db.queries.find(sql => /CREATE TRIGGER/i.test(sql));
+    expect(triggerInstall).toBeDefined();
+    expect(triggerInstall).not.toContain('"nova_sync_journal_users"');
+    expect(triggerInstall).toContain('"nova_sync_journal_chats"');
+    expect(triggerInstall).toContain('"nova_sync_journal_chat_messages"');
+  });
+});
+
+describe("ensureChainSyncSchemas", () => {
+  it("prepares independent database hops concurrently", async () => {
+    const started: string[] = [];
+    let releaseFirstQueries!: () => void;
+    const firstQueries = new Promise<void>(resolve => { releaseFirstQueries = resolve; });
+    const readyFor = new Set<string>();
+    const hops = ["primary", "backup"].map(backend => {
+      const inner = new FakeDb().client();
+      let firstQuery = true;
+      return {
+        backend,
+        client: {
+          async query(text: string, params?: unknown[]) {
+            if (firstQuery) {
+              firstQuery = false;
+              started.push(backend);
+              if (started.length === 2) releaseFirstQueries();
+              await firstQueries;
+            }
+            return inner.query(text, params);
+          },
+        },
+      };
+    });
+
+    await ensureChainSyncSchemas(hops, readyFor, () => undefined);
+
+    expect(started).toEqual(["primary", "backup"]);
+    expect(readyFor).toEqual(new Set(["primary", "backup"]));
+  });
+
+  it("keeps successful hops available when another hop fails schema setup", async () => {
+    const db = new FakeDb();
+    const failed = new Error("backup unavailable");
+    const readyFor = new Set<string>();
+    const errors: Array<[string, unknown]> = [];
+
+    await ensureChainSyncSchemas(
+      [
+        hop("primary", db),
+        {
+          backend: "backup",
+          client: {
+            async query() {
+              throw failed;
+            },
+          },
+        },
+      ],
+      readyFor,
+      (backend, error) => errors.push([backend, error])
+    );
+
+    expect(readyFor).toEqual(new Set(["primary"]));
+    expect(errors).toEqual([["backup", failed]]);
   });
 });
 

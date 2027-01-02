@@ -1,12 +1,26 @@
 import { desc, eq, sql } from "drizzle-orm";
-import { InsertUser, users } from "../../drizzle/schema";
+import { InsertUser, userIdentityAliases, users } from "../../drizzle/schema";
 import { isDeveloperEmail, SOLE_DEVELOPER_EMAIL, TEST_ACCOUNT_OPEN_ID } from "@shared/const";
 import type { CreditRole } from "../credits";
 import { requireDb } from "./core";
 
+/** Aliases take precedence even if a legacy subject still has a direct row. */
+async function getAliasedUser(db: Awaited<ReturnType<typeof requireDb>>, openId: string) {
+  const [match] = await db
+    .select({ user: users })
+    .from(userIdentityAliases)
+    .innerJoin(users, eq(userIdentityAliases.userId, users.id))
+    .where(eq(userIdentityAliases.openId, openId))
+    .limit(1);
+  return match?.user;
+}
+
 export async function upsertUser(user: InsertUser): Promise<void> {
   if (!user.openId) throw new Error("Nova could not complete sign-in. Please try again.");
   const db = await requireDb();
+  // Normalize before every read/write so stale sessions cannot recreate a fork.
+  const canonical = await getAliasedUser(db, user.openId);
+  const openId = canonical?.openId ?? user.openId;
   // The developer rank is pinned to one address: signing in with it always
   // (re)asserts the role, even if the row was changed some other way. Not every
   // sign-in path carries the email, so fall back to the address already stored
@@ -14,12 +28,12 @@ export async function upsertUser(user: InsertUser): Promise<void> {
   // sole developer keeps whatever rank the row had (previously `admin`).
   const storedEmail = user.email
     ? undefined
-    : (await db.select({ email: users.email }).from(users).where(eq(users.openId, user.openId)).limit(1))[0]?.email;
+    : (await db.select({ email: users.email }).from(users).where(eq(users.openId, openId)).limit(1))[0]?.email;
   const email = user.email ?? storedEmail ?? null;
   const isSoleDeveloper = isDeveloperEmail(email);
   const lastSignedIn = user.lastSignedIn ?? new Date();
   await db.insert(users).values({
-    openId: user.openId,
+    openId,
     name: user.name ?? null,
     email,
     loginMethod: user.loginMethod ?? "neon_email_otp",
@@ -46,6 +60,8 @@ export async function upsertUser(user: InsertUser): Promise<void> {
 
 export async function getUserByOpenId(openId: string) {
   const db = await requireDb();
+  const canonical = await getAliasedUser(db, openId);
+  if (canonical) return canonical;
   // The pre-merge production Neon Auth subject can still appear in an
   // existing first-party session. Resolve it to the canonical developer row
   // before the sign-in miss path can create a new public user fork.

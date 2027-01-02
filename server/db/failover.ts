@@ -126,7 +126,7 @@ export function isQuotaExhaustionError(error: unknown): boolean {
  * connection at once until the next billing cycle. With `BACKUP_DATABASE_URL`
  * (and optionally `BACKUP2_DATABASE_URL`, `BACKUP3_DATABASE_URL`, ...)
  * configured, the app keeps serving reads AND writes from the next healthy
- * database (replicated via logical replication - see
+ * database (kept current by runtime chain sync; see
  * `docs/database-failover.md`) instead of going dark for the rest of the
  * month. A quota that hits one Neon account can take every database in it
  * down at once, so several standbys, spread across projects, are what keep

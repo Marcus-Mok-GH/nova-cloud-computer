@@ -127,9 +127,9 @@ Key configuration (see `server/_core/env.ts`). Set these as Vercel Production va
 | `NOVA_DB_CONNECT_TIMEOUT_MS`  | Optional connection timeout (defaults to `10000`)                               |
 | `NOVA_DB_IDLE_TIMEOUT_MS`     | Optional idle connection timeout (defaults to `30000`)                          |
 | `NOVA_DB_STATEMENT_TIMEOUT_MS` | Optional query timeout (defaults to `30000`)                                  |
-| `BACKUP_DATABASE_URL`        | Optional backup Postgres connection string; on transient primary failures the app fails over to it until the primary recovers (see `docs/database-failover.md`) |
-| `BACKUP2_DATABASE_URL` … `BACKUP9_DATABASE_URL` | Optional further standbys (each with an optional `_UNPOOLED` twin); every one appends a hop to the failover chain |
-| `NEON_AUTH_BACKUP_BASE_URL`, `NEON_AUTH_BACKUP2_BASE_URL` … `NEON_AUTH_BACKUP9_BASE_URL` | Each standby's own Neon Auth endpoint, in failover order |
+| `BACKUP_DATABASE_URL`        | Optional backup Postgres connection string; its `_UNPOOLED` twin is the direct DDL URL. Transient primary failures fail over to it until the primary recovers (see `docs/database-failover.md`) |
+| `BACKUP2_DATABASE_URL` … `BACKUP20_DATABASE_URL` | Optional further standbys (each with an optional `_UNPOOLED` direct-URL twin); every configured one appends a hop to the failover chain and receives runtime schema/data sync |
+| `NEON_AUTH_BACKUP_BASE_URL`, `NEON_AUTH_BACKUP2_BASE_URL` … `NEON_AUTH_BACKUP20_BASE_URL` | Each standby's own Neon Auth endpoint, in failover order |
 | `NOVA_DB_FAILOVER_COOLDOWN_MS` | Optional time traffic stays on the backup before the primary is retried (defaults to `60000`) |
 | `E2B_API_KEY`                | Server-only E2B Sandbox API key; never expose it to the browser                 |
 | `E2B_MAX_SANDBOX_CREATIONS`  | Optional server-only no-card safety cap for sandbox creations; defaults to `50` |
@@ -161,14 +161,14 @@ The built-in gateway serves Pollinations' `openai/gpt-6-luna` with
 [`docs/ai-gateway-contract.md`](docs/ai-gateway-contract.md) for the transport
 details.
 
-The database layer can fail over to a chain of backup Postgres databases when
-the primary becomes unreachable - for example when Neon suspends a project at
-its plan's data transfer limit. Set `BACKUP_DATABASE_URL` (and optionally
-`BACKUP2_DATABASE_URL` … `BACKUP9_DATABASE_URL`) and run
-`scripts/setup-db-replication.sh` to keep every standby in sync via logical
-replication, then `scripts/verify-db-sync.sh` to check it; the failover and
-failback runbook lives in
-[`docs/database-failover.md`](docs/database-failover.md).
+The database layer can fail over to a chain of up to 20 backup Postgres
+projects when the primary becomes unreachable. Set a pooled `BACKUP*_DATABASE_URL`
+and preferably its direct `_UNPOOLED` twin for each hop you want included.
+Runtime chain sync propagates row changes, while the automatic migrator applies
+schema changes to every configured, reachable URL and retries unavailable hops.
+Do not add logical replication alongside chain sync; the two can double-apply
+writes. See [`docs/database-failover.md`](docs/database-failover.md) for
+configuration and limits.
 
 ---
 

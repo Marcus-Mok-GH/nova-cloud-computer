@@ -36,11 +36,12 @@ import { configuredChainUrls } from "./db/chain";
  * them fails with `42703` while a bare `select 1` health probe still
  * passes. Migrating only the primary in that state just logs
  * "[Database] Automatic migration failed" on every request and never
- * heals the serving database. So: try the primary first; on a transient
- * (connection/quota) failure, apply the same idempotent migration set to
- * the currently active standby (and, if it is also unreachable, walk the
- * remaining configured hops in failover order). A non-transient failure
- * (bad SQL, permission denied) is never masked by trying another hop.
+ * heals the serving database. So: try the primary first, then apply the
+ * same idempotent migration set to every remaining configured hop (serving
+ * standby first). A transient (connection/quota) failure is isolated to
+ * that hop and retried automatically after a backoff. A non-transient
+ * failure (bad SQL, permission denied) blocks later hops rather than being
+ * masked by trying another database.
  */
 
 const MIGRATIONS_SCHEMA = "drizzle";
@@ -69,12 +70,24 @@ function migrationFolderCandidates(): string[] {
 /** The first candidate that actually holds a Drizzle journal, or null. */
 export function resolveMigrationsFolder(): string | null {
   for (const candidate of migrationFolderCandidates()) {
-    if (existsSync(path.join(candidate, "meta", "_journal.json"))) return candidate;
+    if (existsSync(path.join(candidate, "meta", "_journal.json")))
+      return candidate;
   }
   return null;
 }
 
 type MigrationFile = { sql: string[]; hash: string; folderMillis: number };
+
+const MIGRATION_RETRY_BACKOFF_MS = 5 * 60_000;
+type MigrationRunResult = { complete: boolean; retry: boolean };
+
+/** Migrations already checked for this exact URL and migration set. */
+const completedMigrationTargets = new Set<string>();
+/** Failed targets are retried automatically instead of being dialled per request. */
+const migrationRetryAt = new Map<string, number>();
+let fatalMigrationBlock:
+  | { targetKey: string; fingerprint: string; retryAt: number }
+  | undefined;
 
 /** Reads the Drizzle journal exactly as `drizzle-kit migrate` does, so the two
  * agree on which migrations exist and in what order. */
@@ -83,7 +96,10 @@ function readMigrationFiles(migrationsFolder: string): MigrationFile[] {
     readFileSync(path.join(migrationsFolder, "meta", "_journal.json"), "utf8")
   ) as { entries: Array<{ tag: string; when: number }> };
   return journal.entries.map(entry => {
-    const query = readFileSync(path.join(migrationsFolder, `${entry.tag}.sql`), "utf8");
+    const query = readFileSync(
+      path.join(migrationsFolder, `${entry.tag}.sql`),
+      "utf8"
+    );
     return {
       sql: query
         .split("--> statement-breakpoint")
@@ -131,13 +147,17 @@ export function migrationTargetUrls(
   // The serving standby next: it is the database the app is actually
   // reading and writing right now, so it is the one that must not lag.
   const active = chain.find(hop => hop.backend === activeBackend);
-  if (active && active.backend !== "primary") push(active.backend, active.directUrl);
+  if (active && active.backend !== "primary")
+    push(active.backend, active.directUrl);
   for (const hop of chain) push(hop.backend, hop.directUrl);
 
   return ordered;
 }
 
-async function applyMigrations(query: MigrationQuery, migrations: MigrationFile[]): Promise<void> {
+async function applyMigrations(
+  query: MigrationQuery,
+  migrations: MigrationFile[]
+): Promise<void> {
   await query(`CREATE SCHEMA IF NOT EXISTS "${MIGRATIONS_SCHEMA}"`);
   await query(
     `CREATE TABLE IF NOT EXISTS "${MIGRATIONS_SCHEMA}"."${MIGRATIONS_TABLE}" (` +
@@ -170,24 +190,48 @@ async function applyMigrations(query: MigrationQuery, migrations: MigrationFile[
 }
 
 let schemaBootstrap: Promise<boolean> | undefined;
+let schemaRetryTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Runs once per process on success. Every failure is logged and swallowed: a
- * transient database outage must not stop the server from starting, and the
- * deploy build remains the authoritative migration path. A *failed* attempt is
- * deliberately not cached - a warm serverless instance that hit a momentary
- * outage would otherwise keep serving requests against a missing schema until
- * it recycled, so the next request retries instead. Concurrent callers still
- * share one in-flight run. */
+function clearSchemaRetryTimer(): void {
+  if (schemaRetryTimer) clearTimeout(schemaRetryTimer);
+  schemaRetryTimer = undefined;
+}
+
+function scheduleSchemaRetry(): void {
+  if (schemaRetryTimer) return;
+  schemaRetryTimer = setTimeout(() => {
+    schemaRetryTimer = undefined;
+    void ensureDatabaseSchema();
+  }, MIGRATION_RETRY_BACKOFF_MS);
+  schemaRetryTimer.unref?.();
+}
+
+/**
+ * Applies the committed migrations to every configured database hop. A
+ * temporarily unavailable hop is retried on a timer in long-running servers
+ * and on the next request in serverless runtimes; successful hops are not
+ * redialled while that process is running. Concurrent callers share one run.
+ */
 export function ensureDatabaseSchema(): Promise<boolean> {
   if (!schemaBootstrap) {
-    schemaBootstrap = runMigrations().catch(error => {
-      console.error(
-        "[Database] Automatic migration failed:",
-        error instanceof Error ? error.message : error
-      );
-      schemaBootstrap = undefined;
-      return false;
-    });
+    schemaBootstrap = runMigrations()
+      .then(result => {
+        if (result.complete) clearSchemaRetryTimer();
+        else if (result.retry) {
+          schemaBootstrap = undefined;
+          scheduleSchemaRetry();
+        }
+        return result.complete;
+      })
+      .catch(error => {
+        console.error(
+          "[Database] Automatic migration failed:",
+          error instanceof Error ? error.message : error
+        );
+        schemaBootstrap = undefined;
+        scheduleSchemaRetry();
+        return false;
+      });
   }
   return schemaBootstrap;
 }
@@ -203,58 +247,133 @@ async function applyMigrationsToUrl(
   });
   try {
     await client.connect();
-    await applyMigrations((query, params) => client.query(query, params), migrations);
+    await applyMigrations(
+      (query, params) => client.query(query, params),
+      migrations
+    );
   } finally {
     await client.end().catch(() => undefined);
   }
 }
 
-async function runMigrations(): Promise<boolean> {
+async function runMigrations(): Promise<MigrationRunResult> {
   if ((process.env.NOVA_AUTO_MIGRATE ?? "").trim().toLowerCase() === "off") {
-    console.log("[Database] Automatic migrations disabled (NOVA_AUTO_MIGRATE=off).");
-    return false;
+    console.log(
+      "[Database] Automatic migrations disabled (NOVA_AUTO_MIGRATE=off)."
+    );
+    return { complete: false, retry: false };
   }
   const chain = configuredChainUrls();
   const targets = migrationTargetUrls(chain, getActiveBackend());
   if (targets.length === 0) {
-    console.log("[Database] Skipping automatic migrations: no database URL configured.");
-    return false;
+    console.log(
+      "[Database] Skipping automatic migrations: no database URL configured."
+    );
+    return { complete: false, retry: false };
   }
   const migrationsFolder = resolveMigrationsFolder();
   if (!migrationsFolder) {
-    console.log("[Database] Skipping automatic migrations: no migration files found.");
-    return false;
+    console.log(
+      "[Database] Skipping automatic migrations: no migration files found."
+    );
+    return { complete: false, retry: false };
   }
   const migrations = readMigrationFiles(migrationsFolder);
+  const fingerprint = createHash("sha256")
+    .update(
+      migrations
+        .map(migration => `${migration.folderMillis}:${migration.hash}`)
+        .join("\n")
+    )
+    .digest("hex");
+  const targetKey = (url: string) => `${fingerprint}\0${url}`;
+  const now = Date.now();
 
-  let lastError: unknown;
-  for (let index = 0; index < targets.length; index += 1) {
-    const target = targets[index];
-    try {
-      await applyMigrationsToUrl(target.url, migrations);
-      if (index > 0) {
-        console.log(
-          `[Database] Primary unreachable for migrations; applied schema to ${target.backend} instead.`
-        );
-      } else {
-        console.log("[Database] Schema is up to date.");
-      }
-      return true;
-    } catch (error) {
-      lastError = error;
-      // Only connection / quota failures (the primary is down) fall
-      // through to the next hop. Any other error - bad SQL, permission
-      // denied - is a real defect: stop and surface it instead of
-      // spraying the same broken DDL at every database.
-      if (!isTransientDatabaseError(error)) throw error;
+  if (fatalMigrationBlock) {
+    const stillConfigured = targets.some(
+      target => targetKey(target.url) === fatalMigrationBlock?.targetKey
+    );
+    if (fatalMigrationBlock.fingerprint !== fingerprint || !stillConfigured) {
+      fatalMigrationBlock = undefined;
+    } else if (now < fatalMigrationBlock.retryAt) {
+      return { complete: false, retry: true };
     }
   }
-  // Every configured hop is transiently unreachable: preserve the
-  // historical behaviour (log once via the caller, retry next request).
-  throw lastError ?? new Error("No database hop is configured.");
+
+  const pending: string[] = [];
+  const migrated = new Set<string>();
+  const attemptTarget = async (
+    target: MigrationTarget,
+    blockOnNonTransientFailure: boolean
+  ): Promise<{ fatal: false } | { fatal: true; error: unknown }> => {
+    const key = targetKey(target.url);
+    if (completedMigrationTargets.has(key)) return { fatal: false };
+    if ((migrationRetryAt.get(key) ?? 0) > Date.now()) {
+      pending.push(target.backend);
+      return { fatal: false };
+    }
+
+    try {
+      await applyMigrationsToUrl(target.url, migrations);
+      completedMigrationTargets.add(key);
+      migrationRetryAt.delete(key);
+      migrated.add(target.backend);
+      if (fatalMigrationBlock?.targetKey === key)
+        fatalMigrationBlock = undefined;
+      return { fatal: false };
+    } catch (error) {
+      migrationRetryAt.set(key, Date.now() + MIGRATION_RETRY_BACKOFF_MS);
+      if (!isTransientDatabaseError(error) && blockOnNonTransientFailure) {
+        // A schema/permission error on the primary or serving standby is not
+        // a failover signal. Do not send the same DDL to later targets.
+        fatalMigrationBlock = {
+          targetKey: key,
+          fingerprint,
+          retryAt: migrationRetryAt.get(key)!,
+        };
+        return { fatal: true, error };
+      }
+      // Each remaining standby is independent. A failed one must not delay
+      // or prevent the other configured hops from catching up.
+      pending.push(target.backend);
+      return { fatal: false };
+    }
+  };
+
+  // Keep the primary and active serving hop first, but do not make every
+  // unreachable standby add a full connection timeout to startup. Once the
+  // critical hops have been tried, attempt the remaining URLs together.
+  const criticalTargetCount = Math.min(2, targets.length);
+  for (const target of targets.slice(0, criticalTargetCount)) {
+    const result = await attemptTarget(target, true);
+    if (result.fatal) throw result.error;
+  }
+  await Promise.all(
+    targets
+      .slice(criticalTargetCount)
+      .map(target => attemptTarget(target, false))
+  );
+
+  if (pending.length > 0) {
+    console.warn(
+      `[Database] Schema migrations remain pending on ${pending.join(", ")}; ` +
+        `automatic retry is scheduled in ${MIGRATION_RETRY_BACKOFF_MS / 1000} seconds.`
+    );
+    return { complete: false, retry: true };
+  }
+
+  console.log(
+    `[Database] Schema is up to date on all ${targets.length} configured database target(s)` +
+      (migrated.size ? ` (${Array.from(migrated).sort().join(", ")}).` : ".")
+  );
+  return { complete: true, retry: false };
 }
 
-/** Clears the once-per-process cache so tests can exercise each branch. */
+/** Clears in-process migration state so tests can exercise each branch. */
 export function resetSchemaBootstrapForTests(): void {
   schemaBootstrap = undefined;
+  clearSchemaRetryTimer();
+  completedMigrationTargets.clear();
+  migrationRetryAt.clear();
+  fatalMigrationBlock = undefined;
 }

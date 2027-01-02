@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { SQL } from "drizzle-orm";
+import { users, userIdentityAliases } from "../../drizzle/schema";
 import { TEST_ACCOUNT_OPEN_ID } from "@shared/const";
 
 /**
@@ -11,6 +12,9 @@ import { TEST_ACCOUNT_OPEN_ID } from "@shared/const";
 const state = vi.hoisted(() => ({
   rows: [] as Array<{ id: number; openId: string }>,
   lookupRows: [] as Array<Record<string, unknown>>,
+  aliasRows: [] as Array<{ user: Record<string, unknown> }>,
+  lookups: [] as Array<{ table: unknown; condition: SQL }>,
+  joins: [] as SQL[],
   updates: [] as Array<Record<string, unknown>>,
   inserts: [] as Array<Record<string, unknown>>,
   conflicts: [] as Array<Record<string, unknown>>,
@@ -35,12 +39,22 @@ vi.mock("./core", () => {
       return state.executeResult;
     },
     select: () => ({
-      from: () => ({
-        where: () => ({
-          orderBy: () => ({ limit: async () => state.rows }),
-          limit: async () => state.lookupRows,
-        }),
-      }),
+      from: (table: unknown) => {
+        const where = (condition: SQL) => {
+          state.lookups.push({ table, condition });
+          return {
+            orderBy: () => ({ limit: async () => state.rows }),
+            limit: async () => table === userIdentityAliases ? state.aliasRows : state.lookupRows,
+          };
+        };
+        return {
+          where,
+          innerJoin: (_table: unknown, condition: SQL) => {
+            state.joins.push(condition);
+            return { where };
+          },
+        };
+      },
     }),
     update: () => ({
       set: (values: Record<string, unknown>) => ({
@@ -54,6 +68,7 @@ vi.mock("./core", () => {
 });
 
 import {
+  upsertUser,
   adoptUserByEmail,
   getUserByOpenId,
   getOrCreateTestAccountUser,
@@ -63,6 +78,9 @@ import {
 beforeEach(() => {
   state.rows = [];
   state.lookupRows = [];
+  state.aliasRows = [];
+  state.lookups = [];
+  state.joins = [];
   state.updates = [];
   state.inserts = [];
   state.conflicts = [];
@@ -88,6 +106,30 @@ describe("adoptUserByEmail", () => {
     expect(await adoptUserByEmail("someone@example.com", "sub-new")).toBe(7);
     expect(state.updates).toHaveLength(0);
   });
+});
+
+function lookupQuery(index: number) {
+  return new PgDialect().sqlToQuery(state.lookups[index].condition);
+}
+
+describe("identity aliases", () => {
+  const canonical = { id: 42, openId: "canonical-subject", email: "member@example.com", role: "user" };
+
+  it("resolves an alias before a direct legacy row", async () => {
+    state.aliasRows = [{ user: canonical }];
+    state.lookupRows = [{ id: 43, openId: "legacy-subject" }];
+
+    await expect(getUserByOpenId("legacy-subject")).resolves.toBe(canonical);
+
+    expect(state.lookups).toHaveLength(1);
+    expect(state.lookups[0].table).toBe(userIdentityAliases);
+    expect(lookupQuery(0)).toMatchObject({
+      sql: '"user_identity_aliases"."openId" = $1', params: ["legacy-subject"],
+    });
+    expect(new PgDialect().sqlToQuery(state.joins[0]).sql).toBe(
+      '"user_identity_aliases"."userId" = "users"."id"'
+    );
+  });
 
   it("resolves the legacy production subject to the canonical developer row", async () => {
     const canonical = {
@@ -99,6 +141,61 @@ describe("adoptUserByEmail", () => {
     await expect(
       getUserByOpenId("b9451ac1-48b0-4144-845a-c5413837ce64")
     ).resolves.toEqual(canonical);
+    expect(state.lookups.map(lookup => lookup.table)).toEqual([userIdentityAliases, users]);
+    expect(lookupQuery(1).sql).toBe('"users"."email" = $1');
+  });
+
+  it("falls back to a direct subject when no alias exists", async () => {
+    state.lookupRows = [canonical];
+    await expect(getUserByOpenId("canonical-subject")).resolves.toBe(canonical);
+    expect(state.lookups.map(lookup => lookup.table)).toEqual([userIdentityAliases, users]);
+    expect(lookupQuery(1)).toMatchObject({
+      sql: '"users"."openId" = $1', params: ["canonical-subject"],
+    });
+  });
+
+  it("returns undefined for an unknown subject", async () => {
+    await expect(getUserByOpenId("unknown-subject")).resolves.toBeUndefined();
+    expect(state.inserts).toHaveLength(0);
+  });
+
+  it.each([undefined, "member@example.com"])(
+    "upserts only the canonical subject with incoming email %s",
+    async email => {
+      state.aliasRows = [{ user: canonical }];
+      state.lookupRows = [canonical];
+      const incoming = { openId: "legacy-subject", name: "Member", email };
+      await upsertUser(incoming);
+
+      expect(incoming.openId).toBe("legacy-subject");
+      expect(state.inserts).toHaveLength(1);
+      expect(state.inserts[0]).toMatchObject({
+        openId: "canonical-subject", name: "Member", email: "member@example.com",
+      });
+      expect(state.conflicts[0].target).toBe(users.openId);
+      expect(state.conflicts[0].set).not.toHaveProperty("openId");
+      if (email === undefined) {
+        expect(lookupQuery(1).params).toEqual(["canonical-subject"]);
+      }
+    }
+  );
+
+  it("keeps direct upserts and session-only profile preservation intact", async () => {
+    state.lookupRows = [canonical];
+    await upsertUser({ openId: "direct-subject" });
+    expect(state.inserts[0]).toMatchObject({ openId: "direct-subject", email: "member@example.com" });
+    expect(lookupQuery(1).params).toEqual(["direct-subject"]);
+    expect(state.conflicts[0].set).not.toHaveProperty("name");
+    expect(state.conflicts[0].set).not.toHaveProperty("role");
+  });
+
+  it("creates a normal new identity with its incoming profile", async () => {
+    await upsertUser({ openId: "new-subject", name: "New Member", email: "new@example.com" });
+    expect(state.inserts).toHaveLength(1);
+    expect(state.inserts[0]).toMatchObject({
+      openId: "new-subject", name: "New Member", email: "new@example.com", role: "user",
+    });
+    expect(state.conflicts[0].target).toBe(users.openId);
   });
 });
 

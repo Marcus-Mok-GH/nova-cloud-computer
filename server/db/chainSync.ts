@@ -193,67 +193,104 @@ async function listUserTables(client: SyncClient): Promise<TableMeta[]> {
        AND t.table_type = 'BASE TABLE'
      GROUP BY t.table_name`
   );
-  const metas: TableMeta[] = [];
-  for (const row of tables.rows) {
-    const name = String(row.name);
-    if (EXCLUDED_TABLES.has(name)) continue;
-    // `pg` returns a text[] aggregate as a Postgres array literal string
-    // ("{id}", "{a,b}") unless a custom type parser is registered - NOT
-    // as a JS array. Parse both shapes; treating the string form as
-    // "no PK" would silently skip every table (no triggers, no journal).
-    const pk = parseTextArray(row.pk);
-    if (pk.length === 0) continue;
-    const cols = await client.query(
-      `SELECT column_name FROM information_schema.columns
-       WHERE table_schema = 'public' AND table_name = ${quoteLiteral(name)}
-       ORDER BY ordinal_position`
-    );
-    const columns = cols.rows.map(r => String(r.column_name));
-    const refs = await client.query(
-      `SELECT DISTINCT ccu.table_name AS ref_table
-       FROM information_schema.table_constraints tc
-       JOIN information_schema.key_column_usage kcu
-         ON tc.constraint_name = kcu.constraint_name
-        AND tc.constraint_schema = kcu.constraint_schema
-       JOIN information_schema.constraint_column_usage ccu
-         ON ccu.constraint_name = tc.constraint_name
-        AND ccu.constraint_schema = tc.constraint_schema
-       WHERE tc.constraint_type = 'FOREIGN KEY'
-         AND tc.table_schema = 'public'
-         AND tc.table_name = ${quoteLiteral(name)}`
-    );
-    // Self-referencing FKs (workspace_folders.parentId -> id) need
-    // row-level ordering within a table during replay/sweep: a child row
-    // must not land before its parent row when both are new to the target.
-    const selfRefs = await client.query(
-      `SELECT kcu.column_name AS column_name, ccu.column_name AS referenced_column
-       FROM information_schema.table_constraints tc
-       JOIN information_schema.key_column_usage kcu
-         ON tc.constraint_name = kcu.constraint_name
-        AND tc.constraint_schema = kcu.constraint_schema
-       JOIN information_schema.constraint_column_usage ccu
-         ON ccu.constraint_name = tc.constraint_name
-        AND ccu.constraint_schema = tc.constraint_schema
-       WHERE tc.constraint_type = 'FOREIGN KEY'
-         AND tc.table_schema = 'public'
-         AND tc.table_name = ${quoteLiteral(name)}
-         AND ccu.table_name = ${quoteLiteral(name)}`
-    );
-    metas.push({
-      name,
-      pkColumns: pk,
-      columns,
-      timestampColumns: columns.filter(
-        c => c === "updatedAt" || c === "createdAt" || c === "receivedAt"
-      ),
-      references: refs.rows.map(r => String(r.ref_table)),
-      selfReferences: selfRefs.rows.map(r => ({
-        column: String(r.column_name),
-        referencedColumn: String(r.referenced_column),
-      })),
-    });
+  const tableKeys = tables.rows
+    .map(row => ({
+      name: String(row.name),
+      // `pg` returns text[] aggregates as Postgres literals unless a custom
+      // parser is registered; parse both array shapes before testing PKs.
+      pkColumns: parseTextArray(row.pk),
+    }))
+    .filter(table => !EXCLUDED_TABLES.has(table.name) && table.pkColumns.length > 0);
+  if (tableKeys.length === 0) return [];
+
+  const tableNames = tableKeys.map(table => table.name);
+  // Pull all column and FK metadata in two set-based reads rather than three
+  // sequential queries per table. Cold Vercel instances used to pay hundreds
+  // of serial catalog round trips before the first API handler could run.
+  const [columnsResult, foreignKeysResult] = await Promise.all([
+    client.query(
+      `SELECT table_name, column_name
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = ANY($1::text[])
+       ORDER BY table_name, ordinal_position`,
+      [tableNames]
+    ),
+    client.query(
+      `SELECT child.relname AS table_name,
+              parent.relname AS ref_table,
+              child_column.attname AS column_name,
+              parent_column.attname AS referenced_column
+       FROM pg_constraint AS fk
+       JOIN pg_class AS child ON child.oid = fk.conrelid
+       JOIN pg_namespace AS child_namespace ON child_namespace.oid = child.relnamespace
+       JOIN pg_class AS parent ON parent.oid = fk.confrelid
+       CROSS JOIN LATERAL generate_subscripts(fk.conkey, 1) AS key_positions(idx)
+       JOIN pg_attribute AS child_column
+         ON child_column.attrelid = fk.conrelid
+        AND child_column.attnum = fk.conkey[key_positions.idx]
+       JOIN pg_attribute AS parent_column
+         ON parent_column.attrelid = fk.confrelid
+        AND parent_column.attnum = fk.confkey[key_positions.idx]
+       WHERE fk.contype = 'f'
+         AND child_namespace.nspname = 'public'
+         AND child.relname = ANY($1::text[])`,
+      [tableNames]
+    ),
+  ]);
+
+  return buildTableMetadata(
+    tableKeys,
+    columnsResult.rows,
+    foreignKeysResult.rows
+  );
+}
+
+export function buildTableMetadata(
+  tableKeys: Array<{ name: string; pkColumns: string[] }>,
+  columnRows: Array<Record<string, unknown>>,
+  foreignKeyRows: Array<Record<string, unknown>>
+): TableMeta[] {
+  const tableNames = tableKeys.map(table => table.name);
+  const columnsByTable = new Map(tableNames.map(name => [name, [] as string[]]));
+  for (const row of columnRows) {
+    columnsByTable.get(String(row.table_name))?.push(String(row.column_name));
   }
-  return metas.sort((a, b) => a.name.localeCompare(b.name));
+  const referencesByTable = new Map(
+    tableNames.map(name => [name, new Set<string>()])
+  );
+  const selfReferencesByTable = new Map(
+    tableNames.map(name => [name, [] as TableMeta["selfReferences"]])
+  );
+  for (const row of foreignKeyRows) {
+    const name = String(row.table_name);
+    const refTable = String(row.ref_table);
+    if (refTable === name) {
+      selfReferencesByTable.get(name)?.push({
+        column: String(row.column_name),
+        referencedColumn: String(row.referenced_column),
+      });
+    } else {
+      referencesByTable.get(name)?.add(refTable);
+    }
+  }
+
+  return tableKeys
+    .map(({ name, pkColumns }) => {
+      const columns = columnsByTable.get(name) ?? [];
+      return {
+        name,
+        pkColumns,
+        columns,
+        timestampColumns: columns.filter(
+          column => column === "updatedAt" || column === "createdAt" || column === "receivedAt"
+        ),
+        references: Array.from(
+          referencesByTable.get(name) ?? new Set<string>()
+        ),
+        selfReferences: selfReferencesByTable.get(name) ?? [],
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Parses a Postgres text[] value in either JS-array or literal form. */
@@ -518,23 +555,55 @@ export async function ensureChainSyncSchema(
     END;
     $fn$`);
   const tables = await listUserTables(client);
+  if (tables.length === 0) return;
+
+  // Read the installed triggers in one catalog round trip. The previous
+  // per-table lookup added a network RTT for every public table on cold start.
+  const existing = await client.query(
+    `SELECT c.relname AS table_name, t.tgname AS trigger_name
+     FROM pg_trigger AS t
+     JOIN pg_class AS c ON c.oid = t.tgrelid
+     JOIN pg_namespace AS n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public'
+       AND c.relname = ANY($1::text[])
+       AND t.tgname = ANY($2::text[])`,
+    [tables.map(table => table.name), tables.map(table => TRIGGER_PREFIX + table.name)]
+  );
+  const existingTriggers = new Set(
+    existing.rows.map(row => `${String(row.table_name)}\u0000${String(row.trigger_name)}`)
+  );
   for (const table of tables) {
     const trigger = TRIGGER_PREFIX + table.name;
-    const existing = await client.query(
-      `SELECT 1 FROM pg_trigger WHERE tgname = ${quoteLiteral(trigger)}
-       AND tgrelid = ${quoteLiteral("public." + table.name)}::regclass`
-    );
-    if (existing.rows.length > 0) continue;
+    if (existingTriggers.has(`${table.name}\u0000${trigger}`)) continue;
     const pkArg = quoteLiteral(table.pkColumns.join(","));
+    // Replace one table's trigger atomically; do not let a failure or lock on
+    // one table roll back installs or hold locks for all the other tables.
     await client.query(
-      `DROP TRIGGER IF EXISTS ${quoteIdent(trigger)} ON public.${quoteIdent(table.name)}`
-    );
-    await client.query(
-      `CREATE TRIGGER ${quoteIdent(trigger)}
-       AFTER INSERT OR UPDATE OR DELETE ON public.${quoteIdent(table.name)}
-       FOR EACH ROW EXECUTE FUNCTION public.${quoteIdent(JOURNAL_FUNCTION)}(${pkArg})`
+      [
+        `DROP TRIGGER IF EXISTS ${quoteIdent(trigger)} ON public.${quoteIdent(table.name)}`,
+        `CREATE TRIGGER ${quoteIdent(trigger)}
+         AFTER INSERT OR UPDATE OR DELETE ON public.${quoteIdent(table.name)}
+         FOR EACH ROW EXECUTE FUNCTION public.${quoteIdent(JOURNAL_FUNCTION)}(${pkArg})`,
+      ].join(";\n")
     );
   }
+}
+
+/** Installs capture across independent connected hops without serial RTTs. */
+export async function ensureChainSyncSchemas(
+  hops: ChainSyncHop[],
+  schemaReadyFor: Set<string>,
+  onHopError: (backend: string, error: unknown) => void
+): Promise<void> {
+  await Promise.all(hops.map(async hop => {
+    if (schemaReadyFor.has(hop.backend)) return;
+    try {
+      await ensureChainSyncSchema(hop.client);
+      schemaReadyFor.add(hop.backend);
+    } catch (error) {
+      onHopError(hop.backend, error);
+    }
+  }));
 }
 
 type JournalEntry = {

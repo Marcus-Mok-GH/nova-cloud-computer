@@ -8,7 +8,7 @@ import { ensureReconciliationState, reconcileDatabases, verifyReconciliation } f
 import {
   chainSyncEnabled,
   chainSyncIntervalMsFromEnv,
-  ensureChainSyncSchema,
+  ensureChainSyncSchemas,
   getChainSyncStatus,
   isPrimaryCaughtUp,
   pruneServingJournal,
@@ -257,23 +257,31 @@ async function withChainSyncClients<T>(
   }
 }
 
-async function ensureChainSyncSchemas(hops: ChainSyncHop[]): Promise<void> {
-  for (const hop of hops) {
-    if (_chainSyncSchemaReadyFor.has(hop.backend)) continue;
-    try {
-      const generation = _chainSyncSchemaGeneration.get(hop.backend) ?? 0;
-      await ensureChainSyncSchema(hop.client);
-      // An install begun before a schema change cannot certify the new tables.
-      if (generation === (_chainSyncSchemaGeneration.get(hop.backend) ?? 0)) {
-        _chainSyncSchemaReadyFor.add(hop.backend);
-      }
-    } catch (error) {
+async function ensureChainSyncSchemasOnHops(hops: ChainSyncHop[]): Promise<void> {
+  const readyFor = new Set(_chainSyncSchemaReadyFor);
+  const generations = new Map(
+    hops.map(hop => [hop.backend, _chainSyncSchemaGeneration.get(hop.backend) ?? 0])
+  );
+  await ensureChainSyncSchemas(
+    hops,
+    readyFor,
+    (backend, error) => {
       // A hop that cannot take the journal schema (unreachable, quota-dead)
       // must not block syncing the reachable ones.
       console.warn(
-        `[Database] Chain sync schema not installed on ${hop.backend}:`,
+        `[Database] Chain sync schema not installed on ${backend}:`,
         error instanceof Error ? error.message : error
       );
+    }
+  );
+  for (const { backend } of hops) {
+    // A batch begun before a migration cannot certify that backend's new tables,
+    // including when it was already ready in the snapshot and skipped by the batch.
+    if (
+      readyFor.has(backend) &&
+      generations.get(backend) === (_chainSyncSchemaGeneration.get(backend) ?? 0)
+    ) {
+      _chainSyncSchemaReadyFor.add(backend);
     }
   }
 }
@@ -294,7 +302,7 @@ export async function tickChainSync(): Promise<void> {
         // deletes made in that window are invisible to a later sweep
         // (which needs journal/tombstone proof) and the row resurrects
         // when a standby rejoins.
-        await ensureChainSyncSchemas(hops);
+        await ensureChainSyncSchemasOnHops(hops);
         if (hops.length < 2) return;
         const serving = getActiveBackend();
         const servingHop = hops.find(h => h.backend === serving);
@@ -402,7 +410,7 @@ async function primaryCaughtUpGate(servingBackend?: FailoverBackend): Promise<bo
     // Cannot prove catch-up when either side will not answer: keep serving
     // from the standby. The pool re-asks after its cooldown window.
     if (!primary || !serving) return false;
-    await ensureChainSyncSchemas(hops);
+    await ensureChainSyncSchemasOnHops(hops);
     return isPrimaryCaughtUp(primary.client, serving.client, serving.backend);
   });
 }
@@ -420,7 +428,7 @@ export async function ensureChainSyncCaptureReady(): Promise<void> {
   if (!chainSyncEnabled()) return;
   if (configuredChainUrls().length < 2) return;
   await withChainSyncClients(async hops => {
-    await ensureChainSyncSchemas(hops);
+    await ensureChainSyncSchemasOnHops(hops);
   }).catch(() => undefined);
 }
 
